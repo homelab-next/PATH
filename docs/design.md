@@ -1,0 +1,262 @@
+# pivot: routes between the data you have and the answers you want
+
+Status: design, not yet built. The plan that implements it is `docs/plan.md`.
+
+## 1. Intent
+
+An analyst, or an agent working for one, holds a few values (an address, an account, a host name) and wants an answer ("is this device one of ours?", "who used this address last week?"). The data that answers it is spread over sources that each speak their own dialect. pivot holds a catalogue of **adapters** (what each source is, how it is reached, what goes in and what comes out, what it is for, which fields it has) and of **pivots** (one lookup: a value of one type in, values of another type out). Given starting values and goals, it returns the **routes** between them: which lookups, in which order, at what cost, and what an empty answer would prove.
+
+By default pivot only plans. It renders the exact query a lookup would send and says whether the guard allows it, but it sends nothing. An opt-in endpoint runs a lookup, and every query that endpoint sends is written to pivot's own append-only, hash-chained log.
+
+pivot is extracted from an analyst workbench (called "the workbench" below), which already has the catalogue, the query guard, the connectors and a single-goal route finder. That code moves here with as little change as possible; the workbench then imports pivot and keeps its own custody of every query it runs.
+
+Three callers are served by the same code:
+
+- **the lab**: agents and scripts that call the HTTP API, or the CLI;
+- **the workbench**: imports pivot as a library, never calls the service;
+- **a person**: a small graph page served by the service, for pivoting by hand.
+
+## 2. Goals, non-goals, anti-goals
+
+### Goals
+
+1. **Adapters describe themselves.** A source manifest says what it is used for (`purpose`), what each field means, and its schema in and out, so a planner (a person, a program or a model) can match a question to the adapters and inventories that answer it.
+2. **Many starts, many goals, one search.** `starts` (typed values) and `goals` (a type to reach, or an inventory to ask) go in; per goal, the routes that reach it come out, cheapest first, each with its cost, its caveats and what an empty answer along it would prove.
+3. **Render without running.** A pivot, a value and a window give the exact query text the source would be sent and the guard's verdict, with the reasons when it refuses. No source is contacted.
+4. **Semantic goals, checked.** An optional endpoint turns a question in plain words into proposed goals and starts. A configured model proposes; a deterministic check against the catalogue disposes. It never runs a query.
+5. **Run is opt-in and leaves a record.** Off unless configured. When on, it takes the same input as render, renders again on the server, sends the query, and writes `query.issued` before the source is contacted and `query.result` or `query.failed` after, to a hash-chained log that a command verifies.
+6. **Three ways in:** an HTTP JSON API (loopback by default), a CLI, a library entry point.
+7. **A graph page** that shows the catalogue as a graph of types, takes starts and goals, shows routes, and lets a person pivot by hand (render always; run only when the service has it on).
+8. **The workbench can switch over** by replacing its moved modules with imports, with no change to its ledger, its record of past cases or its `runQuery` custody point.
+
+### Non-goals (first version)
+
+- Ad hoc query text from a caller. The service renders and runs **pivots** only; text never arrives in a request. (The library still exposes the guard and the connectors, which is what the workbench's ad hoc path uses.)
+- Running playbooks. The playbook manifest and its checks move here (they are catalogue), and the catalogue endpoint lists them; walking one with custody stays in the workbench.
+- Cases, cards, markings policy, budgets as proposals, reuse of earlier answers. Those need the workbench's case record.
+- Multi-user accounts, TLS termination, a job queue, saved GUI sessions, a result browser. The log is verified by a command, not browsed.
+- A keyword or embedding fallback when no model is configured: `plan-goals` then answers that it is not configured.
+- New connector kinds. The four that exist move: local SQL, files, HTTP, Trino.
+
+### Anti-goals (these make it a failure even if it runs)
+
+- A query reaches a source through pivot and is not in the log, or is in the log only after the source answered.
+- The run endpoint accepts query text, or runs text that was not rendered from a loaded pivot and passed by the guard in the same call.
+- A guard rule is weakened or dropped in the move (guarded tables, window literals, number-glued keywords, control characters, single statement, read only, explain shape, table functions).
+- An empty answer is reported as a proven negative without both a complete inventory and full coverage.
+- A model's output decides anything without passing the deterministic check, or model text is shown as markup.
+- A real host name, address, account or table name from the owner's environment is committed. This repository is public.
+- The workbench's custody is split: some of its queries logged by pivot, some by its ledger.
+
+## 3. Constraints
+
+- **TypeScript on Bun, no runtime npm dependencies.** Development dependencies only: `@types/bun`, `typescript`, `happy-dom`. YAML is `Bun.YAML`, SQLite is `bun:sqlite`, HTTP is `Bun.serve` and `fetch`, hashing is `Bun.CryptoHasher`.
+- **Compiles under the workbench's compiler settings.** The workbench type-checks the sources it imports, so pivot's `tsconfig.json` is the workbench's (strict, `verbatimModuleSyntax`, bundler resolution, imports without extensions).
+- **Move, do not rewrite.** A moved file keeps its names, signatures, messages and tests. A change to a moved file is listed in the plan with its reason; there are few.
+- **Public repository.** Sample adapters and data are invented. Addresses are loopback or the documentation ranges; names are under `example.net` and the reserved test names. A hygiene test enforces it, and an optional list of private terms kept outside the repository is checked when present.
+- **Apache-2.0.** Every source file carries one SPDX line.
+- **One process, one writer.** The log has one writer at a time; a second process that opens it for writing is refused.
+
+## 4. What moves, what stays, and the seam
+
+Paths on the left are the workbench's, relative to its repository root.
+
+| Workbench file | Goes to (pivot) | Note |
+|---|---|---|
+| `src/core/canonical.ts`, `hash.ts`, `schema.ts` | `src/base/` | **Copied**, not moved: see ruling R3 |
+| vocabulary in `src/core/types.ts` (`Marking`, `Where`, `TimeWindow`, `Observable`, `Coverage`, `Cost`, `EmptyMeans`, `Span`, `Sighting`, `Observed`, their lists and limits), `isCoverage` and `isObserved` from `src/core/state/shapes.ts`, `BELONGS_ID` from `src/core/wire.ts` | `src/types.ts` | The workbench re-exports them |
+| `src/modules/manifests.ts` | `src/catalogue/manifests.ts` | Extended (section 5) |
+| `src/modules/observables.ts`, `playbooks.ts`, `inventories.ts` | `src/catalogue/` | Unchanged but for import paths and one message |
+| `src/modules/registry.ts` | `src/catalogue/registry.ts` | Loses `record` (the ledger write); gains `manifests()` and a `trustedOnlyKinds` option |
+| `RootConfig` from `src/modules/config.ts` | `src/catalogue/roots.ts` | The rest of `config.ts` stays |
+| `src/modules/sqlguard.ts` | `src/guard/sqlguard.ts` | Unchanged |
+| `src/modules/secrets.ts` | `src/secrets.ts` | Unchanged |
+| `src/modules/connectors/*` | `src/connectors/*` | `rowsOfBlob` takes a structural `issued` type instead of a ledger payload |
+| `src/modules/seeker.ts` | `src/plan/seeker.ts` | `cheapestSeeker` kept as a wrapper over the new search |
+| `bindPivot`, `PivotError`, `yielded` from `src/modules/pivots.ts` | `src/plan/pivots.ts` | `yielded` takes columns and rows |
+| `checkBound`, `checkWindow`, `overlaps`, `rowsHash`, and the empty-meaning and reading rules inside `runner.ts` | `src/plan/render.ts`, `src/plan/proof.ts` | Lifted out as exported functions; the runner calls them |
+| `src/modules/observe.ts` | `src/plan/observe.ts` | Unchanged |
+| the loop of `runRoute` in `src/modules/routes.ts` | `src/plan/follow.ts` | The call to `runPivot` becomes an executor argument |
+| `src/web/graphlayout.ts`, `dom.ts`, `svg.ts` | `src/web/` | Unchanged; the layout takes a structural model type |
+
+**Stays in the workbench:** `runner.ts` (`runQuery`, the one way its queries reach a source), `runPivot`, `runRoute` as a wrapper, `reuse.ts`, `playbook-run.ts`, `proposals.ts`, `revalidate.ts`, `pins.ts`, `config.ts`, the ledger, the fold (including `graphOf(CaseState)`), every lens, and its own `canonical`, `hash` and `schema`.
+
+**The seam.** pivot exposes pure planning and the means to reach a source; whoever calls decides custody.
+
+- `Registry`, `Observables`, the guard, `ConnectorPool`: the catalogue and the means.
+- `planRoutes`, `renderPivot`, `emptyMeans`, `observe`, `yielded`: pure. They contact nothing and write nothing.
+- `followRoute(…, exec)`: the route walker with an **executor** argument. The workbench passes one that calls its `runPivot` (ledger custody). pivot's service passes one that calls `runLogged` (pivot's log). The walker itself never touches a connector.
+- `runLogged`, `RunLog`, the service: pivot's own custody. The workbench never imports these; a test in the workbench fails if it does.
+
+A connector's `run` is called in exactly two places across both projects: the workbench's `runner.ts` and pivot's `src/run/run.ts`. Each project has a test that holds its own to one place.
+
+## 5. Adapters
+
+An adapter is a source manifest plus the pivots and inventories that use it. The source manifest gains optional fields; every manifest that loads today still loads, with the same hash (the hash is of the file's bytes).
+
+```yaml
+kind: source
+id: assets
+title: Asset list
+purpose: Says whether a host or address is one the organisation owns.   # new: what it is used for
+answers:                                                                # new: questions it helps with
+  - is this address one of ours
+  - which asset holds this address
+connector: files
+location: ../data
+marking: "TLP:GREEN"
+where: machine
+tables:
+  - name: assets
+    about: One row per internal host.                                   # new
+    file: assets.csv
+    format: csv
+    columns:
+      - { name: asset,   type: asset,   meaning: The host's registered name. }      # meaning is new
+      - { name: address, type: address, meaning: The address it was issued. }
+```
+
+- `purpose` (at most 400 characters), `answers` (at most 8 lines of at most 200), `tables[].about` and `columns[].meaning` (at most 200 each). Control characters are refused. Endpoint `columns` may be written as names (as today) or as `{ name, type, meaning }`.
+- A pivot may state `answers:` (one line, at most 200 characters): the question the lookup answers.
+- **Schema in** is derived, not written twice: for each pivot of the source, the type it takes, the placeholders its query binds, and whether it needs a window. **Schema out** is the pivot's `yields` (column to type), its `times` columns, and the columns of the tables or endpoint it reads, with their meanings.
+- The catalogue gives each adapter as one view: `{ id, title, purpose, answers, access: { connector, where, marking, confirmed, cost, limits, needs_credential }, in, out, fields, inventories, quality }`. As in the workbench, `location`, `credential`, `user`, folders and roots are never in a view.
+- Text from an untrusted root is withheld from any model and from titles, as the workbench does: the id stands in for the title, and `purpose`, `answers`, `about` and `meaning` are dropped with `text_withheld: true`.
+
+The guard is unchanged. What it enforces, by where: `assertReadOnly` (one statement, a read, no write word, no control or separator character, backtick and bracket identifiers refused); `checkGuardrails` on guarded tables (a time filter, no `select *`, no exact distinct count, a sort needs a limit, time literals carry a zone); `checkGuardedShape` (one select over the guarded table alone, a where clause that begins with the time column against exactly the request's two window literals, numeric limits within the source's row limit, no join, union, intersect, except, with, or, offset; a number must end at a space or punctuation; explain only as `explain (type …, format …)`; no table functions; no metadata tables). Its tests move with it, unedited.
+
+## 6. Routing
+
+### 6.1 Input and output
+
+```
+starts: [{ type, value }]            at most 50
+goals:  [{ kind: "type", type } | { kind: "inventory", inventory }]     at most 20
+window: { from, to }                 each null or a UTC timestamp with milliseconds
+limits: { max_hops 4 (cap 6), max_routes 5 per goal (cap 20), max_weight null, allow_unconfirmed false }
+```
+
+- A **type goal** is reached by any route that arrives at that type. Asking for a type already among the starts asks for new values of it (the workbench's rule).
+- An **inventory goal** is reached by a route whose last hop is a pivot that names that inventory. This is the "does it belong?" question; "one of ours" is one inventory goal per list that could say so.
+
+The answer is per goal: its routes, or the reason it has none (`unknown type`, `no pivot finds a <type>`, `no route within <n> hops`, `the only routes use unconfirmed sources: <ids>`, `the only routes are over the weight limit`). A start whose value is not of its type, or whose type is unknown, is listed under `refused` and left out; the rest of the request is still answered.
+
+### 6.2 Search
+
+One pass. Each pivot is an edge between types, as now. From each distinct start type the search walks simple paths over pivots (no pivot twice) depth-first to `max_hops`. Arriving at a node that satisfies a goal records a route for that goal; the walk carries on for the other goals but records nothing more for that goal further down the same path, so a route still ends at its first arrival. Routes are sorted by weight, then hops, then pivot ids, and cut to `max_routes` per goal. The walk counts its steps and stops at 20 000 with the caveat `search stopped early`; a dense catalogue cannot hang a request.
+
+`cheapestSeeker(registry).routes(have, want, limits, blocked)` remains, as this search with one type goal, so the workbench and its tests see no change.
+
+### 6.3 What each route says
+
+- `hops`: each with pivot, title, source, from, to, weight, unit, free, needs_window, empty_means, confirmed, marking, and (new) inventory.
+- `weight` (the sum, used for order) and `costs` (the sum per unit, since units differ between sources).
+- `caveats`, in fixed wording: a hop that needs a budget; an unconfirmed source (when allowed); a hop that needs a window when the window is open; a source quality note whose range overlaps the window.
+- `proof`: what an empty answer along this route would mean.
+
+### 6.4 Proof
+
+The workbench's rule, kept exactly, for one lookup: an empty answer is a **proven negative** only when the pivot's `empty_means` is `proven-negative`, the inventory it names (if any) is declared complete, **and** the source reported full coverage. Anything else is **not seen**. A complete inventory must state its basis and may not be derived; a pivot that names an inventory takes its `empty_means` from it. All of that is the registry's existing cross-check.
+
+For a route, at planning time: `proof.empty` is `proven-negative` only when every hop's is. The line says the condition out loud: "an empty answer is a proven negative for <scope>, if every lookup reports full coverage and no value is left unfollowed".
+
+When a route is followed: a goal's outcome is `proven-negative` only when nothing was reached, some route for the goal has `proof.empty` of `proven-negative`, and on that route every hop ran on every value it had with status done and full coverage (no fan-out cap, no run cap, no failure, no budget wait). Otherwise it is `not-seen`, or `blocked` when nothing could run.
+
+## 7. Semantic goals
+
+`plan-goals` takes `{ question, starts? }` and returns proposed goals and starts, each with a one-line why.
+
+1. **Deterministic first.** Words of the question that match a type's pattern become starts marked `from: "question"`. No model is needed for that.
+2. **The model proposes.** It is sent the catalogue as text (types, adapters with purpose and answers, inventories with scope; trusted roots only) and the question. The request carries a JSON schema with `strict` output whose `id` fields are enums of the loaded type and inventory ids: the lesson the workbench learned is that an id in free text is an id misspelt.
+3. **The check disposes.** Each goal's kind and id must agree and exist. Each start's value must appear verbatim in the question and match its type's pattern. At most 5 goals. `why` is cut to 240 characters with control characters removed. One corrective re-ask names the problems; a second bad answer is a refusal with the reasons.
+4. **Reachability is attached,** by running the route search on the proposal. Nothing is rendered or run.
+
+The model is any OpenAI-compatible chat endpoint. It must be on loopback unless `model.allow_remote: true`, because the question may hold values the owner would not send off the machine. Its credential is named in the configuration and read from the secrets file; a response that echoes it is refused. Model text is untrusted: the page shows it as text and marks it as a model's.
+
+## 8. The run endpoint and the log
+
+Off by default (`run.enabled: false`); with it off, the route does not exist (404).
+
+`run` takes `{ pivot, value, window, why, pivot_hash?, budget? }`: the input of render plus a reason. The server renders again and checks again; nothing rendered by a client is trusted. If `pivot_hash` is given and the loaded pivot has changed, it refuses. A costly pivot (weight above zero) runs only within `run.budgets[unit]` from the configuration and the request's `budget`; with no ceiling configured for its unit it is refused. An estimate that has to ask the source is itself issued and logged, with purpose `estimate`.
+
+`follow` (same switch) takes the input of `routes` and walks the routes with the workbench's walker: fan-out 5 per hop, 50 lookups at most, each one through `runLogged`. It returns per-goal outcomes, the trail and the caveats.
+
+**The log** is a SQLite file, `run-log.sqlite` in the data directory, with one table of entries: `seq, ts, type, payload, prev_hash, hash`, where `hash = sha256(prev_hash + "\n" + canonical({ seq, ts, type, payload }))` and the first `prev_hash` is 64 zeros. Triggers refuse `UPDATE` and `DELETE`. Entry types:
+
+- `log.opened`: the service version and the catalogue's manifest hashes, once per start.
+- `query.issued`: written and committed **before** the connector is called. Pivot id and hash, source id and hash, inventory id, hash and completeness if any, the connector kind, the rendered text, the bound value, the window, the why, the caller (the token's name, or `loopback`), the purpose (`result` or `estimate`).
+- `query.result`: rows, rows hash, coverage, cost, duration, what an empty answer meant, and the sha256 and size of the raw result.
+- `query.failed`: the error's first line, scrubbed.
+
+At start, an issued query with no result or failure (the process died mid-flight) is closed with `query.failed: the service stopped before the answer was recorded`. Raw results are kept by content hash under `results/` (mode 0600) unless `run.keep_results: false`, in which case only the hash is kept.
+
+`pivot verify` re-reads the file, recomputes the chain, checks that sequence numbers run without a gap, that each issued query is closed at most once and after it was issued, and that each kept result matches its hash. It prints one line and the first bad entry, and exits 0 or 1. A chain proves order and that nothing in the middle changed; it cannot show that the end was cut off. So `GET /v1/log` gives the head hash and count for a caller to keep elsewhere, and `pivot verify --head <hash>` checks the file still contains it.
+
+## 9. API
+
+HTTP, JSON, under `/v1`. Every answer is `{ ok: true, … }` or `{ ok: false, reasons: [...] }`.
+
+| Route | Does |
+|---|---|
+| `GET /v1/health` | version, `run_enabled`, `goals_enabled`, manifest problem count |
+| `GET /v1/catalogue` | types, adapters, pivots, playbooks, inventories, problems |
+| `POST /v1/recognise` | `{ values }` to the type of each, or null |
+| `POST /v1/routes` | section 6 |
+| `POST /v1/render` | `{ pivot, value, window }` to query text, bound value, weight, local estimate, proof, caveats; or the guard's reasons |
+| `POST /v1/plan-goals` | section 7; 501 when no model is configured |
+| `POST /v1/run`, `POST /v1/follow` | section 8; 404 unless enabled |
+| `GET /v1/log` | head hash and entry count; 404 unless run is enabled |
+| `GET /`, `/app.js`, `/app.css` | the graph page |
+
+**Bind and auth.** The default is `127.0.0.1:4750`. On loopback the checks are the workbench's: `Host` must be exactly `127.0.0.1:<port>`, an `Origin` if present must be the service's own, `Sec-Fetch-Site: cross-site` is refused, a `POST` must be `application/json` and at most 1 MiB, only `GET` and `POST`, and no `Access-Control-*` header is ever sent. Binding anywhere else needs `server.allow_lan: true`, at least one token, and a `server.hosts` list of the `host:port` names the service answers to (a `Host` outside it is refused, which is the defence against DNS rebinding); without all three the service does not start. Tokens are named in the configuration (`{ name, env, run }`), read from the environment, at least 32 characters, compared in constant time. A token with `run: false` can plan but not run. On loopback a token is required only if one is configured. There is no TLS: on a LAN the token crosses in the clear, and the security notes say to put it behind a tunnel or a proxy that adds TLS.
+
+**CLI.** `pivot serve | catalogue | check | routes | render | goals | run | follow | verify`, each printing JSON, exit 0 on success, 1 on a refusal or failed check, 2 on bad usage or configuration. `run` and `follow` in the CLI need `run.enabled` like the service and write the same log.
+
+**Library.** `import { Registry, planRoutes, renderPivot, … } from "pivot"` and the browser-safe `pivot/web` (layout, DOM and SVG builders, view types). Deep paths (`pivot/guard/sqlguard`) resolve too, for the workbench's one-line re-export files.
+
+## 10. The graph page
+
+A constant page with one script and one stylesheet, under the workbench's policy: `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`. Every element is made by the DOM builder or the SVG builder from fixed lists of tags and attributes; text from the catalogue, from a source or from a model goes in as text nodes. A lint test refuses HTML sinks under `src/web`; Trusted Types is the barrier.
+
+What it does:
+
+- **Starts.** Paste values; each is recognised by type (the person can correct the type). **Goals.** Pick types or inventories, or type a question and review what `plan-goals` proposes; a proposal is applied only when the person accepts it.
+- **Types view.** The catalogue as a graph: a node per type, an edge per pivot. Start types and goal types are marked, and the hops of the selected route are highlighted. A route list beside it gives weight, costs, caveats and the proof line.
+- **Values view.** The start values as nodes. Selecting a value lists the pivots that take its type. Choosing one calls render and shows the query text, the guard's verdict, the proof line and the caveats. A Run control exists only when the service reports `run_enabled`; its result's found values become nodes linked to the value they came from, so the person pivots onward from any of them.
+- Nothing is saved; a reload starts clean. A token, when one is needed, is typed in and held in memory only.
+
+**Shared with the workbench's Graph lens:** the layered layout (`layoutGraph`), the SVG builder and the DOM builder move to pivot and both projects use them. The layout's input is narrowed to the fields it reads (`key`, `type`, `value`, `starting` on nodes; `key`, `from`, `to` on edges), so the workbench's `GraphModel` (with its cards) and pivot's own models both fit. The workbench's `graphOf`, which folds a case's record, and its lens stay where they are.
+
+## 11. Approaches considered
+
+**How the workbench depends on pivot.** (a) A published package: needs a registry account, a token and a publish step, for a consumer count of one. (b) A git submodule: two checkouts to keep in step by hand. (c) **A git dependency on a tag**, `"pivot": "github:homelab-next/pivot#v0.1.0"`. *Picked.* Bun runs TypeScript sources as they are, so there is no build to publish; the lock file records the commit the tag resolved to, so a moved tag cannot change what is installed; the repository is public, so installing needs no credential. For work across both at once, `bun link`.
+
+**Where execution lives.** (a) pivot owns all execution and the workbench calls its run endpoint: splits the workbench's custody in two. (b) pivot has no execution at all: the lab cannot use it alone. (c) **An executor seam.** *Picked.* Planning is pure; the walker takes an executor; each project has one custody point.
+
+**The log's storage.** (a) Reuse the workbench's ledger: it is built around cases, actors and blobs, and it stays there. (b) A JSON-lines file: easy to read, but a crash mid-write leaves a torn line to reason about and locking is by hand. (c) **SQLite via `bun:sqlite`.** *Picked.* Atomic commits, a writer lock for free, and the chain is the same construction as the ledger's.
+
+**What the service will run.** (a) Any text that passes the guard: the guard is a refusal filter, not a parser, and was written to sit behind a person's review. (b) **Pivots only, rendered on the server.** *Picked.* The set of query shapes is the set the catalogue's owner wrote.
+
+**Semantic matching.** (a) Embeddings over adapter text: a model, a store and a threshold to tune, for a catalogue of tens of adapters. (b) Free-text model output parsed afterwards: ids come back misspelt. (c) **A model with enum-constrained structured output, then a deterministic check.** *Picked.*
+
+**Multi-goal search.** (a) Run the single-goal search once per start and goal: the same paths are walked again for every goal. (b) Shortest-path per goal (Dijkstra): gives one route, and the walker wants alternatives when one runs dry. (c) **One bounded depth-first enumeration that records arrivals for every goal.** *Picked.* It is the existing algorithm with a set of goals instead of one.
+
+## 12. Rulings
+
+- **R1. Separate project, this repository.** The owner's decision.
+- **R2. Plan by default; run is opt-in and logged to pivot's own hash-chained log.** The owner's decision.
+- **R3. `canonical`, `hash` and `schema` are copied, not shared.** The workbench's ledger is verified with its own copies, so no dependency can change what a recorded hash means. The workbench gains a test that both copies agree on a set of vectors.
+- **R4. The workbench depends on a tag by git** (section 11), and never imports `pivot/run/*` or `pivot/service/*`.
+- **R5. The registry does not write.** Recording loaded manifests in a ledger is the workbench's; it moves to a function there that reads `registry.manifests()` and `registry.problems`.
+- **R6. The trusted-only kinds are an option.** pivot's default is `playbook` and `inventory` (and `types`, as now, by its own rule); the workbench passes its full list.
+- **R7. The service runs pivots only,** renders on the server, and takes no query text (section 8).
+- **R8. Proof needs three things:** `empty_means: proven-negative`, a complete inventory where one is named, and full coverage. For a route, every hop and every value (section 6.4).
+- **R9. LAN needs three things:** `allow_lan`, a token, and a host list (section 9). Run on a LAN needs a token marked `run: true`.
+- **R10. Raw results are kept by default,** by hash, beside the log; `run.keep_results: false` keeps the hash only. *For the owner to confirm:* the default could as well be off.
+- **R11. The layout and the two builders are shared; the models are not** (section 10).
+- **R12. The moved code is published under Apache-2.0.** *For the owner to confirm:* the moved files are the owner's own work, and moving them here makes them public under this licence.
+- **R13. Default port 4750.** It does not collide with the workbench's server or its sample fixture.
+- **R14. The sample is the workbench's invented sample, cut down** to types, sources, pivots, inventories, one playbook, the data generator and the reputation fixture, with the new adapter fields filled in.
+
+## 13. What comes after
+
+Playbooks run by the service; a result browser over the log; saved sessions in the page; an MCP front for the same handlers; signing the log head.
