@@ -87,7 +87,7 @@ const HOST_OK = /^(127\.0\.0\.1|localhost|\[::1\]|(.+\.)?example\.(com|net|org)|
 test("every URL host in the repository is loopback, a reserved example name, or on the short list", () => {
   const hits: string[] = [];
   for (const f of textFiles()) f.lines.forEach((line, i) => {
-    for (const m of line.matchAll(/https?:\/\/([^\s\/:"'<>)`\\{}$]+)/g)) {
+    for (const m of line.matchAll(/https?:\/\/(?:[^\s\/@"'<>)`]*@)?(\[[0-9a-f:.]+\]|[^\s\/:"'<>)`\\{}$]+)/g)) {
       const host = m[1]!.toLowerCase();
       if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) continue; // the address test owns these
       if (!HOST_OK.test(host)) hits.push(`${f.path}:${i + 1}`);
