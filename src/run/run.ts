@@ -17,7 +17,12 @@ import type { RunLog } from "./log";
 import type { ResultStore } from "./results";
 
 export interface RunDeps extends PlanDeps { log: RunLog; results: ResultStore | null; budgets: Record<string, number> }
-export interface RunInput { pivot: string; value: string; window: TimeWindow; why: string; caller: string; pivot_hash?: string | null; budget?: number | null }
+/**
+ * What a series of runs has spent so far, per cost unit. Pass one map to every run of a follow: the ceiling then caps the follow's
+ * total, not each lookup. A run adds its cost once its query is issued, whatever the source answers.
+ */
+export type Spent = Map<string, number>;
+export interface RunInput { pivot: string; value: string; window: TimeWindow; why: string; caller: string; pivot_hash?: string | null; budget?: number | null; spent?: Spent | null }
 export type RunResult =
   | { status: "done"; query: string; seq: number; outcome: "answered" | "empty" | "partial"; rows: number; rows_hash: string; coverage: Coverage;
       columns: string[]; data: Json[][]; empty: EmptyMeans | null; reading: string; observed: Observed; cost: Cost | null }
@@ -91,7 +96,7 @@ async function issueAndRun(q: Issue): Promise<Issued> {
 
 /**
  * Runs a pivot on a value with custody. Renders and checks it again from the registry as it is now (nothing a caller rendered is
- * trusted), keeps a costly pivot within the configured ceiling for its unit, writes query.issued before the source is contacted and
+ * trusted), keeps a costly pivot within the configured ceiling for its unit (less what `spent` says has gone already), writes query.issued before the source is contacted and
  * query.result or query.failed after. A refusal or a wait for a budget before any contact writes nothing.
  */
 export async function runLogged(deps: RunDeps, input: RunInput): Promise<RunResult> {
@@ -108,6 +113,7 @@ export async function runLogged(deps: RunDeps, input: RunInput): Promise<RunResu
   const unit = source.cost.unit;
   const issue = { deps, input, pivot, source, inventory, connector };
   let req: QueryRequest = { ...p.req, bound: { ...p.req.bound }, window: { ...p.req.window } };
+  let charged: Cost | null = null;
 
   if (rendered.weight > 0) {
     const configured = Object.hasOwn(deps.budgets, unit) ? deps.budgets[unit] : undefined;
@@ -117,7 +123,11 @@ export async function runLogged(deps: RunDeps, input: RunInput): Promise<RunResu
     // the request may lower the ceiling, never raise it
     const asked = input.budget ?? ceiling;
     if (!isAmount(asked)) return { status: "refused", reasons: ["the budget must be a number of zero or more"] };
-    const budget = Math.min(asked, ceiling);
+    // what is left for this run: the figure, less what the runs that share `spent` have already used
+    const used = input.spent?.get(unit) ?? 0;
+    const budget = Math.max(0, Math.min(asked, ceiling) - used);
+    // the declared weight is the least a run costs: past the budget, nothing is sent, not even an estimate
+    if (budget <= 0 || rendered.weight > budget) return { status: "needs_budget", estimate: { amount: Math.max(rendered.weight, estimate?.amount ?? 0), unit }, ceiling, unit };
     req = { ...req, budget };
     let estimateReq: QueryRequest | null;
     let estimateText = "";
@@ -143,10 +153,12 @@ export async function runLogged(deps: RunDeps, input: RunInput): Promise<RunResu
     }
     // the pivot's declared weight is the least a run of it is taken to cost; an estimate can only raise that
     const cost: Cost = { amount: Math.max(rendered.weight, estimate?.amount ?? 0), unit };
-    if (budget <= 0 || cost.amount > budget) return { status: "needs_budget", estimate: cost, ceiling, unit };
+    if (cost.amount > budget) return { status: "needs_budget", estimate: cost, ceiling, unit };
+    charged = cost;
   }
 
   const ran = await issueAndRun({ ...issue, req, text: rendered.text, purpose: "result" });
+  if (charged !== null && input.spent != null) input.spent.set(charged.unit, (input.spent.get(charged.unit) ?? 0) + charged.amount);
   if (ran.status === "failed") return ran;
   const { out } = ran;
   const rows = out.rows.length;

@@ -126,3 +126,18 @@ test("a source may not point at the service itself", async () => {
     await t.stop();
   }
 });
+
+test("a follow keeps to the ceiling in total, not per lookup", async () => {
+  const t = served({ run: true, budgets: { lookups: 10 } });
+  try {
+    const starts = ["192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"].map((value) => ({ type: "address", value }));
+    const r = await t.post("/v1/follow", { starts, goals: [{ kind: "type", type: "verdict" }], window: W, limits: { max_hops: 1 }, why: "how bad are they" });
+    expect(r.ok).toBe(true);
+    // address_to_verdict weighs 5 lookups: two fit under a ceiling of 10, the third would pass it
+    const results = entries(t).filter((e) => e.type === "query.result");
+    expect(results).toHaveLength(2);
+    expect(r.caveats).toContain("address_to_verdict: needs a budget");
+  } finally {
+    await t.stop();
+  }
+});

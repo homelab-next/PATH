@@ -267,6 +267,11 @@ pivots:
     expect(deps.log.read().slice(3).map((e) => [e.type, e.payload.purpose ?? null])).toEqual([
       ["query.issued", "estimate"], ["query.result", null], ["query.issued", "result"], ["query.result", null],
     ]);
+    // a budget of nothing, or one below the declared weight, sends no estimate either
+    const before = deps.log.read().length;
+    expect(await runLogged(tdeps, { ...input, budget: 0 })).toMatchObject({ status: "needs_budget", ceiling: 100, unit: "rows" });
+    expect(await runLogged({ ...tdeps, budgets: { rows: 0.5 } }, input)).toMatchObject({ status: "needs_budget", unit: "rows" });
+    expect(deps.log.read()).toHaveLength(before);
     pool.closeAll();
   } finally {
     standin.stop();
@@ -288,4 +293,17 @@ test("an HTTP source's location is in neither the render answer, the run answer 
   expect(bytes).toContain("{reputation}");
   expect(bytes).not.toContain(host);
   expect(bytes).not.toContain(new URL(sample.fixture.url).hostname + ":");
+});
+
+test("runs that share a tally keep to the ceiling in total", async () => {
+  const spent = new Map<string, number>();
+  const d = { ...deps, budgets: { lookups: 10 } };
+  expect((await runLogged(d, { ...verdict, spent })).status).toBe("done");
+  expect((await runLogged(d, { ...verdict, value: "192.0.2.11", spent })).status).toBe("done");
+  expect(spent.get("lookups")).toBe(10);
+  const before = deps.log.read().length;
+  expect(await runLogged(d, { ...verdict, value: "192.0.2.12", spent })).toMatchObject({ status: "needs_budget", ceiling: 10, unit: "lookups" });
+  expect(deps.log.read()).toHaveLength(before);
+  // without the tally each run is judged on its own
+  expect((await runLogged(d, { ...verdict, value: "192.0.2.12" })).status).toBe("done");
 });

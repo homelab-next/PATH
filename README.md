@@ -99,7 +99,7 @@ server:
 run:
   enabled: false                   # default: plan only
   keep_results: true               # false keeps only each result's hash
-  budgets: {}                      # a ceiling per cost unit, e.g. { lookups: 10 }
+  budgets: {}                      # a ceiling per cost unit, e.g. { lookups: 10 }; see "What a ceiling caps"
   parallel: 2                      # run and follow requests at once
 model:                             # default: none (plan-goals answers 501)
   base_url: http://127.0.0.1:1234/v1
@@ -108,6 +108,8 @@ model:                             # default: none (plan-goals answers 501)
   timeout_ms: 30000
   allow_remote: false              # a model off this machine is refused unless true
 ```
+
+**What a ceiling caps.** A lookup whose pivot costs something (weight above zero) runs only when its cost fits under `run.budgets[unit]`; a unit with no ceiling runs nothing. The cost is the larger of the pivot's declared weight and the source's estimate. One `run` call is capped at the ceiling (or at its `--budget`/`budget`, if lower). One `follow` call is capped at the ceiling **in total**: its lookups share one tally per unit, and once the next would pass the ceiling it answers "needs a budget" for that hop. The ceiling does not limit separate calls: each `run` and each `follow` starts again from zero, and so does each process. Asking a source for an estimate (a Trino `EXPLAIN`) is logged but not counted. Lookups that cost nothing are limited only by the follow's 50-lookup cap.
 
 Tokens are read from the environment variable named by `env`, must be at least 32 characters, and a token with `run: false` may plan but not run.
 

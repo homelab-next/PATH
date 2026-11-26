@@ -18,6 +18,7 @@ import { checkWindow } from "../plan/window";
 import { LogBusyError, RunLog } from "../run/log";
 import { ResultStore } from "../run/results";
 import { MAX_WHY, runLogged } from "../run/run";
+import type { Spent } from "../run/run";
 import type { RunDeps, RunResult } from "../run/run";
 import { verifyLog } from "../run/verify";
 import { Secrets, SecretError } from "../secrets";
@@ -248,8 +249,9 @@ async function execute(name: string, p: Parsed, config: PivotConfig): Promise<Ex
       const input = planOf(p);
       return withRun(config, async (deps) => {
         try {
+          const spent: Spent = new Map(); // one tally for the whole follow: the ceiling caps its total
           const r = await followRoutes<HopRun & { query: string | null }>(deps.registry, deps.observables, input, async (hop, value) => {
-            const run = await runLogged(deps, { pivot: hop.pivot, value, window: input.window, why: `${why} — ${hop.title}`.slice(0, MAX_WHY), caller: "cli" });
+            const run = await runLogged(deps, { pivot: hop.pivot, value, window: input.window, why: `${why} — ${hop.title}`.slice(0, MAX_WHY), caller: "cli", spent });
             switch (run.status) {
               case "done": return { status: "done", query: run.query, coverage: run.coverage, columns: run.columns, rows: run.data };
               case "failed": return { status: "failed", query: run.query };

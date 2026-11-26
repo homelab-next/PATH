@@ -17,6 +17,7 @@ import { renderPivot } from "../plan/render";
 import { planRoutes, SEARCH_CAPS } from "../plan/search";
 import type { Goal, PlanInput, Start } from "../plan/search";
 import { MAX_WHY, runLogged } from "../run/run";
+import type { Spent } from "../run/run";
 import type { RunDeps, RunResult } from "../run/run";
 import type { TimeWindow } from "../types";
 import type { Caller } from "./auth";
@@ -193,8 +194,9 @@ export const ROUTES: Record<string, Route> = {
       const why = b.why as string;
       const run = ctx.run!;
       return orBadRequest(async () => {
+        const spent: Spent = new Map(); // one tally for the whole follow: the ceiling caps its total
         const r = await followRoutes<ServiceHop>(ctx.registry, ctx.observables, input, async (hop, value) =>
-          hopRunOf(await runLogged(run, { pivot: hop.pivot, value, window: input.window, why: `${why} — ${hop.title}`.slice(0, MAX_WHY), caller: caller.name })));
+          hopRunOf(await runLogged(run, { pivot: hop.pivot, value, window: input.window, why: `${why} — ${hop.title}`.slice(0, MAX_WHY), caller: caller.name, spent })));
         return answer(r);
       });
     })),

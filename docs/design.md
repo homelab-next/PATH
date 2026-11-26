@@ -176,7 +176,7 @@ The model is any OpenAI-compatible chat endpoint. It must be on loopback unless 
 
 Off by default (`run.enabled: false`); with it off, the route does not exist (404).
 
-`run` takes `{ pivot, value, window, why, pivot_hash?, budget? }`: the input of render plus a reason. The server renders again and checks again; nothing rendered by a client is trusted. If `pivot_hash` is given and the loaded pivot has changed, it refuses. A costly pivot (weight above zero) runs only within `run.budgets[unit]` from the configuration and the request's `budget`; with no ceiling configured for its unit it is refused. An estimate that has to ask the source is itself issued and logged, with purpose `estimate`.
+`run` takes `{ pivot, value, window, why, pivot_hash?, budget? }`: the input of render plus a reason. The server renders again and checks again; nothing rendered by a client is trusted. If `pivot_hash` is given and the loaded pivot has changed, it refuses. A costly pivot (weight above zero) runs only within `run.budgets[unit]` from the configuration and the request's `budget`; with no ceiling configured for its unit it is refused. The ceiling caps one call: a `run`, or a `follow` in total, whose lookups share one tally per unit. Separate calls are not summed. An estimate that has to ask the source is itself issued and logged, with purpose `estimate`.
 
 `follow` (same switch) takes the input of `routes` and walks the routes with the workbench's walker: fan-out 5 per hop, 50 lookups at most, each one through `runLogged`. It returns per-goal outcomes, the trail and the caveats.
 

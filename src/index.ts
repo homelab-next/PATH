@@ -30,7 +30,7 @@ export { followRoute, followRoutes } from "./plan/follow";
 export type { HopRun } from "./plan/follow";
 
 export { runLogged } from "./run/run";
-export type { RunDeps, RunInput, RunResult } from "./run/run";
+export type { RunDeps, RunInput, RunResult, Spent } from "./run/run";
 export { RunLog } from "./run/log";
 export { verifyLog } from "./run/verify";
 export type { VerifyReport } from "./run/verify";
