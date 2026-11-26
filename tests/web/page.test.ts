@@ -26,7 +26,8 @@ test("the page is a constant with one script and one stylesheet, under the polic
   expect(html.match(/<div id="app">/g)).toHaveLength(1);
   expect(html).toContain(`<script src="/app.js" type="module">`);
   expect(html).toContain(`<link rel="stylesheet" href="/app.css">`);
-  expect(html).not.toMatch(/style=|on\w+=/);
+  expect(html).not.toMatch(/\sstyle=|\son\w+=/);
+  expect(html).toContain(`<meta name="viewport" content="width=device-width, initial-scale=1">`);
 });
 
 test("the two files carry the same headers", async () => {

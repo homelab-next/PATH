@@ -12,7 +12,7 @@ import type { Coverage, Observable, TimeWindow } from "../../src/types";
 import { followRoute, followRoutes, MAX_PIVOT_RUNS } from "../../src/plan/follow";
 import type { FollowOneInput, HopRun } from "../../src/plan/follow";
 import { prepare } from "../../src/plan/render";
-import { DEFAULT_SEARCH } from "../../src/plan/search";
+import { DEFAULT_SEARCH, enumerate } from "../../src/plan/search";
 import type { Goal, SearchLimits } from "../../src/plan/search";
 import type { Hop } from "../../src/plan/seeker";
 import { sampleDeps } from "../helpers/sample-deps";
@@ -382,3 +382,16 @@ function executorWithReasons(deps: PlanDeps, window: TimeWindow): (hop: Hop, val
     return inner(hop, value);
   };
 }
+
+test("followRoute walks the routes a given seeker returns, and only those", async () => {
+  const { registry, observables: obs } = sample.deps;
+  const sent: [string, string][] = [];
+  const none = await followRoute(registry, obs, { have: [ABSENT], goal: ASSETS, limits: DEFAULT_SEARCH, routes: () => [] }, executor(sample.deps, W, sent));
+  expect(none.outcome).toBe("blocked");
+  expect(sent).toEqual([]);
+  const direct = (have: string[], blocked: ReadonlySet<string>) =>
+    (enumerate(registry, have, [ASSETS], DEFAULT_SEARCH, blocked).routes.get("inventory:assets") ?? []).filter((r) => r.hops.length === 1);
+  const r = await followRoute(registry, obs, { have: [ABSENT], goal: ASSETS, limits: DEFAULT_SEARCH, routes: direct }, executor(sample.deps, W, sent));
+  expect(sent).toEqual([["address_to_asset", "203.0.113.250"]]);
+  expect(r.clean).toEqual(["address_to_asset"]);
+});

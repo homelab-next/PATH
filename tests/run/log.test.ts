@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GENESIS } from "../../src/base/hash";
@@ -72,4 +72,14 @@ test("entries survive a reopen and keep the chain", () => {
   expect(log.head().entries).toBe(2);
   expect(verifyLog(path)).toMatchObject({ ok: true, entries: 2 });
   log.close();
+});
+
+test("the log file is readable by its owner only, even in a folder others may read", () => {
+  chmodSync(dir, 0o755);
+  const log = RunLog.open(path, { version: "test" }, { now });
+  try {
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  } finally {
+    log.close();
+  }
 });

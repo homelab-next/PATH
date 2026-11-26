@@ -109,7 +109,15 @@ function costsOf(hops: Hop[]): Cost[] {
   return [...sums].map(([unit, amount]) => ({ amount, unit }));
 }
 
-function caveatsOf(registry: Registry, hops: Hop[], window: TimeWindow): string[] {
+/** The hop a pivot makes, as the search builds it; null when the registry holds no such pivot or no source for it. */
+export function hopFor(registry: Registry, pivotId: string): Hop | null {
+  const p = registry.pivot(pivotId);
+  const s = p === null ? null : registry.source(p.source);
+  return p === null || s === null ? null : hopOf(p, s, registry.rootOf(s.dir)?.trusted === true);
+}
+
+/** A route's caveats, in fixed wording: budget, unconfirmed source, window, overlapping quality notes. */
+export function caveatsOf(registry: Registry, hops: Hop[], window: TimeWindow): string[] {
   const out: string[] = [];
   for (const h of hops) {
     if (!h.free) out.push(`${h.pivot}: needs a budget (${h.weight} ${h.unit})`);

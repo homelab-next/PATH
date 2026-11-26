@@ -32,6 +32,8 @@ const TYPES = ["log.opened", "query.issued", "query.result", "query.failed"];
 /**
  * Read-only. `results` is the folder of kept raw results (null: not checked). `head` is a hash the caller kept earlier.
  * The file is read as bytes and opened in memory, so a writer holding it exclusively does not block this and nothing is written.
+ * The limits that follow from that: the whole log is held in memory, and a copy read while a commit is under way, or after a crash
+ * left a hot journal beside the file, can be torn and fail; run it again once the writer is idle or the log has been reopened.
  */
 export function verifyLog(path: string, opts: { results?: string | null; head?: string | null } = {}): VerifyReport {
   const rows = (Database.deserialize(readFileSync(path), true).query("SELECT * FROM entries ORDER BY seq").all() as Row[]);

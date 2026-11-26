@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeSampleData } from "../../scripts/make-sample-data";
@@ -108,4 +108,14 @@ test("a command reads its configuration from the given HOME", () => {
   const r = pivot(home, "catalogue");
   expect(r.code).toBe(2);
   expect(r.err).toContain("bogus_key");
+});
+
+test("the bin can be executed: a shebang for bun, then the SPDX line, and the file is executable", () => {
+  const file = join(REPO, "src", "cli", "pivot.ts");
+  const lines = readFileSync(file, "utf8").split("\n");
+  expect(lines[0]).toBe("#!/usr/bin/env bun");
+  expect(lines[1]).toBe("// SPDX-License-Identifier: Apache-2.0");
+  expect(statSync(file).mode & 0o111).not.toBe(0);
+  const mode = Bun.spawnSync(["git", "ls-files", "-s", "src/cli/pivot.ts"], { cwd: REPO, stdout: "pipe" }).stdout.toString();
+  if (mode !== "") expect(mode).toStartWith("100755");
 });

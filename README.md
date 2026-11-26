@@ -75,7 +75,7 @@ bun run pivot follow --start address=203.0.113.250 --goal inventory:assets --why
 bun run pivot verify
 ```
 
-`verify` prints one line, for example `3 entries, chain intact, head 1a2b3c4d5e6f`, and exits 1 when the chain, a gap, a double result or a kept result does not check. A chain cannot show that the end was cut off, so keep a head hash somewhere else (the service's `GET /v1/log` gives it) and check it with `pivot verify --head <hash>`.
+`verify` prints one line, for example `3 entries, chain intact, head 1a2b3c4d5e6f`, and exits 1 when the chain, a gap, a double result or a kept result does not check. A chain cannot show that the end was cut off, so keep a head hash somewhere else (the service's `GET /v1/log` gives it) and check it with `pivot verify --head <hash>`. `verify` reads a copy of the file's bytes: a copy taken in the middle of a commit, or after a crash that left a journal beside the file, can fail, and passes again once the writer is idle or the log has been reopened.
 
 `run` and `follow` open the same log file as the service, which has one writer. While the service runs they are refused with `the log is in use by another process (stop the service, or call its run endpoint)`. `run` also takes `--budget <n>` for a lookup that costs something, up to the ceiling in `run.budgets`.
 
@@ -121,7 +121,7 @@ An adapter is a source manifest plus the pivots and inventories that use it. Put
 kind: source
 id: assets
 title: Asset list
-connector: files            # files, sqlite, http or trino
+connector: files            # files, sql, http or trino
 location: ../data
 marking: "TLP:GREEN"
 where: machine

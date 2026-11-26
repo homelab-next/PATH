@@ -7,13 +7,20 @@ import type { Coverage, Observable } from "../types";
 import { yielded } from "./pivots";
 import { DEFAULT_SEARCH, enumerate, goalKey, planRoutes, SEARCH_CAPS } from "./search";
 import type { Goal, PlanInput, SearchLimits } from "./search";
-import type { Hop } from "./seeker";
+import type { Hop, Route } from "./seeker";
 
 export type HopRun =
   | { status: "done"; coverage: Coverage; columns: string[]; rows: Json[][] }
   | { status: "failed" } | { status: "needs_budget" } | { status: "refused"; reasons?: string[] };
 export interface FollowItem<R extends HopRun> { hop: Hop; value: string; run: R; found: string[] }
-export interface FollowOneInput { have: Observable[]; goal: Goal; limits: SearchLimits; max_fanout?: number; max_runs?: number }
+/**
+ * `routes`, when given, is the seeker: the routes to the goal from the types held, around the blocked pivots, best first. It defaults
+ * to the search's own `enumerate` (cheapest first), so a caller with another seeker can keep it.
+ */
+export interface FollowOneInput {
+  have: Observable[]; goal: Goal; limits: SearchLimits; max_fanout?: number; max_runs?: number;
+  routes?: (have: string[], blocked: ReadonlySet<string>) => Route[];
+}
 export interface FollowOneResult<R extends HopRun> { outcome: "answered" | "blocked"; reached: Observable[]; trail: FollowItem<R>[]; blocked: string[]; caveats: string[]; complete: boolean; clean: string[] }
 export interface FollowResult<R extends HopRun> {
   goals: { key: string; outcome: "answered" | "proven-negative" | "not-seen" | "blocked"; reached: Observable[] }[];
@@ -75,7 +82,8 @@ async function walk<R extends HopRun>(
     blocked.push(pivot);
     return true;
   };
-  const routesOf = (have: string[], without: ReadonlySet<string>) => enumerate(registry, have, [goal], limits, without).routes.get(goalKey(goal)) ?? [];
+  const routesOf = (have: string[], without: ReadonlySet<string>): Route[] =>
+    [...(input.routes?.(have, without) ?? enumerate(registry, have, [goal], limits, without).routes.get(goalKey(goal)) ?? [])];
 
   for (;;) {
     if (reached.size > 0) return finish();

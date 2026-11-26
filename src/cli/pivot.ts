@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 // SPDX-License-Identifier: Apache-2.0
 // The command line: JSON on stdout, reasons on stderr; exit 0 done, 1 a refusal or a failed check, 2 usage or configuration.
 import { existsSync, mkdirSync } from "node:fs";

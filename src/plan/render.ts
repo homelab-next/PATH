@@ -11,7 +11,7 @@ import { scrub } from "../connectors/shared";
 import { GuardError } from "../guard/sqlguard";
 import type { Cost, TimeWindow } from "../types";
 import { PivotError, bindPivot } from "./pivots";
-import { planRoutes, routeProof } from "./search";
+import { caveatsOf, hopFor, routeProof } from "./search";
 import type { RouteProof } from "./search";
 import { checkWindow } from "./window";
 
@@ -106,20 +106,15 @@ export async function prepare(deps: PlanDeps, input: RenderInput): Promise<Prepa
     estimate = null;
   }
 
-  // The one-hop route over this pivot, planned as Task 5 plans any route: its caveats and its proof are the search's own.
-  const others = new Set(deps.registry.pivots().filter((p) => p.id !== pivot.id).map((p) => p.id));
-  const plan = planRoutes(deps.registry, deps.observables, {
-    starts: [{ type: pivot.from, value: input.value }], goals: [{ kind: "type", type: pivot.to }], window,
-    limits: { max_hops: 1, max_weight: null, allow_unconfirmed: true }, blocked: others,
-  });
-  const route = plan.goals[0]?.routes[0] ?? null;
-  const hop = route?.hops[0] ?? null;
+  // The one-hop route over this pivot: its hop, caveats and proof are built by the search's own helpers.
+  const hop = hopFor(deps.registry, pivot.id);
+  const hops = hop === null ? [] : [hop];
 
   const rendered: Extract<Rendered, { ok: true }> = {
     ok: true, pivot: pivot.id, pivot_hash: pivot.hash, source: source.id, source_hash: source.hash, connector: source.connector,
     text, bound: { ...req.bound }, window: { ...window },
     weight: pivotWeight(pivot, source), unit: hop?.unit ?? source.cost.unit, estimate,
-    proof: route?.proof ?? routeProof(deps.registry, []), caveats: route?.caveats ?? [],
+    proof: routeProof(deps.registry, hops), caveats: caveatsOf(deps.registry, hops, window),
   };
   return { rendered, pivot, source, connector, req };
 }

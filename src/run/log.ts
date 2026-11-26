@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Database } from "bun:sqlite";
+import { chmodSync } from "node:fs";
 import { canonical } from "../base/canonical";
 import type { Json } from "../base/canonical";
 import { GENESIS, sha256Hex } from "../base/hash";
@@ -63,6 +64,7 @@ export class RunLog {
   static open(path: string, opened: Record<string, Json>, opts: { now?: () => Date } = {}): RunLog {
     canonical(opened); // refuse a payload that is not plain JSON before the file is touched
     const db = new Database(path, { create: true });
+    chmodSync(path, 0o600); // the queries, values and whys are the owner's alone, whatever the folder allows; journals take this mode
     const log = new RunLog(db, opts.now ?? (() => new Date()));
     try {
       db.run("PRAGMA busy_timeout = 0");
