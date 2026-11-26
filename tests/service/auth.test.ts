@@ -18,6 +18,15 @@ test.each([
   [{ bind: "0.0.0.0", allow_lan: true, tokens: [T] }, "a service that is not on loopback needs server.hosts (the host:port names it answers to)"],
   [{ tokens: [T] }, "token lab: the environment variable PIVOT_TOKEN_LAB is not set"],
 ])("%j does not start: %s", (server, reason) => { expect(startupProblems(cfg(server), {})).toContain(reason); });
+test("two tokens with one name do not start, and the message names the duplicate", () => {
+  const out = startupProblems(cfg({ tokens: [T, { ...T, env: "PIVOT_TOKEN_OTHER" }] }), { PIVOT_TOKEN_LAB: LONG, PIVOT_TOKEN_OTHER: "b".repeat(32) });
+  expect(out).toEqual(["two tokens are both named lab: every token's name must be its own"]);
+});
+test("two tokens with one value do not start, naming both tokens and never the value", () => {
+  const out = startupProblems(cfg({ tokens: [T, { name: "ops", env: "PIVOT_TOKEN_OPS", run: false }] }), { PIVOT_TOKEN_LAB: LONG, PIVOT_TOKEN_OPS: LONG });
+  expect(out).toEqual(["tokens lab and ops have the same value: every token's value must be its own"]);
+  expect(out.join(" ")).not.toContain(LONG);
+});
 test("a token under 32 characters does not start", () => { expect(startupProblems(cfg({ tokens: [T] }), { PIVOT_TOKEN_LAB: "short" })).toEqual(["token lab: the value is under 32 characters"]); });
 test("run on a LAN with only plan tokens does not start", () => {
   const lan = { bind: "0.0.0.0", allow_lan: true, hosts: ["pivot.example.net:4750"], tokens: [{ ...T, run: false }] };

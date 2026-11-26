@@ -23,8 +23,17 @@ export function startupProblems(config: PivotConfig, env: Record<string, string 
     if (server.tokens.length === 0) out.push("a service that is not on loopback needs at least one token");
     if (server.hosts.length === 0) out.push("a service that is not on loopback needs server.hosts (the host:port names it answers to)");
   }
+  const seenName = new Set<string>();
+  const byValue = new Map<string, string>();
   for (const t of server.tokens) {
+    if (seenName.has(t.name)) out.push(`two tokens are both named ${t.name}: every token's name must be its own`);
+    seenName.add(t.name);
     const value = env[t.env];
+    if (value !== undefined && value !== "") {
+      const first = byValue.get(value);
+      if (first !== undefined && first !== t.name) out.push(`tokens ${first} and ${t.name} have the same value: every token's value must be its own`);
+      else byValue.set(value, t.name);
+    }
     if (value === undefined || value === "") out.push(`token ${t.name}: the environment variable ${t.env} is not set`);
     else if (value.length < MIN_TOKEN_LENGTH) out.push(`token ${t.name}: the value is under ${MIN_TOKEN_LENGTH} characters`);
   }
