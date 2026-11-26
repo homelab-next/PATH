@@ -11,5 +11,5 @@ const sources = files(SRC).map((f) => ({ file: relative(SRC, f), text: readFileS
 
 test("a connector's run is called in one file", () => {
   const callers = sources.filter(({ file, text }) => !file.startsWith("connectors/") && /\bconnector\.run\(|\.pool\.for\([^)]*\)\.run\(/.test(text)).map((s) => s.file);
-  expect(callers).toEqual([]); // becomes ["run/run.ts"] in Task 8
+  expect(callers).toEqual(["run/run.ts"]);
 });
