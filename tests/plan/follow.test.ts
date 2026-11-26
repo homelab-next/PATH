@@ -342,3 +342,43 @@ test("a goal with no route is blocked", async () => {
   const r = await followRoutes(sample.deps.registry, sample.deps.observables, { starts: [{ type: "account", value: "j.doe" }], goals: [{ kind: "type", type: "verdict" }], window: W, limits: { max_hops: 1 } }, executor(sample.deps, W, []));
   expect(r.goals[0]).toEqual({ key: "type:verdict", outcome: "blocked", reached: [] });
 });
+
+// ---- design 6.4: a route's proof is judged on that route's hops only ----
+
+const OPEN: TimeWindow = { from: null, to: null };
+
+test("a refused hop on another route leaves the proven route's negative standing, and says why it was refused", async () => {
+  // no window: the windowed pivots on the longer routes are refused; the direct complete-inventory lookup runs with full coverage
+  const r = await followRoutes(sample.deps.registry, sample.deps.observables, { starts: [ABSENT], goals: [ASSETS], window: OPEN }, executorWithReasons(sample.deps, OPEN));
+  expect(r.trail.some((t) => t.run.status === "refused")).toBe(true);
+  expect(r.goals[0]!.outcome).toBe("proven-negative");
+  expect(r.caveats.some((c) => /^[a-z_]+: refused \(.*needs a window.*\)$/.test(c))).toBe(true);
+});
+
+test("a refused hop on the proven route itself is not seen", async () => {
+  const inner = executorWithReasons(sample.deps, OPEN);
+  const exec = async (hop: Hop, value: string): Promise<Run> => (hop.pivot === "address_to_asset" ? { status: "refused", reasons: ["stand-in refusal"] } : inner(hop, value));
+  const r = await followRoutes(sample.deps.registry, sample.deps.observables, { starts: [ABSENT], goals: [ASSETS], window: OPEN }, exec);
+  expect(r.goals[0]!.outcome).not.toBe("proven-negative");
+  expect(r.caveats).toContain("address_to_asset: refused (stand-in refusal)");
+});
+
+test("partial coverage on another route leaves the proven route's negative standing", async () => {
+  const inner = executor(sample.deps, W, []);
+  const exec = async (hop: Hop, value: string): Promise<Run> => {
+    const r = await inner(hop, value);
+    return hop.pivot !== "address_to_asset" && r.status === "done" ? { ...r, coverage: { kind: "partial", reason: "row_limit" } } : r;
+  };
+  const r = await followRoutes(sample.deps.registry, sample.deps.observables, { starts: [ABSENT], goals: [ASSETS], window: W }, exec);
+  expect(r.goals[0]!.outcome).toBe("proven-negative");
+});
+
+/** As executor, but a refusal carries prepare's reasons. */
+function executorWithReasons(deps: PlanDeps, window: TimeWindow): (hop: Hop, value: string) => Promise<Run> {
+  const inner = executor(deps, window, []);
+  return async (hop, value) => {
+    const p = await prepare(deps, { pivot: hop.pivot, value, window });
+    if (!("rendered" in p)) return { status: "refused", reasons: p.reasons };
+    return inner(hop, value);
+  };
+}

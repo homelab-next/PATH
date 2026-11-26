@@ -23,13 +23,13 @@ async function answerQuestion(value: string): Promise<{ outcome: string; reached
   const goals = await s.post("/v1/plan-goals", { question: `is ${value} one of ours?` });
   expect(goals).toMatchObject({ ok: true, proposal: { goals: [{ key: "inventory:assets", reachable: true }], starts: [{ type: "address", value, from: "question" }] } });
   const { starts, goals: proposed } = goals.proposal as { starts: { type: string; value: string }[]; goals: { goal: Json }[] };
-  const input = { starts: starts.map((x) => ({ type: x.type, value: x.value })), goals: proposed.map((g) => g.goal), limits: { max_hops: 1 } }; // the direct lookup only: a longer route would need a budget
+  const input = { starts: starts.map((x) => ({ type: x.type, value: x.value })), goals: proposed.map((g) => g.goal) }; // the default limits: every route is walked
 
   const plan = await s.post("/v1/routes", input);
   expect(plan.goals).toHaveLength(1);
   const routes = plan.goals[0].routes as { hops: { pivot: string }[]; proof: { empty: string } }[];
-  expect(routes).toHaveLength(1);
-  const route = routes[0]!;
+  const route = routes.find((r) => r.hops.length === 1 && r.hops[0]!.pivot === "address_to_asset")!;
+  expect(route).toBeDefined();
   expect(route.proof.empty).toBe("proven-negative");
 
   const rendered = await s.post("/v1/render", { pivot: route.hops[0]!.pivot, value });

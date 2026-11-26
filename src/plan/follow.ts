@@ -11,10 +11,10 @@ import type { Hop } from "./seeker";
 
 export type HopRun =
   | { status: "done"; coverage: Coverage; columns: string[]; rows: Json[][] }
-  | { status: "failed" } | { status: "needs_budget" } | { status: "refused" };
+  | { status: "failed" } | { status: "needs_budget" } | { status: "refused"; reasons?: string[] };
 export interface FollowItem<R extends HopRun> { hop: Hop; value: string; run: R; found: string[] }
 export interface FollowOneInput { have: Observable[]; goal: Goal; limits: SearchLimits; max_fanout?: number; max_runs?: number }
-export interface FollowOneResult<R extends HopRun> { outcome: "answered" | "blocked"; reached: Observable[]; trail: FollowItem<R>[]; blocked: string[]; caveats: string[]; complete: boolean }
+export interface FollowOneResult<R extends HopRun> { outcome: "answered" | "blocked"; reached: Observable[]; trail: FollowItem<R>[]; blocked: string[]; caveats: string[]; complete: boolean; clean: string[] }
 export interface FollowResult<R extends HopRun> {
   goals: { key: string; outcome: "answered" | "proven-negative" | "not-seen" | "blocked"; reached: Observable[] }[];
   trail: FollowItem<R>[]; caveats: string[]; refused: string[];
@@ -56,9 +56,19 @@ async function walk<R extends HopRun>(
   let complete = true;
 
   const untried = (h: Hop): string[] => (known.get(h.from) ?? []).filter((v) => !done.has(`${h.pivot}|${v}`));
+  // per pivot, the values it ran on with status done and full coverage
+  const fullyRun = new Map<string, Set<string>>();
   const finish = (): FollowOneResult<R> => {
     const list = [...reached.values()];
-    return { outcome: list.length > 0 ? "answered" : "blocked", reached: list, trail, blocked, caveats, complete };
+    // a pivot is clean when it ran on every value it had, each done with full coverage: a value cut by the fan-out or the run cap,
+    // or one that failed, was refused or waited for a budget, leaves it unclean
+    const clean: string[] = [];
+    for (const [p, values] of fullyRun) {
+      const pivot = registry.pivot(p);
+      const had = pivot === null ? [] : known.get(pivot.from) ?? [];
+      if (had.length > 0 && had.every((v) => values.has(v))) clean.push(p);
+    }
+    return { outcome: list.length > 0 ? "answered" : "blocked", reached: list, trail, blocked, caveats, complete, clean };
   };
   const block = (pivot: string): boolean => {
     if (blocked.includes(pivot)) return false;
@@ -116,8 +126,17 @@ async function walk<R extends HopRun>(
           caveat(`${hop.pivot}: partial coverage (${r.coverage.reason})`);
           complete = false;
         }
+        else {
+          const set = fullyRun.get(hop.pivot) ?? new Set<string>();
+          set.add(value);
+          fullyRun.set(hop.pivot, set);
+        }
         if (!hop.confirmed) caveat(`${hop.pivot}: unconfirmed source ${hop.source}`);
       } else complete = false;
+      if (r.status === "refused") {
+        const why = r.reasons?.[0];
+        caveat(`${hop.pivot}: refused${why === undefined ? "" : ` (${why})`}`);
+      }
       trail.push({ hop, value, run: r, found: found.map((o) => o.value) });
       if (r.status === "needs_budget") {
         caveat(`${hop.pivot}: needs a budget`);
@@ -144,7 +163,9 @@ async function walk<R extends HopRun>(
  * marks only that pivot and value as done, whatever it returned. A route with nothing left to try has run dry: the pivot that
  * ran dry is blocked, and stays blocked only while it has no untried value. Routes around blocked pivots are walked first, then
  * routes through them. Stops when no route has anything left to try, or after `max_runs` (at most MAX_PIVOT_RUNS) lookups.
- * `complete` is true when no fan-out cap, run cap, failure, refusal or budget wait occurred and every done run had full coverage.
+ * `complete` is true when no fan-out cap, run cap, failure, refusal or budget wait occurred anywhere in the walk and every done run had
+ * full coverage. `clean` lists the pivots that ran on every value they had, each with status done and full coverage: what design 6.4
+ * asks of every hop of a route whose negative is proven.
  */
 export async function followRoute<R extends HopRun>(registry: Registry, observables: Observables, input: FollowOneInput, exec: (hop: Hop, value: string) => Promise<R>): Promise<FollowOneResult<R>> {
   const cap = runCap(input.max_runs);
@@ -164,8 +185,9 @@ function capped(given: Partial<SearchLimits> | undefined): SearchLimits {
 
 /**
  * Every goal in turn over one memo of (pivot, value) → run, so no lookup is sent twice; at most max_runs (50) sends in all.
- * A goal is proven negative only when its walk reached nothing, was complete, and the plan gives it a route whose proof is a proven
- * negative and all of whose hops were run; blocked when nothing ran for it; else not seen. Starts the plan refuses are listed and
+ * A goal is proven negative only when its walk reached nothing and the plan gives it a route whose proof is a proven negative and
+ * every one of whose hops is clean: it ran on every value it had, each with status done and full coverage (design 6.4). What happened
+ * on other routes does not count against it. Blocked when nothing ran for it; else not seen. Starts the plan refuses are listed and
  * left out. Throws what planRoutes throws (too many starts or goals, a bad window) as a RangeError.
  */
 export async function followRoutes<R extends HopRun>(
@@ -193,16 +215,16 @@ export async function followRoutes<R extends HopRun>(
   const caveats: string[] = [];
   for (const g of plan.goals) {
     const r = have.length === 0
-      ? { outcome: "blocked" as const, reached: [], trail: [], blocked: [], caveats: [], complete: true }
+      ? { outcome: "blocked" as const, reached: [], trail: [], blocked: [], caveats: [], complete: true, clean: [] }
       : await walk(registry, observables, { have, goal: g.goal, limits, max_fanout: input.max_fanout }, memoExec, may, cap);
     for (const t of r.trail) {
       const k = keyOf(t.hop, t.value);
       if (!inTrail.has(k)) { inTrail.add(k); trail.push(t); }
     }
     for (const c of r.caveats) if (!caveats.includes(c)) caveats.push(c);
-    const ran = new Set(r.trail.map((t) => t.hop.pivot));
-    const proven = r.reached.length === 0 && r.complete
-      && g.routes.some((route) => route.proof.empty === "proven-negative" && route.hops.every((h) => ran.has(h.pivot)));
+    const clean = new Set(r.clean);
+    const proven = r.reached.length === 0
+      && g.routes.some((route) => route.proof.empty === "proven-negative" && route.hops.every((h) => clean.has(h.pivot)));
     const outcome = r.outcome === "answered" ? "answered" : proven ? "proven-negative" : r.trail.length === 0 ? "blocked" : "not-seen";
     goals.push({ key: g.key, outcome, reached: r.reached });
   }

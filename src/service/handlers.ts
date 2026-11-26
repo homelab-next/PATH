@@ -136,7 +136,7 @@ function hopRunOf(r: RunResult): ServiceHop {
     case "done": return { status: "done", query: r.query, coverage: r.coverage, columns: r.columns, rows: r.data };
     case "failed": return { status: "failed", query: r.query };
     case "needs_budget": return { status: "needs_budget", query: null };
-    case "refused": return { status: "refused", query: null };
+    case "refused": return { status: "refused", query: null, reasons: r.reasons };
   }
 }
 
