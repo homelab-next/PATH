@@ -19,7 +19,7 @@ export const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", 
 export const NUMERIC_LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]"]);
 
 /**
- * Throws ConnectorError when `location` points at one of the workbench's own addresses (`host:port`, asked of the server each time):
+ * Throws ConnectorError when `location` points at one of this service's own addresses (`host:port`, asked of the server each time):
  * the same port under any loopback name is the server. A location that is not a URL is left for parseBase to refuse.
  */
 export function refuseOwnServer(location: string, own: readonly string[]): void {
@@ -43,7 +43,7 @@ export function refuseOwnServer(location: string, own: readonly string[]): void 
   const port = loopback(target.hostname) ? (target.port || (target.protocol === "https:" ? "443" : "80")) : null;
   for (const host of own) {
     if (target.host === host.toLowerCase() || (port !== null && port === loopbackPort(host))) {
-      throw new ConnectorError("this source points at the workbench's own server");
+      throw new ConnectorError("this source points at this service's own server");
     }
   }
 }

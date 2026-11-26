@@ -46,7 +46,7 @@ export class TrinoConnector implements Connector {
     this.refuseOwnServer();
   }
 
-  /** A source that points at the workbench's own server would let a manifest talk to the server as if it were a source. */
+  /** A source that points at this service's own server would let a manifest talk to the server as if it were a source. */
   private refuseOwnServer(): void {
     refuseOwnServer(this.source.location, this.ctx.refuse_hosts?.() ?? []);
   }
@@ -113,7 +113,7 @@ export class TrinoConnector implements Connector {
     if (user === null || user === "") throw new ConnectorError("the source has no user; the engine needs one");
     if (CONTROL.test(user) || /[^\x20-\x7e]/.test(user)) throw new ConnectorError("the source user cannot be sent as a header value");
     const headers: Record<string, string> = {
-      "x-trino-user": user, "x-trino-time-zone": "UTC", "x-trino-source": "research-workbench", "content-type": "text/plain", accept: "application/json",
+      "x-trino-user": user, "x-trino-time-zone": "UTC", "x-trino-source": this.ctx.client_name ?? "pivot", "content-type": "text/plain", accept: "application/json",
     };
     const redact: string[] = [];
     if (this.source.credential !== null) {

@@ -17,7 +17,7 @@ export class HttpConnector implements Connector {
     this.refuseOwnServer();
   }
 
-  /** A source that points at the workbench's own server would let a manifest talk to the server as if it were a source. */
+  /** A source that points at this service's own server would let a manifest talk to the server as if it were a source. */
   private refuseOwnServer(): void {
     refuseOwnServer(this.source.location, this.ctx.refuse_hosts?.() ?? []);
   }

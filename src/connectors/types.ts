@@ -47,8 +47,10 @@ export interface Connector {
 export interface ConnectorContext {
   secrets: Secrets;
   observables: Observables;
-  /** `host:port` of this workbench's own server, asked each time: a source may not point at it. */
+  /** `host:port` of this service's own server, asked each time: a source may not point at it. */
   refuse_hosts?: () => readonly string[];
+  /** The name a connector gives itself to an engine that asks who is calling (Trino's `x-trino-source`). Defaults to "pivot". */
+  client_name?: string;
 }
 
 export class ConnectorError extends Error {

@@ -119,6 +119,13 @@ test("a guardrail violation is refused with every reason", async () => {
   expect(t.statements).toHaveLength(0);
 });
 
+test("the source tag is the context's client_name when given", async () => {
+  t.on(/from iceberg\.s\.events/, { columns: ["a"], pages: [[[1]]] });
+  const named = makeConnector(source(t.url), { ...ctx(), client_name: "research-workbench" });
+  await named.run(okReq);
+  expect(t.statements[0]!.headers["x-trino-source"]).toBe("research-workbench");
+});
+
 test("run sends the identity, UTC and a source tag, and follows pages to the end", async () => {
   t.on(/from iceberg\.s\.events/, { columns: ["a"], pages: [[[1], [2]], [[3]]] });
   const out = await c.run(okReq);
@@ -128,7 +135,7 @@ test("run sends the identity, UTC and a source tag, and follows pages to the end
   expect(out.cost).toBeNull();
   expect(t.statements).toHaveLength(1);
   expect(t.statements[0]!.sql).toBe(c.render(okReq));
-  expect(t.statements[0]!.headers).toMatchObject({ "x-trino-user": "workbench", "x-trino-time-zone": "UTC", "x-trino-source": "research-workbench", "content-type": "text/plain" });
+  expect(t.statements[0]!.headers).toMatchObject({ "x-trino-user": "workbench", "x-trino-time-zone": "UTC", "x-trino-source": "pivot", "content-type": "text/plain" });
   expect(t.statements[0]!.headers.authorization).toBeUndefined();
   expect(t.cancelled).toHaveLength(0);
 });

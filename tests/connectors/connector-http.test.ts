@@ -320,10 +320,10 @@ test("the http connector refuses a source that points at the server", async () =
   const ctxWith = (hosts: () => readonly string[]) => ({ ...ctx(), refuse_hosts: hosts });
   // at construction
   expect(() => makeConnector(source(s.url), ctxWith(() => [own]))).toThrow(ConnectorError);
-  expect(() => makeConnector(source(s.url), ctxWith(() => [own]))).toThrow("this source points at the workbench's own server");
+  expect(() => makeConnector(source(s.url), ctxWith(() => [own]))).toThrow("this source points at this service's own server");
   // another name for the same loopback port is the same server
   const port = new URL(s.url).port;
-  expect(() => makeConnector(source(`http://localhost:${port}`), ctxWith(() => [own]))).toThrow("this source points at the workbench's own server");
+  expect(() => makeConnector(source(`http://localhost:${port}`), ctxWith(() => [own]))).toThrow("this source points at this service's own server");
   // a different port is not
   expect(() => makeConnector(source(s.url), ctxWith(() => ["127.0.0.1:1"]))).not.toThrow();
   expect(() => makeConnector(source(s.url), ctx())).not.toThrow();
@@ -335,7 +335,7 @@ test("the http connector refuses a source that points at the server", async () =
   const before = s.requests.length;
   const err = await c.run(req("reputation", { value: "198.51.100.77", days: 7 })).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(ConnectorError);
-  expect((err as Error).message).toBe("this source points at the workbench's own server");
+  expect((err as Error).message).toBe("this source points at this service's own server");
   expect(s.requests.length).toBe(before);
 });
 

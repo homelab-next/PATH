@@ -9,7 +9,7 @@ import { Secrets } from "../../src/secrets";
 import { startTrino } from "../helpers/trino-standin";
 import type { TrinoStandin } from "../helpers/trino-standin";
 
-const OWN = "the workbench's own server";
+const OWN = "this service's own server";
 const stops: (() => void)[] = [];
 afterEach(() => { while (stops.length > 0) stops.pop()!(); });
 
