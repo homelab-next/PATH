@@ -17,10 +17,10 @@ function source(over: Partial<SourceManifest> = {}): SourceManifest {
   return {
     id: "logs", title: "Logs", hash: "h1", dir: root, root, connector: "files", location: "data", credential: null, user: null,
     tls_verify: true, marking: "TLP:AMBER", where: "machine", confirmed: true, adhoc: false, cost: { weight: 0, unit: "seconds" },
-    limits: { max_rows: 5, timeout_ms: 1000 }, quality: "", quality_notes: [],
+    limits: { max_rows: 5, timeout_ms: 1000 }, purpose: "", answers: [], quality: "", quality_notes: [],
     tables: [
-      { name: "dns", time_column: "ts", guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: [] },
-      { name: "assets", time_column: null, guarded: false, large_columns: [], file: "assets.csv", format: "csv", columns: [] },
+      { name: "dns", about: "", time_column: "ts", guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: [] },
+      { name: "assets", about: "", time_column: null, guarded: false, large_columns: [], file: "assets.csv", format: "csv", columns: [] },
     ],
     endpoints: [], ...over,
   };
@@ -65,7 +65,7 @@ test("csv quoting is honoured", async () => {
 
 test("numbers in jsonl stay numbers and missing keys are null", async () => {
   const c = makeConnector(source({
-    tables: [{ name: "dns", time_column: null, guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: [{ name: "name", type: null }, { name: "ttl", type: null }] }],
+    tables: [{ name: "dns", about: "", time_column: null, guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: [{ name: "name", type: null, meaning: "" }, { name: "ttl", type: null, meaning: "" }] }],
   }), ctx);
   const out = await c.run(req("select name, ttl from dns where name in ('a.example.org', 'c.example.org') order by name"));
   expect(out.rows).toEqual([["a.example.org", null], ["c.example.org", 30]]);
@@ -93,7 +93,7 @@ test("a changed file is re-read on the next query", async () => {
 
 test("a table whose file is missing is a ConnectorError naming the file", async () => {
   const c = makeConnector(source({
-    tables: [{ name: "gone", time_column: null, guarded: false, large_columns: [], file: "gone.csv", format: "csv", columns: [] }],
+    tables: [{ name: "gone", about: "", time_column: null, guarded: false, large_columns: [], file: "gone.csv", format: "csv", columns: [] }],
   }), ctx);
   const err = await c.run(req("select * from gone")).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(ConnectorError);
@@ -102,7 +102,7 @@ test("a table whose file is missing is a ConnectorError naming the file", async 
 
 test("a table file that escapes the module root is refused", async () => {
   const c = makeConnector(source({
-    tables: [{ name: "x", time_column: null, guarded: false, large_columns: [], file: "../../../etc/hostname", format: "csv", columns: [] }],
+    tables: [{ name: "x", about: "", time_column: null, guarded: false, large_columns: [], file: "../../../etc/hostname", format: "csv", columns: [] }],
   }), ctx);
   await expect(c.run(req("select * from x"))).rejects.toBeInstanceOf(ConnectorError);
 });
@@ -126,7 +126,7 @@ test("the row cap applies", async () => {
 // ---------- final review finding 5: a declared column the file lacks is an error, not a column of nulls ----------
 test("a csv header without a declared column is a ConnectorError naming the column and file", async () => {
   writeFileSync(join(root, "data", "assets.csv"), "asset,ip\nlaptop-1,192.0.2.17\n");
-  const declared = source({ tables: [{ name: "assets", time_column: null, guarded: false, large_columns: [], file: "assets.csv", format: "csv", columns: [{ name: "asset", type: null }, { name: "address", type: null }] }] });
+  const declared = source({ tables: [{ name: "assets", about: "", time_column: null, guarded: false, large_columns: [], file: "assets.csv", format: "csv", columns: [{ name: "asset", type: null, meaning: "" }, { name: "address", type: null, meaning: "" }] }] });
   const c = makeConnector(declared, ctx);
   const err = await c.run(req("select asset from assets where address = {v}", { v: "192.0.2.17" })).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(ConnectorError);
@@ -134,7 +134,7 @@ test("a csv header without a declared column is a ConnectorError naming the colu
 });
 
 test("json lines none of which has a declared column are a ConnectorError; a key missing from some lines is not", async () => {
-  const table = (cols: string[]) => source({ tables: [{ name: "dns", time_column: "ts", guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: cols.map(name => ({ name, type: null })) }] });
+  const table = (cols: string[]) => source({ tables: [{ name: "dns", about: "", time_column: "ts", guarded: false, large_columns: [], file: "dns.jsonl", format: "jsonl", columns: cols.map(name => ({ name, type: null, meaning: "" })) }] });
   const err = await makeConnector(table(["ts", "client", "qname"]), ctx).run(req("select ts from dns")).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(ConnectorError);
   expect((err as Error).message).toContain("has no column qname");

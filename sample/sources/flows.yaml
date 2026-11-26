@@ -6,8 +6,16 @@ location: ../data/flows.sqlite
 marking: "TLP:GREEN"
 where: machine
 limits: { max_rows: 200 }
+purpose: Shows which hosts talked to which addresses and when.
+answers:
+  - who connected to this address
+  - which internal hosts were in contact
 quality: Flow records are complete for the window but carry no payload, only byte counts.
 tables:
   - name: flows
+    about: One row per network flow.
     time_column: ts
-    columns: [{ name: src, type: address }, { name: dst, type: address }]
+    columns:
+      - { name: ts, meaning: When the flow was seen. }
+      - { name: src, type: address, meaning: The address that opened the flow. }
+      - { name: dst, type: address, meaning: The address it was opened to. }

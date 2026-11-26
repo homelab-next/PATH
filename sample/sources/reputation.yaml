@@ -6,10 +6,16 @@ location: http://127.0.0.1:4801
 marking: "TLP:GREEN"
 where: machine
 cost: { weight: 5, unit: lookups }
+purpose: Gives a third-party verdict on an address.
+answers:
+  - what is known about this address
 quality: Verdicts come from a third-party feed and say what was known, not what is true.
 endpoints:
   - name: lookup
     method: GET
     path: /v1/reputation/{value}
     rows: results
-    columns: [address, verdict, first_seen]
+    columns:
+      - { name: address, type: address, meaning: The address that was looked up. }
+      - { name: verdict, type: verdict, meaning: What the feed said about it. }
+      - { name: first_seen, meaning: When the feed first saw it. }

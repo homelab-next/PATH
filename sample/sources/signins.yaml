@@ -5,11 +5,19 @@ connector: files
 location: ../data
 marking: "TLP:GREEN"
 where: machine
-
+purpose: Records which accounts signed in to which hosts, and from where.
+answers:
+  - who signed in to this host
+  - where did this account sign in from
 quality: Sign-ins are recorded by the directory service for every managed host.
 tables:
   - name: signins
+    about: One row per sign-in.
     file: signins.jsonl
     format: jsonl
     time_column: ts
-    columns: [{ name: ts }, { name: account, type: account }, { name: host, type: asset }, { name: from_address, type: address }]
+    columns:
+      - { name: ts, meaning: When the sign-in happened. }
+      - { name: account, type: account, meaning: The account that signed in. }
+      - { name: host, type: asset, meaning: The host it signed in to. }
+      - { name: from_address, type: address, meaning: The address it signed in from. }

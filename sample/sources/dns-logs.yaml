@@ -7,10 +7,19 @@ marking: "TLP:GREEN"
 where: machine
 quality_notes:
   - { id: duplicated-logging, text: resolver logging was duplicated, from: '2026-11-18', to: '2026-11-20' }
+purpose: Records the names clients asked the resolver for, and what it answered.
+answers:
+  - which names resolved to this address
+  - who looked this name up
 quality: Resolver logs list every lookup the resolver served, but not lookups made over other paths.
 tables:
   - name: dns
+    about: One row per lookup the resolver served.
     file: dns.jsonl
     format: jsonl
     time_column: ts
-    columns: [{ name: ts }, { name: client, type: address }, { name: name, type: domain }, { name: answer, type: address }]
+    columns:
+      - { name: ts, meaning: When the lookup was served. }
+      - { name: client, type: address, meaning: The address that asked. }
+      - { name: name, type: domain, meaning: The name that was asked for. }
+      - { name: answer, type: address, meaning: The address the resolver gave back. }

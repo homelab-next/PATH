@@ -2,6 +2,7 @@ kind: pivots
 pivots:
   - id: address_to_internal_peers
     title: Hosts that connected to the address
+    answers: which hosts connected to this address
     from: address
     to: address
     source: flows
@@ -12,6 +13,7 @@ pivots:
     times: { at: ts }
   - id: address_to_domains
     title: Names that resolved to the address
+    answers: which names resolved to this address
     from: address
     to: domain
     source: dns-logs
@@ -22,6 +24,7 @@ pivots:
     times: { first: first_seen, last: last_seen, count: events }
   - id: domain_to_clients
     title: Clients that looked the name up
+    answers: who looked this name up
     from: domain
     to: address
     source: dns-logs
@@ -32,6 +35,7 @@ pivots:
     times: { first: first_seen, last: last_seen, count: events }
   - id: address_to_asset_by_lease
     title: Asset holding the address, by lease record
+    answers: which asset probably held this address
     from: address
     to: asset
     source: leases
@@ -41,6 +45,7 @@ pivots:
     yields: { asset: asset }
   - id: address_to_asset
     title: Asset with the address, by asset list
+    answers: which asset holds this address
     from: address
     to: asset
     source: assets
@@ -50,6 +55,7 @@ pivots:
     yields: { asset: asset }
   - id: asset_to_accounts
     title: Accounts that signed in to the asset
+    answers: who signed in to this asset
     from: asset
     to: account
     source: signins
@@ -60,6 +66,7 @@ pivots:
     times: { first: first_seen, last: last_seen, count: events }
   - id: account_to_signin_addresses
     title: Addresses the account signed in from
+    answers: where this account signed in from
     from: account
     to: address
     source: signins
@@ -70,6 +77,7 @@ pivots:
     times: { first: first_seen, last: last_seen, count: events }
   - id: address_to_verdict
     title: Reputation verdict for the address
+    answers: what a third-party feed says about this address
     from: address
     to: verdict
     source: reputation

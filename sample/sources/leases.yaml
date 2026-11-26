@@ -6,10 +6,16 @@ location: ../data
 marking: "TLP:GREEN"
 where: machine
 confirmed: false
+purpose: Records which asset held an address at a time, as far as lease logs go.
+answers:
+  - which asset probably held this address
 quality: Lease records are incomplete and have not been confirmed against the address plan.
 tables:
   - name: leases
+    about: One row per lease record.
     file: leases.csv
     format: csv
     time_column: null
-    columns: [{ name: address, type: address }, { name: asset, type: asset }]
+    columns:
+      - { name: address, type: address, meaning: The address that was leased. }
+      - { name: asset, type: asset, meaning: The host the lease went to. }

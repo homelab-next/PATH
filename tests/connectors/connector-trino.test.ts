@@ -24,8 +24,8 @@ function source(location: string, over: Partial<SourceManifest> = {}): SourceMan
   return {
     id: "lake", title: "Lake", hash: "h1", dir: "/nonexistent", root: "/nonexistent", connector: "trino", location, credential: null, user: "workbench",
     tls_verify: true, marking: "TLP:AMBER", where: "hosted", confirmed: true, adhoc: false, cost: { weight: 0, unit: "" },
-    limits: { max_rows: 5, timeout_ms: 200 }, quality: "", quality_notes: [],
-    tables: [{ name: "iceberg.s.events", time_column: "ts", guarded: true, large_columns: [], file: null, format: null, columns: [] }], endpoints: [], ...over,
+    limits: { max_rows: 5, timeout_ms: 200 }, purpose: "", answers: [], quality: "", quality_notes: [],
+    tables: [{ name: "iceberg.s.events", about: "", time_column: "ts", guarded: true, large_columns: [], file: null, format: null, columns: [] }], endpoints: [], ...over,
   };
 }
 const ctx = (env: Record<string, string> = {}) => ({ secrets: new Secrets(env, null), observables: new Observables([]) });

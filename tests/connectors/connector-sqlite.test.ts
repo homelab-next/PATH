@@ -21,7 +21,7 @@ function source(over: Partial<SourceManifest> = {}): SourceManifest {
   return {
     id: "flows", title: "Flows", hash: "h1", dir: root, root, connector: "sql", location: "flows.db", credential: null, user: null,
     tls_verify: true, marking: "TLP:AMBER", where: "machine", confirmed: true, adhoc: false, cost: { weight: 0, unit: "seconds" },
-    limits: { max_rows: 5, timeout_ms: 1000 }, quality: "", quality_notes: [], tables: [], endpoints: [], ...over,
+    limits: { max_rows: 5, timeout_ms: 1000 }, purpose: "", answers: [], quality: "", quality_notes: [], tables: [], endpoints: [], ...over,
   };
 }
 function req(text: string, bound: QueryRequest["bound"] = {}, window: QueryRequest["window"] = { from: null, to: null }): QueryRequest {

@@ -2,6 +2,7 @@
 import type { Json } from "../base/canonical";
 import { canonical, CanonicalError, isPlainObject } from "../base/canonical";
 import { validate } from "../base/schema";
+import { CONTROL } from "../connectors/shared";
 import type { Schema } from "../base/schema";
 import { EMPTY_MEANS, MARKINGS, WHERES } from "../types";
 import type { Marking, Where } from "../types";
@@ -21,21 +22,27 @@ export interface LoadedManifest {
   body: Record<string, Json>; text: string | null;
 }
 export interface QualityNote { id: string; text: string; from: string | null; to: string | null }
+/** A column or endpoint field: its name, the observable type it holds (if it says), and what it means (empty if unsaid). */
+export interface FieldManifest { name: string; type: string | null; meaning: string }
 export interface TableManifest {
-  name: string; time_column: string | null; guarded: boolean; large_columns: string[]; file: string | null;
-  format: "csv" | "jsonl" | null; columns: { name: string; type: string | null }[];
+  name: string; about: string; time_column: string | null; guarded: boolean; large_columns: string[]; file: string | null;
+  format: "csv" | "jsonl" | null; columns: FieldManifest[];
 }
-export interface EndpointManifest { name: string; method: "GET" | "POST"; path: string; read: boolean; rows: string; columns: string[] }
+export interface EndpointManifest { name: string; method: "GET" | "POST"; path: string; read: boolean; rows: string; columns: string[]; fields: FieldManifest[] }
 export interface SourceManifest {
   id: string; title: string; hash: string; dir: string; root: string; connector: "sql" | "files" | "http" | "trino"; location: string;
   credential: string | null; user: string | null; tls_verify: boolean; marking: Marking; where: Where; confirmed: boolean; adhoc: boolean;
   cost: { weight: number; unit: string }; limits: { max_rows: number; timeout_ms: number };
+  /** What the source is for, and the questions it helps with; empty if unsaid. */
+  purpose: string; answers: string[];
   quality: string; quality_notes: QualityNote[]; tables: TableManifest[]; endpoints: EndpointManifest[];
 }
 /** The columns of a pivot's result that say when a value was seen: a span (`first`, `last`) or points (`at`), each with an optional count. */
 export type PivotTimes = { kind: "span"; first: string; last: string; count: string | null } | { kind: "points"; at: string; count: string | null };
 export interface PivotManifest {
   id: string; title: string; hash: string; from: string; to: string; source: string; query: string; needs_window: boolean;
+  /** The question the lookup answers, in one line; empty if unsaid. */
+  answers: string;
   weight: number | null; empty_means: "proven-negative" | "not-seen"; yields: Record<string, string>;
   /** The inventory the pivot looks the value up in, if any; its completeness decides what an empty answer means. */
   inventory: string | null;
@@ -47,6 +54,8 @@ const str: Schema = { type: "string" };
 const name: Schema = { type: "string", minLength: 1 };
 const nullableStr: Schema = { type: ["string", "null"] };
 const strings: Schema = { type: "array", items: str };
+const line200: Schema = { type: "string", maxLength: 200 };
+const fieldObject: Schema = { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr, meaning: line200 } };
 
 export const SOURCE_SCHEMA: Schema = {
   type: "object",
@@ -73,6 +82,8 @@ export const SOURCE_SCHEMA: Schema = {
       type: "object", additionalProperties: false,
       properties: { max_rows: { type: "integer", minimum: 1 }, timeout_ms: { type: "integer", minimum: 1 } },
     },
+    purpose: { type: "string", maxLength: 400 },
+    answers: { type: "array", maxItems: 8, items: line200 },
     quality: str,
     quality_notes: {
       type: "array",
@@ -87,6 +98,7 @@ export const SOURCE_SCHEMA: Schema = {
         type: "object", additionalProperties: false, required: ["name"],
         properties: {
           name,
+          about: line200,
           time_column: nullableStr,
           guarded: { type: "boolean" },
           large_columns: strings,
@@ -94,7 +106,7 @@ export const SOURCE_SCHEMA: Schema = {
           format: { type: ["string", "null"], enum: ["csv", "jsonl", null] },
           columns: {
             type: "array",
-            items: { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr } },
+            items: fieldObject,
           },
         },
       },
@@ -103,7 +115,7 @@ export const SOURCE_SCHEMA: Schema = {
       type: "array",
       items: {
         type: "object", additionalProperties: false, required: ["name", "method", "path"],
-        properties: { name, method: { type: "string", enum: ["GET", "POST"] }, path: str, read: { type: "boolean" }, rows: str, columns: strings },
+        properties: { name, method: { type: "string", enum: ["GET", "POST"] }, path: str, read: { type: "boolean" }, rows: str, columns: { type: "array", items: { anyOf: [str, fieldObject] } } },
       },
     },
   },
@@ -133,7 +145,7 @@ export const PIVOTS_SCHEMA: Schema = {
       items: {
         type: "object", additionalProperties: false, required: ["id", "from", "to", "source", "query"],
         properties: {
-          id: name, title: name, from: name, to: name, source: name, query: name,
+          id: name, title: name, from: name, to: name, source: name, query: name, answers: line200,
           needs_window: { type: "boolean" },
           weight: { type: ["number", "null"], minimum: 0 },
           empty_means: { type: "string", enum: [...EMPTY_MEANS] },
@@ -215,21 +227,33 @@ export function validateBody(kind: string, body: Record<string, Json>): Record<s
 /** Builds a source from a validated body, filling the defaults. */
 export function toSource(body: Record<string, Json>, hash: string, dir: string, root: string): SourceManifest {
   const b = body as Record<string, any>; // validated against SOURCE_SCHEMA by the caller
+  const who = `source "${b.id}"`;
+  const clean = (text: string, what: string): string => {
+    if (CONTROL.test(text)) throw new ManifestError(`${who}: ${what} holds a control character`);
+    return text;
+  };
+  const field = (c: any, of: string): FieldManifest => ({
+    name: c.name, type: c.type ?? null, meaning: clean(c.meaning ?? "", `meaning of ${of} "${c.name}"`),
+  });
   return {
     id: b.id, title: b.title, hash, dir, root, connector: b.connector, location: b.location,
     credential: b.credential ?? null, user: b.user ?? null, tls_verify: b.tls_verify ?? true,
     marking: b.marking, where: b.where, confirmed: b.confirmed ?? true, adhoc: b.adhoc ?? false,
     cost: { weight: b.cost?.weight ?? 0, unit: b.cost?.unit ?? "seconds" },
     limits: { max_rows: b.limits?.max_rows ?? 500, timeout_ms: b.limits?.timeout_ms ?? 10000 },
+    purpose: clean(b.purpose ?? "", "purpose"),
+    answers: (b.answers ?? []).map((a: string) => clean(a, "answers")),
     quality: b.quality ?? "",
     quality_notes: (b.quality_notes ?? []).map((n: any): QualityNote => ({ id: n.id, text: n.text, from: n.from ?? null, to: n.to ?? null })),
     tables: (b.tables ?? []).map((t: any): TableManifest => ({
-      name: t.name, time_column: t.time_column ?? null, guarded: t.guarded ?? false, large_columns: t.large_columns ?? [],
+      name: t.name, about: clean(t.about ?? "", `about of table "${t.name}"`), time_column: t.time_column ?? null, guarded: t.guarded ?? false, large_columns: t.large_columns ?? [],
       file: t.file ?? null, format: t.format ?? null,
-      columns: (t.columns ?? []).map((c: any) => ({ name: c.name, type: c.type ?? null })),
+      columns: (t.columns ?? []).map((c: any) => field(c, "column")),
     })),
     endpoints: (b.endpoints ?? []).map((e: any): EndpointManifest => ({
-      name: e.name, method: e.method, path: e.path, read: e.read ?? false, rows: e.rows ?? "", columns: e.columns ?? [],
+      name: e.name, method: e.method, path: e.path, read: e.read ?? false, rows: e.rows ?? "",
+      fields: (e.columns ?? []).map((c: any) => field(typeof c === "string" ? { name: c } : c, "field")),
+      columns: (e.columns ?? []).map((c: any) => (typeof c === "string" ? c : c.name)),
     })),
   };
 }
@@ -251,9 +275,16 @@ export function toPivot(item: Record<string, Json>, hash: string): PivotManifest
   const i = item as Record<string, any>;
   return {
     id: i.id, title: i.title ?? i.id, hash, from: i.from, to: i.to, source: i.source, query: i.query,
+    answers: pivotAnswers(i.id, i.answers),
     needs_window: i.needs_window ?? false, weight: i.weight ?? null, empty_means: i.empty_means ?? "not-seen", yields: i.yields ?? {},
     inventory: i.inventory ?? null, times: toTimes(i.id, i.times),
   };
+}
+
+function pivotAnswers(id: string, text: string | undefined): string {
+  if (text === undefined) return "";
+  if (CONTROL.test(text)) throw new ManifestError(`pivot "${id}": answers holds a control character`);
+  return text;
 }
 
 /** A pivot's times declaration: first and last together, or at alone; count optional. Throws ManifestError for any other shape. */

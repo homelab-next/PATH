@@ -14,10 +14,10 @@ const json = (text: string, init: ResponseInit = {}): Response =>
   new Response(text, { ...init, headers: { "content-type": "application/json", ...(init.headers as Record<string, string> | undefined) } });
 
 const endpoints: EndpointManifest[] = [
-  { name: "reputation", method: "GET", path: "/v1/reputation/{value}?days={days}", read: true, rows: "results", columns: ["address", "verdict", "first_seen"] },
-  { name: "lookup", method: "POST", path: "/v1/lookup", read: true, rows: "", columns: ["a"] },
-  { name: "mutate", method: "POST", path: "/v1/mutate", read: false, rows: "", columns: ["a"] },
-  { name: "rows_missing", method: "GET", path: "/rows", read: true, rows: "results", columns: ["a", "b"] },
+  { name: "reputation", method: "GET", path: "/v1/reputation/{value}?days={days}", read: true, rows: "results", columns: ["address", "verdict", "first_seen"], fields: [{ name: "address", type: null, meaning: "" }, { name: "verdict", type: null, meaning: "" }, { name: "first_seen", type: null, meaning: "" }] },
+  { name: "lookup", method: "POST", path: "/v1/lookup", read: true, rows: "", columns: ["a"], fields: [{ name: "a", type: null, meaning: "" }] },
+  { name: "mutate", method: "POST", path: "/v1/mutate", read: false, rows: "", columns: ["a"], fields: [{ name: "a", type: null, meaning: "" }] },
+  { name: "rows_missing", method: "GET", path: "/rows", read: true, rows: "results", columns: ["a", "b"], fields: [{ name: "a", type: null, meaning: "" }, { name: "b", type: null, meaning: "" }] },
 ];
 
 let s: Standin;
@@ -28,7 +28,7 @@ function source(location: string, over: Partial<SourceManifest> = {}): SourceMan
   return {
     id: "rep", title: "Reputation", hash: "h1", dir: "/nonexistent", root: "/nonexistent", connector: "http", location, credential: "REP_KEY", user: null,
     tls_verify: true, marking: "TLP:AMBER", where: "hosted", confirmed: true, adhoc: false, cost: { weight: 5, unit: "lookups" },
-    limits: { max_rows: 5, timeout_ms: 1000 }, quality: "", quality_notes: [], tables: [], endpoints, ...over,
+    limits: { max_rows: 5, timeout_ms: 1000 }, purpose: "", answers: [], quality: "", quality_notes: [], tables: [], endpoints, ...over,
   };
 }
 function req(text: string, bound: QueryRequest["bound"] = {}, over: Partial<QueryRequest> = {}): QueryRequest {

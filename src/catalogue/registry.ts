@@ -313,10 +313,11 @@ export class Registry {
     }
     const playbook = parsed.kind === "playbook" ? toPlaybook(body, hash) : null;
     const inventory = parsed.kind === "inventory" ? toInventory(body, hash) : null;
+    const source = parsed.kind === "source" ? toSource(body, hash, dir, resolve(root.path)) : null; // may refuse a control character
     if (!this.add({ ...base, kind: parsed.kind, id, title, body })) return;
     if (playbook !== null) this.playbookById.set(id, playbook);
     if (inventory !== null) this.inventoryById.set(id, inventory);
-    if (parsed.kind === "source") this.sourceById.set(id, toSource(body, hash, dir, resolve(root.path)));
+    if (source !== null) this.sourceById.set(id, source);
   }
 
   private isTrusted(root: string): boolean {

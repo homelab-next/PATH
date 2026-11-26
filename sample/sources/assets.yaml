@@ -5,11 +5,17 @@ connector: files
 location: ../data
 marking: "TLP:GREEN"
 where: machine
-
+purpose: Says whether a host or address is one the organisation owns.
+answers:
+  - is this address one of ours
+  - which asset holds this address
 quality: The asset list is complete for internal hosts, so an address absent from it is not internal.
 tables:
   - name: assets
+    about: One row per internal host.
     file: assets.csv
     format: csv
     time_column: null
-    columns: [{ name: asset, type: asset }, { name: address, type: address }]
+    columns:
+      - { name: asset, type: asset, meaning: The host's registered name. }
+      - { name: address, type: address, meaning: The address it was issued. }

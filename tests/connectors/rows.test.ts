@@ -42,8 +42,8 @@ test("the trino connector's raw bytes read back as its columns and rows", async 
   const source: SourceManifest = {
     id: "lake", title: "Lake", hash: "h1", dir: "/nonexistent", root: "/nonexistent", connector: "trino", location: t.url, credential: null, user: "pivot",
     tls_verify: true, marking: "TLP:AMBER", where: "hosted", confirmed: true, adhoc: false, cost: { weight: 0, unit: "" },
-    limits: { max_rows: 5, timeout_ms: 2000 }, quality: "", quality_notes: [],
-    tables: [{ name: "iceberg.s.events", time_column: "ts", guarded: true, large_columns: [], file: null, format: null, columns: [] }], endpoints: [],
+    limits: { max_rows: 5, timeout_ms: 2000 }, purpose: "", answers: [], quality: "", quality_notes: [],
+    tables: [{ name: "iceberg.s.events", about: "", time_column: "ts", guarded: true, large_columns: [], file: null, format: null, columns: [] }], endpoints: [],
   };
   const c = makeConnector(source, { secrets: new Secrets({}, null), observables: new Observables([]) });
   const text = "select a from iceberg.s.events where ts >= {window.from} and ts < {window.to} limit 5";
