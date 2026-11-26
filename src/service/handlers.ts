@@ -10,7 +10,7 @@ import type { PlanDeps } from "../connectors/deps";
 import { scrub } from "../connectors/shared";
 import { proposeGoals, MAX_QUESTION } from "../goals/goals";
 import type { GoalModel } from "../goals/model";
-import { VERSION } from "../index";
+import { VERSION } from "../version";
 import { followRoutes } from "../plan/follow";
 import type { HopRun } from "../plan/follow";
 import { renderPivot } from "../plan/render";

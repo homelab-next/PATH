@@ -8,7 +8,7 @@ import { Registry } from "../catalogue/registry";
 import { ConnectorPool } from "../connectors";
 import { chatModel } from "../goals/model";
 import type { GoalModel } from "../goals/model";
-import { VERSION } from "../index";
+import { VERSION } from "../version";
 import { RunLog } from "../run/log";
 import { ResultStore } from "../run/results";
 import type { RunDeps } from "../run/run";

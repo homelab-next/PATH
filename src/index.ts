@@ -1,2 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-export const VERSION = "0.1.0";
+// The library's public surface. Nothing in src imports this file: it only gathers what the folders export.
+export { VERSION } from "./version";
+
+export { Registry, PIVOT_TRUSTED_ONLY } from "./catalogue/registry";
+export type { RootConfig } from "./catalogue/roots";
+export type { InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
+export { Observables } from "./catalogue/observables";
+export { catalogueOf } from "./catalogue/views";
+export type { AdapterIn, AdapterOut, AdapterView, Catalogue, FieldView, InventoryView, PivotView, PlaybookView } from "./catalogue/views";
+
+export * from "./guard/sqlguard";
+
+export { ConnectorPool, makeConnector } from "./connectors";
+export type { Bound, Connector, ConnectorContext, IssuedQuery, QueryOutcome, QueryRequest } from "./connectors";
+export type { PlanDeps } from "./connectors/deps";
+export { Secrets } from "./secrets";
+
+export { planRoutes, enumerate, routeProof, DEFAULT_SEARCH } from "./plan/search";
+export type { Goal, Start, PlanInput, PlannedRoute, RoutePlan, GoalRoutes, RouteProof, SearchLimits } from "./plan/search";
+export { cheapestSeeker, SEEKERS, DEFAULT_LIMITS } from "./plan/seeker";
+export type { Hop, Route, SeekLimits, Seeker } from "./plan/seeker";
+export { checkWindow, overlaps } from "./plan/window";
+export { checkBound, rowsHash, renderPivot, prepare } from "./plan/render";
+export type { RenderInput, Rendered } from "./plan/render";
+export { bindPivot, yielded, PivotError } from "./plan/pivots";
+export { emptyMeans, readingOf } from "./plan/proof";
+export { observe, readTime } from "./plan/observe";
+export { followRoute, followRoutes } from "./plan/follow";
+export type { HopRun } from "./plan/follow";
+
+export { runLogged } from "./run/run";
+export type { RunDeps, RunInput, RunResult } from "./run/run";
+export { RunLog } from "./run/log";
+export { verifyLog } from "./run/verify";
+export type { VerifyReport } from "./run/verify";
+export { ResultStore } from "./run/results";
+
+export { proposeGoals } from "./goals/goals";
+export { chatModel } from "./goals/model";
+export type { GoalModel, ModelConfig } from "./goals/model";
+
+export { loadConfig } from "./service/config";
+export type { PivotConfig } from "./service/config";
+export { startService } from "./service/app";
+export type { Service } from "./service/app";
+
+export * from "./types";
