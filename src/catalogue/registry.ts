@@ -22,8 +22,16 @@ export type { InventoryManifest } from "./inventories";
 
 export interface Problem { root: string; path: string; error: string }
 
-/** Kinds whose text or schema decides what a run does; an untrusted root may not supply them. A caller with more kinds passes its own list. */
+/** The trusted-only kinds pivot itself reads. Part of TRUSTED_ONLY_KINDS, which is what Registry.load refuses by default. */
 export const PIVOT_TRUSTED_ONLY: readonly string[] = ["playbook", "inventory"];
+/**
+ * Kinds whose text or schema decides what a run, a model or a check does: an untrusted root may not supply them. Every kind the
+ * workbench keeps to trusted roots, so a Registry.load that forgets the option still fails closed. A caller's `trustedOnlyKinds`
+ * adds to this list; it cannot take a kind off it.
+ */
+export const TRUSTED_ONLY_KINDS: readonly string[] = [
+  "model", "script", "check", "stage", "profile", "rules", "persona", "procedure", "skill", "gate", "playbook", "inventory", "reference", "objective", "framework", "standard", "schema",
+];
 const MANIFEST_FILE = /\.(?:ya?ml|md)$/i;
 const key = (kind: string, id: string): string => `${kind}\0${id}`;
 const inside = (root: string, target: string): boolean => {
@@ -98,14 +106,14 @@ export class Registry {
   private readonly playbookById = new Map<string, PlaybookManifest>();
   private readonly inventoryById = new Map<string, InventoryManifest>();
   private roots: RootConfig[] = [];
-  private trustedOnlyKinds: readonly string[] = PIVOT_TRUSTED_ONLY;
+  private trustedOnlyKinds: readonly string[] = TRUSTED_ONLY_KINDS;
   private readonly conflicted = new Set<string>();
 
   private constructor() {}
 
   static load(roots: RootConfig[], opts: { trustedOnlyKinds?: readonly string[] } = {}): Registry {
     const r = new Registry();
-    r.trustedOnlyKinds = opts.trustedOnlyKinds ?? PIVOT_TRUSTED_ONLY;
+    r.trustedOnlyKinds = [...new Set([...TRUSTED_ONLY_KINDS, ...(opts.trustedOnlyKinds ?? [])])];
     r.roots = roots.map(x => ({ ...x, credentials: [...x.credentials] }));
     for (const root of roots) r.readRoot(root);
     r.crossCheck();
@@ -243,15 +251,15 @@ export class Registry {
     const hash = sha256Hex(bytes);
     const dir = dirname(path);
     const parsed = parseManifestFile(path, bytes);
+    // refused before its body is read and before the id table, so an untrusted root cannot take a trusted manifest's id and make it vanish
+    if (this.trustedOnlyKinds.includes(parsed.kind) && !root.trusted) {
+      throw new ManifestError(`${/^[aeiou]/.test(parsed.kind) ? "an" : "a"} ${parsed.kind} manifest is accepted only from a trusted root`);
+    }
     const body = validateBody(parsed.kind, parsed.body);
     const base = { hash, root: root.path, path, dir, text: parsed.text };
 
     if (parsed.kind === "types" && !root.trusted) {
       throw new ManifestError("observable types are accepted only from a trusted root (a type's pattern runs on every result)");
-    }
-    // refused before the id table, so an untrusted root cannot take a trusted manifest's id and make it vanish
-    if (this.trustedOnlyKinds.includes(parsed.kind) && !root.trusted) {
-      throw new ManifestError(`${/^[aeiou]/.test(parsed.kind) ? "an" : "a"} ${parsed.kind} manifest is accepted only from a trusted root`);
     }
     if (parsed.kind === "types" || parsed.kind === "pivots") {
       const single = parsed.kind === "types" ? "type" : "pivot";

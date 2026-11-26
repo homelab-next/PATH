@@ -2,7 +2,7 @@
 // The library's public surface. Nothing in src imports this file: it only gathers what the folders export.
 export { VERSION } from "./version";
 
-export { Registry, PIVOT_TRUSTED_ONLY } from "./catalogue/registry";
+export { Registry, PIVOT_TRUSTED_ONLY, TRUSTED_ONLY_KINDS } from "./catalogue/registry";
 export type { RootConfig } from "./catalogue/roots";
 export type { InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
 export { Observables } from "./catalogue/observables";
