@@ -10,7 +10,7 @@ import { scrub } from "../connectors/shared";
 import { GuardError } from "../guard/sqlguard";
 import { observe } from "../plan/observe";
 import { emptyMeans, readingOf } from "../plan/proof";
-import { prepare, rowsHash } from "../plan/render";
+import { locationsOf, prepare, rowsHash, withoutLocation } from "../plan/render";
 import type { Cost, Coverage, EmptyMeans, Observed, TimeWindow } from "../types";
 import { isCoverage } from "../types";
 import type { RunLog } from "./log";
@@ -36,16 +36,7 @@ const isEstimate = (c: unknown, unit: string): c is Cost => isCost(c) && c.unit 
 const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 
 /** Where the source is: kept out of an error before it is written to the log or returned. */
-function redactions(source: SourceManifest): string[] {
-  const out = [source.location, source.dir, source.root];
-  try {
-    const u = new URL(source.location);
-    if (u.host !== "") out.push(u.origin, u.host, u.hostname);
-  } catch {
-    // a path, not a URL
-  }
-  return out.filter((s) => s.length > 2).sort((a, b) => b.length - a.length);
-}
+const redactions = (source: SourceManifest): string[] => locationsOf(source);
 
 interface Issue {
   deps: RunDeps; input: RunInput; pivot: PivotManifest; source: SourceManifest; inventory: InventoryManifest | null; connector: Connector;
@@ -132,9 +123,10 @@ export async function runLogged(deps: RunDeps, input: RunInput): Promise<RunResu
     let estimateText = "";
     try {
       estimateReq = connector.estimateRequest(req);
-      if (estimateReq !== null) estimateText = connector.render(estimateReq);
+      if (estimateReq !== null) estimateText = withoutLocation(connector.render(estimateReq), source);
     } catch (err) {
-      return refusedBy(err);
+      const r = refusedBy(err);
+      return { status: "refused", reasons: r.reasons.map((x) => scrub(x, redactions(source))) };
     }
     if (estimateReq !== null) {
       // pricing that asks the source is a query like any other: issued, run and recorded before it is read

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Observables } from "../../src/catalogue/observables";
@@ -14,6 +14,7 @@ import { ResultStore } from "../../src/run/results";
 import { runLogged } from "../../src/run/run";
 import type { RunDeps, RunInput } from "../../src/run/run";
 import { verifyLog } from "../../src/run/verify";
+import { renderPivot } from "../../src/plan/render";
 import { sampleDeps } from "../helpers/sample-deps";
 import { startTrino } from "../helpers/trino-standin";
 
@@ -270,4 +271,21 @@ pivots:
   } finally {
     standin.stop();
   }
+});
+
+test("an HTTP source's location is in neither the render answer, the run answer nor the log: the source's id stands for it", async () => {
+  const host = new URL(sample.fixture.url).host;
+  const r = await renderPivot(deps, { pivot: verdict.pivot, value: verdict.value, window: W });
+  expect(r.ok).toBe(true);
+  const text = (r as { text: string }).text;
+  expect(text).not.toContain(host);
+  expect(text).toMatch(/^GET \{reputation\}\//);
+  const ran = await runLogged({ ...deps, budgets: { lookups: 10 } }, verdict);
+  expect(ran.status).toBe("done");
+  expect(JSON.stringify(ran)).not.toContain(host);
+  deps.log.close();
+  const bytes = readFileSync(logPath, "latin1");
+  expect(bytes).toContain("{reputation}");
+  expect(bytes).not.toContain(host);
+  expect(bytes).not.toContain(new URL(sample.fixture.url).hostname + ":");
 });

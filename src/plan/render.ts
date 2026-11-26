@@ -7,6 +7,7 @@ import { pivotWeight } from "../catalogue/manifests";
 import type { PivotManifest, SourceManifest } from "../catalogue/registry";
 import type { Bound, Connector, QueryRequest } from "../connectors";
 import type { PlanDeps } from "../connectors/deps";
+import { scrub } from "../connectors/shared";
 import { GuardError } from "../guard/sqlguard";
 import type { Cost, TimeWindow } from "../types";
 import { PivotError, bindPivot } from "./pivots";
@@ -28,6 +29,25 @@ export function checkBound(bound: unknown): Bound | string {
 
 export function rowsHash(columns: string[], rows: Json[][]): string {
   return sha256Hex(canonical({ columns, rows }));
+}
+
+/** Where a source is: its location (with and without a trailing slash), its origin and host when it is a URL, its folder and root. Longest first. */
+export function locationsOf(source: SourceManifest): string[] {
+  const out = [source.location, source.location.replace(/\/+$/, ""), source.dir, source.root];
+  try {
+    const u = new URL(source.location);
+    if (u.host !== "") out.push(u.origin, u.host, u.hostname);
+  } catch {
+    // a path, not a URL
+  }
+  return [...new Set(out.filter((s) => s.length > 2))].sort((a, b) => b.length - a.length);
+}
+
+/** Text with the source's location replaced by its id in braces (`GET {reputation}/v1/…`): what a render answer and the log show. */
+export function withoutLocation(text: string, source: SourceManifest): string {
+  let out = text;
+  for (const r of locationsOf(source)) out = out.split(r).join(`{${source.id}}`);
+  return out;
 }
 
 export interface RenderInput { pivot: string; value: string; window: TimeWindow }
@@ -73,9 +93,11 @@ export async function prepare(deps: PlanDeps, input: RenderInput): Promise<Prepa
   let text: string;
   try {
     connector = deps.pool.for(source);
-    text = connector.render(req);
+    // the source's address stays on the server: the text shown and logged names the source by id, and source_hash binds it
+    text = withoutLocation(connector.render(req), source);
   } catch (err) {
-    return refusedBy(err);
+    const r = refusedBy(err);
+    return { ok: false, reasons: r.reasons.map((x) => scrub(x, locationsOf(source))) };
   }
   let estimate: Cost | null;
   try {

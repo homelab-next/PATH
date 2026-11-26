@@ -6,7 +6,7 @@ An analyst, or an agent working for one, holds a few values (an address, an acco
 
 - pivot holds a catalogue of **adapters** (a source: what it is, how it is reached, what goes in and out, what it is for, its fields), **pivots** (one lookup: a value of one type in, values of another type out) and **inventories** (a list that says whether a value belongs).
 - Given starting values and goals, it returns the **routes** between them: which lookups, in which order, at what cost, and what an empty answer along each would prove.
-- By default it only plans. It renders the exact query a lookup would send, says whether the guard allows it, and sends nothing.
+- By default it only plans. It renders the exact query a lookup would send (with the source named by its id where its address would be), says whether the guard allows it, and sends nothing.
 - An opt-in `run` sends one lookup, or follows routes, and writes every query to its own append-only, hash-chained log before the source is contacted. `verify` checks that log.
 - It has an HTTP API (loopback by default), a command line, and a library entry point. The service never takes query text from a caller: only pivots the catalogue's owner wrote.
 
