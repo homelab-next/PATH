@@ -83,7 +83,7 @@ test("every source file starts with the SPDX line", () => {
   expect(bad).toEqual([]);
 });
 
-const HOST_OK = /^(127\.0\.0\.1|localhost|\[::1\]|(.+\.)?example\.(com|net|org)|.+\.(example|test|invalid|localhost)|github\.com|www\.apache\.org|spdx\.org)$/;
+const HOST_OK = /^(127\.0\.0\.1|localhost|\[::1\]|(.+\.)?example\.(com|net|org)|.+\.(example|test|invalid|localhost)|github\.com|www\.apache\.org|www\.w3\.org|spdx\.org)$/;
 test("every URL host in the repository is loopback, a reserved example name, or on the short list", () => {
   const hits: string[] = [];
   for (const f of textFiles()) f.lines.forEach((line, i) => {

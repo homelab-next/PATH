@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+
+/**
+ * A lint of the plain forms. Computed-name evasion (building a property name at run time) is out of its reach: the page's
+ * Trusted Types policy (require-trusted-types-for 'script', trusted-types 'none') is the backstop that blocks those sinks.
+ */
+const WEB = resolve(import.meta.dir, "../../src/web");
+const REPO = resolve(import.meta.dir, "../..");
+
+const BANNED: [string, RegExp][] = [
+  ["innerHTML", /\binnerHTML\b/], ["outerHTML", /\bouterHTML\b/], ["insertAdjacentHTML", /\binsertAdjacentHTML\b/], ["document.write", /\bdocument\s*\.\s*write(ln)?\b/],
+  ["DOMParser", /\bDOMParser\b/], ["createContextualFragment", /\bcreateContextualFragment\b/], ["srcdoc", /\bsrcdoc\b/], ["eval", /\beval\s*\(/], ["new Function", /\bnew\s+Function\b/],
+  ["string timer", /\bset(?:Timeout|Interval)\s*\(\s*["'`]/], ["setAttribute", /\bsetAttribute(NS)?\s*\(/], ["createElement", /\bcreateElement(NS)?\s*\(/],
+  ["event handler property", /\.\s*on[a-z]+\s*=[^=]/], ["bracket sink", /\[\s*["'`](?:innerHTML|outerHTML|write|writeln|srcdoc|insertAdjacentHTML)["'`]\s*\]/], ["setAttributeNode", /\bsetAttributeNode(NS)?\b/],
+  ["script text", /\b(?:script|scriptEl)\w*\s*\.\s*(?:text|textContent|innerText)\s*=[^=]/], ["dynamic import", /\bimport\s*\(\s*[^"'`\s)]/], ["worker", /\bnew\s+(?:Shared)?Worker\b|\bimportScripts\b/],
+  ["Function call", /(?<![.\w$])Function\s*\(/], ["indirect eval", /\(\s*0\s*,\s*eval\s*\)/],
+  ["href or src", /\.\s*(?:href|src|action|formAction)\s*=[^=]/], ["style text", /\.\s*(?:cssText)\s*=|\binsertRule\b/], ["location change", /\blocation\s*\.\s*(?:assign|replace)\b|\blocation\s*(?:\.\s*href)?\s*=[^=]/], ["window.open", /\b(?:window|win)\s*\.\s*open\s*\(/],
+];
+/** Banned everywhere, dom.ts included: an event-handler attribute set by name. */
+const HANDLER_ATTRIBUTE = /\bsetAttribute(?:NS)?\s*\([^)]*?["'`]\s*on/i;
+/** What dom.ts alone may use. */
+const DOM_ONLY = new Set(["setAttribute", "createElement", "href or src", "setAttributeNode"]);
+const SVG_ONLY = new Set(["setAttribute", "createElement"]);
+
+const SAMPLES: Record<string, string> = {
+  innerHTML: "el.innerHTML = x", outerHTML: "el.outerHTML = x", insertAdjacentHTML: `el.insertAdjacentHTML("beforeend", x)`, "document.write": "document.write(x); document . writeln(x)",
+  DOMParser: "new DOMParser()", createContextualFragment: "range.createContextualFragment(x)", srcdoc: "frame.srcdoc = x", eval: "eval(x)", "new Function": "new Function('return 1')",
+  "string timer": `setTimeout("go()", 1); setInterval('go()', 1); setTimeout(\`go()\`, 1)`, setAttribute: `el.setAttribute("title", x)`, createElement: `doc.createElement("a")`,
+  "event handler property": "el.onclick = x; img.onerror = f", "bracket sink": `document["write"](x); el['innerHTML'] = x`, setAttributeNode: "el.setAttributeNode(attr)",
+  "script text": "script.textContent = x; s.text = y", "dynamic import": "import(url)", worker: "new Worker(u); new SharedWorker(u)", "Function call": "Function('return 1')()", "indirect eval": "(0, eval)(x)",
+  "href or src": "a.href = x; img.src = x", "style text": "el.style.cssText = x; sheet.insertRule(x)", "location change": "location.assign(x); location = x; location.href = x", "window.open": "window.open(x)",
+};
+
+function files(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
+}
+/** Strips comments, but not comment-looking text inside a string or template literal, so `"/*"; el.innerHTML = x; "*\/"` is still scanned. */
+function code(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    const c = text[i]!;
+    if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+    } else { out += c; i++; }
+  }
+  return out;
+}
+
+test("nothing under src/web uses an HTML sink", () => {
+  const violations: string[] = [];
+  const scanned = files(WEB).filter((f) => f !== join(WEB, "build.ts"));
+  expect(scanned.length).toBeGreaterThan(5);
+  for (const file of scanned) {
+    const text = code(readFileSync(file, "utf8"));
+        for (const [name, re] of BANNED) {
+      if (file === join(WEB, "dom.ts") && DOM_ONLY.has(name)) continue;
+      if (file === join(WEB, "svg.ts") && SVG_ONLY.has(name)) continue;
+      if (re.test(text)) violations.push(`${relative(REPO, file)}: ${name}`);
+    }
+    if (HANDLER_ATTRIBUTE.test(text)) violations.push(`${relative(REPO, file)}: setAttribute("on...")`);
+  }
+  expect(violations).toEqual([]);
+});
+
+test("a comment opener inside a string does not hide what follows", () => {
+  const evasive = 'const a = "/*"; el.innerHTML = x; const b = "*/"; const t = `/*`; el.outerHTML = y;';
+  expect(BANNED.filter(([, re]) => re.test(code(evasive))).map(([n]) => n)).toEqual(["innerHTML", "outerHTML"]);
+  expect(code('const u = "http://example.net"; // eval(x)\nlet y = 1; /* innerHTML */')).toContain("http://example.net");
+  expect(code('const u = "http://example.net"; // eval(x)\nlet y = 1; /* innerHTML */')).not.toMatch(/eval|innerHTML/);
+});
+
+test("the scan catches each banned form", () => {
+  for (const [name, re] of BANNED) expect(re.test(SAMPLES[name]!)).toBe(true);
+  for (const form of [`el.setAttribute("onclick", x)`, `el.setAttribute('onerror', x)`, "el.setAttributeNS(null, `onload`, x)", `el.setAttribute( "ONCLICK" , x)`]) expect(HANDLER_ATTRIBUTE.test(form)).toBe(true);
+  expect(HANDLER_ATTRIBUTE.test(`el.setAttribute("title", x); el.setAttribute("data-on", x)`)).toBe(false);
+  expect(code(`// innerHTML\n/* eval( */ x`)).not.toMatch(/innerHTML|eval/);
+});
+
+test("the lint's own file list holds every web file, and nothing outside src/web is read", () => {
+  expect(files(WEB).map((f) => relative(WEB, f))).toContain("dom.ts");
+  expect(dirname(join(WEB, "dom.ts"))).toBe(WEB);
+});
+
+test("the stylesheet loads nothing", () => {
+  const css = readFileSync(join(WEB, "style.css"), "utf8");
+  expect(css).not.toMatch(/@import|url\(/);
+  for (const v of ["--bg: #0b1020", "--panel: #121a2e", "--accent: #7cc4ff", "--tlp-red: #ff5c5c", "--radius-lg: 16px"]) expect(css).toContain(v);
+  expect(css).toContain(":focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }");
+  expect(css).toContain(".proposed { border-style: dashed }");
+  expect(css.trimEnd().endsWith("}")).toBe(true);
+  expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+});
+
+test("the dom helper's attribute names are a fixed list, none starting with on", () => {
+  const text = code(readFileSync(join(WEB, "dom.ts"), "utf8"));
+  const names = [...text.matchAll(/setAttribute\(\s*"([^"]+)"/g)].map((m) => m[1]!);
+  expect(names.length).toBeGreaterThan(0);
+  expect(names.filter((n) => /^on/i.test(n))).toEqual([]);
+});
+
+test("the svg helper writes attribute names from a fixed list, none starting with on", () => {
+  const text = code(readFileSync(join(WEB, "svg.ts"), "utf8"));
+  const names = [...text.matchAll(/setAttribute\(\s*"([^"]+)"/g)].map((m) => m[1]!);
+  expect(names.length).toBeGreaterThan(0);
+  expect(names.filter((n) => /^on/i.test(n))).toEqual([]);
+  expect(text).not.toMatch(/\bstyle\b|href/);
+});
+
+/** Type-only imports of these files are allowed: they are erased when the page is built, so nothing of them runs in the browser. */
+const TYPE_ONLY = ["src/types.ts", "src/base/canonical.ts", "src/catalogue/views.ts", "src/goals/check.ts", "src/plan/search.ts", "src/plan/render.ts", "src/run/run.ts"].map((f) => join(REPO, f));
+
+test("src/web imports only src/web, and from the service's own types only with import type", () => {
+  const IMPORT = /\b(import|export)\b(\s+type\b)?[^;]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g;
+  const bad: string[] = [];
+  for (const file of files(WEB)) {
+    if (file === join(WEB, "build.ts")) continue;
+    const text = code(readFileSync(file, "utf8"));
+    for (const m of text.matchAll(IMPORT)) {
+      const spec = m[3] ?? m[4]!;
+      if (!spec.startsWith(".")) { bad.push(`${relative(REPO, file)}: ${spec}`); continue; }
+      const target = resolve(dirname(file), spec);
+      if (target === WEB || target.startsWith(`${WEB}/`)) continue;
+      if (m[2] !== undefined && TYPE_ONLY.some((a) => target === a.replace(/\.ts$/, ""))) continue;
+      bad.push(`${relative(REPO, file)}: ${spec}`);
+    }
+    for (const g of ["Bun", "process", "Buffer"]) if (new RegExp(`(?<![.\\w$])${g}\\b`).test(text)) bad.push(`${relative(REPO, file)}: uses ${g}`);
+  }
+  expect(bad).toEqual([]);
+});
+
+test("the import scan refuses a value import of a service file and a node: module", () => {
+  const IMPORT = /\b(import|export)\b(\s+type\b)?[^;]*?\bfrom\s*["']([^"']+)["']/g;
+  const found = [...code('import { x } from "../plan/search"; import type { Y } from "../plan/search"; import { fs } from "node:fs";').matchAll(IMPORT)].map((m) => [m[2] !== undefined, m[3]]);
+  expect(found).toEqual([[false, "../plan/search"], [true, "../plan/search"], [false, "node:fs"]]);
+});

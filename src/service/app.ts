@@ -16,6 +16,8 @@ import { Secrets } from "../secrets";
 import { admit, isLoopback, MAX_BODY_BYTES, startupProblems } from "./auth";
 import { ConfigError } from "./config";
 import type { PivotConfig } from "./config";
+import { buildApp } from "../web/build";
+import { CSP, PAGE } from "../web/page";
 import { failureReason, ROUTES } from "./handlers";
 import type { Answer, ServiceContext } from "./handlers";
 
@@ -65,6 +67,16 @@ async function readText(req: Request): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
+/** The graph page and its two files: constants under the page's policy, whatever the catalogue holds. */
+const PAGE_FILES: Record<string, { type: string; body: (assets: () => Promise<{ js: string; css: string }>) => Promise<string> }> = {
+  "/": { type: "text/html; charset=utf-8", body: async () => PAGE },
+  "/app.js": { type: "text/javascript; charset=utf-8", body: async (a) => (await a()).js },
+  "/app.css": { type: "text/css; charset=utf-8", body: async (a) => (await a()).css },
+};
+const pageReply = (type: string, body: string): Response => new Response(body, {
+  headers: { "content-type": type, "content-security-policy": CSP, "x-content-type-options": "nosniff", "cache-control": "no-store", "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin" },
+});
+
 const hostOf = (bind: string, port: number): string => (bind.includes(":") ? `[${bind}]:${port}` : `${bind}:${port}`);
 
 /** Starts the service, or throws ConfigError listing every startup problem. */
@@ -105,12 +117,30 @@ export function startService(config: PivotConfig, opts: { env?: Record<string, s
   }
   const ctx: ServiceContext = { config, registry, observables, deps: { registry, pool, observables }, run, model, inFlight: { n: 0 } };
 
+  // bundled on first use; a failed build is tried again
+  let assets: Promise<{ js: string; css: string }> | null = null;
+  const built = (): Promise<{ js: string; css: string }> => {
+    assets ??= buildApp().catch((err: unknown) => { assets = null; throw err; });
+    return assets;
+  };
+
   let origin = "";
   let hosts: string[] = [];
   async function handle(req: Request): Promise<Response> {
-    const who = admit(req, { origin, hosts, loopback }, tokens);
-    if ("status" in who) return refused(who.status, who.reason);
     const path = new URL(req.url).pathname;
+    const file = Object.hasOwn(PAGE_FILES, path) ? PAGE_FILES[path]! : null;
+    const who = admit(req, { origin, hosts, loopback }, tokens);
+    // the page and its files carry no data and need no token; the Host, Origin and method rules still hold for them
+    if ("status" in who && !(file !== null && who.status === 401)) return refused(who.status, who.reason);
+    if (file !== null) {
+      if (req.method !== "GET") return refused(405, `${req.method} is not answered at ${path}`);
+      try {
+        return pageReply(file.type, await file.body(built));
+      } catch (err) {
+        return refused(500, failureReason(ctx, err, tokens.map((t) => t.value)));
+      }
+    }
+    if ("status" in who) return refused(who.status, who.reason);
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path]! : null;
     // with run off, its routes are not there at all
     if (route === null || (route.needsRun && run === null)) return refused(404, "not found");
