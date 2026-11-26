@@ -1,0 +1,7 @@
+{
+  "name": "pivot", "version": "0.1.0", "private": true, "license": "Apache-2.0", "type": "module",
+  "exports": { ".": "./src/index.ts", "./web": "./src/web/index.ts", "./*": "./src/*.ts" },
+  "bin": { "pivot": "./src/cli/pivot.ts" },
+  "scripts": { "test": "bun test", "typecheck": "tsc --noEmit", "pivot": "bun run src/cli/pivot.ts", "sample:data": "bun run scripts/make-sample-data.ts" },
+  "devDependencies": { "@types/bun": "^1.4.5", "happy-dom": "21.0.4", "typescript": "^7.0.2" }
+}
