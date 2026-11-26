@@ -16,7 +16,7 @@ test("the package's entry points resolve and the main one exports the planning s
   const m = (await import("pivot")) as Record<string, unknown>;
   for (const name of ["Registry", "planRoutes", "renderPivot", "followRoutes", "runLogged", "verifyLog", "proposeGoals", "startService", "assertReadOnly", "checkGuardedShape"]) expect(typeof m[name]).toBe("function");
   for (const name of ["Observables", "ConnectorPool", "Secrets", "RunLog", "ResultStore", "catalogueOf", "loadConfig", "chatModel", "bindPivot", "yielded", "PivotError", "prepare", "emptyMeans", "readingOf", "observe", "readTime", "followRoute", "enumerate", "routeProof", "cheapestSeeker", "checkWindow", "checkBound", "overlaps", "rowsHash", "makeConnector"]) expect(m[name]).toBeDefined();
-  expect(m.VERSION).toBe("0.1.0");
+  expect(m.VERSION).toBe("0.1.1");
   expect(m.PIVOT_TRUSTED_ONLY).toEqual(["playbook", "inventory"]);
   expect(m.DEFAULT_LIMITS).toBeDefined();
   expect(m.DEFAULT_SEARCH).toBeDefined();
