@@ -155,6 +155,28 @@ pivots:
     yields: { asset: asset }
 ```
 
+### Field notes: what a field reveals, and the values in its text
+
+A free-text field often holds more than its name says: a wireless controller's message names the device and the access point it joined, but a planner that sees only `message` cannot know that, and nothing pulls the values out. A column (or endpoint field) can say so with `reveals`, and carry `extract` rules that pull typed values out of its text. The sample's `sources/wifi.yaml`:
+
+```yaml
+    columns:
+      - name: message
+        meaning: The controller's message, as free text.
+        reveals: >-                                   # at most 300 characters
+          A connection message names the device's host name, the last two bytes of its hardware address, and the access point it
+          joined, as "<host> <xx:xx> connected to <access point>. Connection Info: ...". A disconnection message names neither.
+        extract:                                      # at most 8 rules
+          - { id: device, type: asset, pattern: '^(\S+) [0-9a-f]{2}:[0-9a-f]{2} connected to ' }
+          - { id: access_point, type: host, pattern: ' connected to (\S+?)\. Connection Info:' }
+```
+
+A rule's `type` must be a loaded observable type. Its `pattern` is a JavaScript regular expression of at most 200 characters with exactly one capture group, compiled with no flags. A pattern that does not compile, has no group or two, holds a control character, repeats a repeat or an alternation (`(a+)+`, `(a|aa)*`), or is slow on a probe string of 4096 characters is refused when the catalogue loads, with a message naming the source, the field and the rule. Extract rules are accepted only from a trusted root, as types are, because a rule's pattern runs on every result.
+
+A pivot can note its own result columns under `columns: { <name>: { means?, reveals?, extract? } }`. A column the pivot selects under the source column's own name (`select message from wifi ...`, not `select address as message ...`) inherits that column's meaning, reveals and rules; what the pivot states replaces what it inherits. The registry fills the result into the pivot's `columns`.
+
+`extractObservables(columns, rows, notes, observables)` runs the rules over a result. For each column, each rule and each row in order, the rule runs once on the string cell, cut to 4096 characters; its capture, trimmed, is kept when it matches the rule's type. A value is given once per column and rule, at the first row it is in, and a rule gives at most 200. It returns `{ type, value, column, rule, row }[]`, and it is pure. The catalogue view shows each field's `reveals` and its rules as `{ id, type, leads }`, where `leads` names the pivots that take that type, so a planner sees that the WiFi message leads to `asset_to_accounts`. Each pivot's view lists its noted `columns`.
+
 An inventory says what a list holds and whether it is complete:
 
 ```yaml
@@ -173,7 +195,7 @@ An empty answer is a proven negative only when the pivot's `empty_means` is `pro
 ## As a library
 
 ```ts
-import { Registry, Observables, ConnectorPool, Secrets, planRoutes, renderPivot } from "pivot";
+import { Registry, Observables, ConnectorPool, Secrets, planRoutes, renderPivot, extractObservables } from "pivot";
 
 const registry = Registry.load([{ path: "./sample", trusted: true, credentials: [] }]);
 const observables = new Observables(registry.types());
@@ -186,9 +208,14 @@ const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
 const query = await renderPivot({ registry, pool, observables }, { pivot: "address_to_asset", value: "192.0.2.10", window });
 pool.closeAll();
 console.log(plan.goals[0]?.routes.length, query.ok && query.text);
+
+// typed values out of a free-text field, by the rules its notes carry
+const message = registry.source("wifi")!.tables[0]!.columns.find((c) => c.name === "message")!;
+const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connected to ap-9. Connection Info: band=5GHz"]], { message: { extract: message.extract ?? [] } }, observables);
+// [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.1.0"`.
+Planning and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.2.0"`.
 
 ## Licence
 
