@@ -5,7 +5,7 @@ import type { Json } from "../base/canonical";
 import { isPlainObject } from "../base/canonical";
 import { sha256Hex } from "../base/hash";
 import type { RootConfig } from "./roots";
-import { ManifestError, parseManifestFile, pivotWeight, timesColumns, toPivot, toSource, toType, validateBody } from "./manifests";
+import { inheritNotes, ManifestError, parseManifestFile, pivotWeight, sourceRules, timesColumns, toPivot, toSource, toType, validateBody } from "./manifests";
 import type { LoadedManifest, PivotManifest, SourceManifest } from "./manifests";
 import { compileType, MAX_VALUE_LENGTH, PATTERN_PROBE_LIMIT_MS, probePattern } from "./observables";
 import type { ObservableType } from "./observables";
@@ -15,7 +15,7 @@ import type { InventoryManifest } from "./inventories";
 import { fromText, toPlaybook } from "./playbooks";
 import type { PlaybookManifest } from "./playbooks";
 
-export type { LoadedManifest, PivotManifest, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./manifests";
+export type { ColumnNotes, ExtractRule, FieldManifest, LoadedManifest, PivotManifest, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./manifests";
 export type { ObservableType } from "./observables";
 export type { PlaybookManifest } from "./playbooks";
 export type { InventoryManifest } from "./inventories";
@@ -54,6 +54,14 @@ function walk(dir: string, out: string[]): void {
 }
 
 const MAX_MANIFEST_BYTES = 1048576;
+
+const UNTRUSTED_EXTRACT = "extract rules are accepted only from a trusted root (a rule's pattern runs on every result)";
+/** True when a validated source body states an extract rule on any column or endpoint field. */
+function statesExtract(body: Record<string, Json>): boolean {
+  const b = body as Record<string, any>;
+  const fields = [...(b.tables ?? []).flatMap((t: any) => t.columns ?? []), ...(b.endpoints ?? []).flatMap((e: any) => e.columns ?? [])];
+  return fields.some((f: any) => isPlainObject(f) && f.extract !== undefined);
+}
 
 /** realpath of `target`, or of its deepest existing ancestor with the missing tail put back. A dangling link is followed by hand. */
 function resolveReal(target: string, hops = 0): string | null {
@@ -278,6 +286,9 @@ export class Registry {
         let pivot: PivotManifest | null = null;
         if (parsed.kind === "pivots") {
           try {
+            if (!root.trusted && isPlainObject(item.columns) && Object.values(item.columns).some((c) => isPlainObject(c) && c.extract !== undefined)) {
+              throw new ManifestError(`pivot "${id}": ${UNTRUSTED_EXTRACT}`);
+            }
             pivot = toPivot(item, hash);
           } catch (err) {
             if (!(err instanceof ManifestError)) throw err;
@@ -300,6 +311,7 @@ export class Registry {
       const connector = body.connector as string;
       const credential = typeof body.credential === "string" ? body.credential : null;
       if (!root.trusted) {
+        if (statesExtract(body)) throw new ManifestError(`source "${id}": ${UNTRUSTED_EXTRACT}`);
         if (connector === "http" || connector === "trino") throw new ManifestError(`a ${connector} source is accepted only from a trusted root`);
         if (credential !== null) throw new ManifestError(`source names credential "${credential}"; only a trusted root may name a credential`);
       } else if (credential !== null && !root.credentials.includes(credential)) {
@@ -353,10 +365,13 @@ export class Registry {
     }
     for (const s of this.sources()) {
       const missing = s.tables.flatMap(t => t.columns).map(c => c.type).find(t => t !== null && !this.typeById.has(t));
+      const rule = sourceRules(s).find((r) => !this.typeById.has(r.rule.type));
       if (missing !== undefined) reject("source", s.id, `source "${s.id}": a column is typed "${missing}", which is not a known observable type`);
+      else if (rule !== undefined) reject("source", s.id, `source "${s.id}": field "${rule.field}": rule "${rule.rule.id}" extracts "${rule.rule.type}", which is not a known observable type`);
     }
     for (const p of this.pivots()) {
       const names = [p.from, p.to, ...Object.values(p.yields)];
+      const rule = Object.entries(p.columns ?? {}).flatMap(([column, n]) => n.extract.map((r) => ({ column, r }))).find((x) => !this.typeById.has(x.r.type));
       const missingType = names.find(t => !this.typeById.has(t));
       const home = this.byKey.get(key("pivot", p.id))!;
       const owner = this.byKey.get(key("source", p.source));
@@ -365,11 +380,19 @@ export class Registry {
         reject("pivot", p.id, `pivot "${p.id}": source "${p.source}" belongs to another root; only a pivot from a trusted root may use it`);
       }
       else if (missingType !== undefined) reject("pivot", p.id, `pivot "${p.id}": type "${missingType}" is not a known observable type`);
+      else if (rule !== undefined) reject("pivot", p.id, `pivot "${p.id}": column "${rule.column}": rule "${rule.r.id}" extracts "${rule.r.type}", which is not a known observable type`);
       else if (!Object.values(p.yields).includes(p.to)) reject("pivot", p.id, `pivot "${p.id}": yields maps no column to its target type "${p.to}"`);
       else {
         const times = this.timesProblem(p);
         if (times !== null) reject("pivot", p.id, times);
-        else if (p.inventory !== null) this.crossCheckInventory(p, home, reject);
+        else {
+          const columns = inheritNotes(p, this.sourceById.get(p.source)!, home.body.columns as Record<string, Record<string, Json>> | undefined);
+          const settled: PivotManifest = { ...p };
+          if (columns === undefined) delete settled.columns;
+          else settled.columns = columns;
+          this.pivotById.set(p.id, settled);
+          if (settled.inventory !== null) this.crossCheckInventory(settled, home, reject);
+        }
       }
     }
     this.crossCheckPlaybooks();

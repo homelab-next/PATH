@@ -3,9 +3,11 @@ import type { Json } from "../base/canonical";
 import { canonical, CanonicalError, isPlainObject } from "../base/canonical";
 import { validate } from "../base/schema";
 import { CONTROL } from "../connectors/shared";
+import { escapeRe } from "../guard/sqlguard";
 import type { Schema } from "../base/schema";
 import { EMPTY_MEANS, MARKINGS, WHERES } from "../types";
 import type { Marking, Where } from "../types";
+import { hasNestedQuantifier, PATTERN_PROBE_LIMIT_MS, probeCompiled } from "./observables";
 import type { ObservableType } from "./observables";
 import { INVENTORY_SCHEMA } from "./inventories";
 import { PLAYBOOK_SCHEMA } from "./playbooks";
@@ -22,8 +24,62 @@ export interface LoadedManifest {
   body: Record<string, Json>; text: string | null;
 }
 export interface QualityNote { id: string; text: string; from: string | null; to: string | null }
-/** A column or endpoint field: its name, the observable type it holds (if it says), and what it means (empty if unsaid). */
-export interface FieldManifest { name: string; type: string | null; meaning: string }
+/** A rule that pulls one typed value out of a field's text: the first match of `pattern`, its one capture group, trimmed. */
+export interface ExtractRule { id: string; type: string; pattern: string }
+/**
+ * A column or endpoint field: its name, the observable type it holds (if it says), and what it means (empty if unsaid). `reveals`
+ * (what else its text gives away) and `extract` (rules that pull typed values out of it) are present only when the manifest states them.
+ */
+export interface FieldManifest { name: string; type: string | null; meaning: string; reveals?: string; extract?: ExtractRule[] }
+/** What a pivot's result column means, what it reveals, and the rules that extract typed values from it; empty when unsaid. */
+export interface ColumnNotes { means: string; reveals: string; extract: ExtractRule[] }
+
+/** Field notes' limits: reveals text, rules per field, a rule's pattern, the part of a cell a rule reads, values one rule gives. */
+export const MAX_REVEALS = 300;
+export const MAX_EXTRACT_RULES = 8;
+export const MAX_EXTRACT_PATTERN = 200;
+export const MAX_EXTRACT_CELL = 4096;
+export const MAX_EXTRACT_VALUES = 200;
+const EXTRACT_PROBE_LENGTHS = [64, 128, 256, 1024, MAX_EXTRACT_CELL];
+
+/**
+ * Compiles an extract rule's pattern as it is run: no flags (so no `g` or `y`, and no state between cells), exactly one capture
+ * group, no control character, no quantified group that repeats a repeat or an alternation. Throws an Error saying which.
+ */
+export function compileExtract(pattern: string): RegExp {
+  if (CONTROL.test(pattern)) throw new Error("it holds a control character");
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern);
+  } catch (err) {
+    throw new Error(`it does not compile: ${(err as Error).message.split("\n")[0]}`);
+  }
+  const groups = new RegExp(`(?:${pattern})|`).exec("")!.length - 1;
+  if (groups !== 1) throw new Error(`it must have exactly one capture group, and it has ${groups}`);
+  if (hasNestedQuantifier(pattern)) throw new Error("it has a quantified group that repeats a repeat or an alternation, which can take exponential time");
+  return re;
+}
+
+/** Compiles a rule's pattern and times it on probe strings up to MAX_EXTRACT_CELL long. Throws an Error if either refuses it. */
+export function checkExtract(pattern: string, limitMs = PATTERN_PROBE_LIMIT_MS): void {
+  const took = probeCompiled(compileExtract(pattern), pattern, EXTRACT_PROBE_LENGTHS, limitMs);
+  if (took > limitMs) throw new Error(`it took ${Math.round(took)} ms on a probe string of at most ${MAX_EXTRACT_CELL} characters (the limit is ${limitMs} ms)`);
+}
+
+/** A field's rules from a validated list: ids differ, and each pattern compiles and is quick. `who` names the field in a refusal. */
+function toRules(who: string, list: { id: string; type: string; pattern: string }[]): ExtractRule[] {
+  const seen = new Set<string>();
+  return list.map((r) => {
+    if (seen.has(r.id)) throw new ManifestError(`${who} names rule "${r.id}" twice`);
+    seen.add(r.id);
+    try {
+      checkExtract(r.pattern);
+    } catch (err) {
+      throw new ManifestError(`${who}: rule "${r.id}": pattern ${JSON.stringify(r.pattern)} refused: ${(err as Error).message}`);
+    }
+    return { id: r.id, type: r.type, pattern: r.pattern };
+  });
+}
 export interface TableManifest {
   name: string; about: string; time_column: string | null; guarded: boolean; large_columns: string[]; file: string | null;
   format: "csv" | "jsonl" | null; columns: FieldManifest[];
@@ -48,6 +104,11 @@ export interface PivotManifest {
   inventory: string | null;
   /** The pivot's time columns, if it declares them. */
   times: PivotTimes | null;
+  /**
+   * Notes on the pivot's result columns, by name: its own `columns`, and what it inherits from the source column it selects by the same
+   * name (the registry fills that in). Absent when no column has any.
+   */
+  columns?: Record<string, ColumnNotes>;
 }
 
 const str: Schema = { type: "string" };
@@ -55,7 +116,15 @@ const name: Schema = { type: "string", minLength: 1 };
 const nullableStr: Schema = { type: ["string", "null"] };
 const strings: Schema = { type: "array", items: str };
 const line200: Schema = { type: "string", maxLength: 200 };
-const fieldObject: Schema = { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr, meaning: line200 } };
+const reveals: Schema = { type: "string", maxLength: MAX_REVEALS };
+const extract: Schema = {
+  type: "array", maxItems: MAX_EXTRACT_RULES,
+  items: {
+    type: "object", additionalProperties: false, required: ["id", "type", "pattern"],
+    properties: { id: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$" }, type: name, pattern: { type: "string", minLength: 1, maxLength: MAX_EXTRACT_PATTERN } },
+  },
+};
+const fieldObject: Schema = { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr, meaning: line200, reveals, extract } };
 
 export const SOURCE_SCHEMA: Schema = {
   type: "object",
@@ -152,6 +221,7 @@ export const PIVOTS_SCHEMA: Schema = {
           yields: { type: "object", additionalProperties: str },
           inventory: name,
           times: { type: "object", additionalProperties: false, properties: { first: name, last: name, at: name, count: name } },
+          columns: { type: "object", additionalProperties: { type: "object", additionalProperties: false, properties: { means: line200, reveals, extract } } },
         },
       },
     },
@@ -232,9 +302,12 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
     if (CONTROL.test(text)) throw new ManifestError(`${who}: ${what} holds a control character`);
     return text;
   };
-  const field = (c: any, of: string): FieldManifest => ({
-    name: c.name, type: c.type ?? null, meaning: clean(c.meaning ?? "", `meaning of ${of} "${c.name}"`),
-  });
+  const field = (c: any, of: string): FieldManifest => {
+    const f: FieldManifest = { name: c.name, type: c.type ?? null, meaning: clean(c.meaning ?? "", `meaning of ${of} "${c.name}"`) };
+    if (c.reveals !== undefined) f.reveals = clean(c.reveals, `reveals of ${of} "${c.name}"`);
+    if (c.extract !== undefined) f.extract = toRules(`${who}: ${of} "${c.name}"`, c.extract);
+    return f;
+  };
   return {
     id: b.id, title: b.title, hash, dir, root, connector: b.connector, location: b.location,
     credential: b.credential ?? null, user: b.user ?? null, tls_verify: b.tls_verify ?? true,
@@ -278,7 +351,72 @@ export function toPivot(item: Record<string, Json>, hash: string): PivotManifest
     answers: pivotAnswers(i.id, i.answers),
     needs_window: i.needs_window ?? false, weight: i.weight ?? null, empty_means: i.empty_means ?? "not-seen", yields: i.yields ?? {},
     inventory: i.inventory ?? null, times: toTimes(i.id, i.times),
+    ...(i.columns === undefined || Object.keys(i.columns).length === 0 ? {} : { columns: ownNotes(i.id, i.columns) }),
   };
+}
+
+/** A pivot's own column notes, each filled with empty defaults. Throws ManifestError for a control character or a bad rule. */
+function ownNotes(id: string, columns: Record<string, any>): Record<string, ColumnNotes> {
+  const out: Record<string, ColumnNotes> = {};
+  for (const [column, n] of Object.entries(columns)) {
+    if (CONTROL.test(column)) throw new ManifestError(`pivot "${id}": a column name holds a control character`);
+    for (const k of ["means", "reveals"] as const) {
+      if (n[k] !== undefined && CONTROL.test(n[k])) throw new ManifestError(`pivot "${id}": ${k} of column "${column}" holds a control character`);
+    }
+    out[column] = { means: n.means ?? "", reveals: n.reveals ?? "", extract: n.extract === undefined ? [] : toRules(`pivot "${id}": column "${column}"`, n.extract) };
+  }
+  return out;
+}
+
+/** The source fields a pivot's result can hold: the endpoint's for an http source, else the columns of the tables its query names. */
+function fieldsRead(source: SourceManifest, pivot: Pick<PivotManifest, "query">): FieldManifest[] {
+  if (source.connector === "http") return source.endpoints.find((e) => e.name === pivot.query)?.fields ?? [];
+  const words = new Set(pivot.query.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []);
+  return source.tables.filter((t) => words.has(t.name.toLowerCase())).flatMap((t) => t.columns);
+}
+
+/**
+ * True when a query selects the column under its own name: the name is a word of the query, and nothing else is aliased to it
+ * (`address as message` gives a column called message that is not the source's message). An http endpoint's fields always are.
+ */
+function selectsByName(source: SourceManifest, query: string, column: string): boolean {
+  if (source.connector === "http") return true;
+  const esc = escapeRe(column);
+  if (!new RegExp(`(?<![\\w])${esc}(?![\\w])`, "i").test(query)) return false;
+  for (const m of query.matchAll(new RegExp(`([^\\s,(]+)\\s+as\\s+"?${esc}"?(?![\\w])`, "gi"))) {
+    const from = m[1]!.replace(/"/g, "").split(".").pop()!;
+    if (from.toLowerCase() !== column.toLowerCase()) return false;
+  }
+  return true;
+}
+
+/**
+ * A pivot's column notes once inherited: for each source field it selects by the same name, the field's meaning, reveals and rules;
+ * then each note the pivot states for a column (in `stated`, the pivot's own `columns` as written) replaces the inherited one.
+ * Returns undefined when no column has any note.
+ */
+export function inheritNotes(pivot: PivotManifest, source: SourceManifest, stated: Record<string, Record<string, Json>> | undefined): Record<string, ColumnNotes> | undefined {
+  const out: Record<string, ColumnNotes> = {};
+  for (const f of fieldsRead(source, pivot)) {
+    if (Object.hasOwn(out, f.name) || !selectsByName(source, pivot.query, f.name)) continue;
+    if (f.meaning === "" && (f.reveals ?? "") === "" && (f.extract ?? []).length === 0) continue;
+    out[f.name] = { means: f.meaning, reveals: f.reveals ?? "", extract: [...(f.extract ?? [])] };
+  }
+  for (const [column, own] of Object.entries(pivot.columns ?? {})) {
+    const said = stated?.[column] ?? {};
+    const base = out[column] ?? { means: "", reveals: "", extract: [] };
+    out[column] = {
+      means: said.means !== undefined ? own.means : base.means,
+      reveals: said.reveals !== undefined ? own.reveals : base.reveals,
+      extract: said.extract !== undefined ? own.extract : base.extract,
+    };
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
+/** Every extract rule a source states, with the field it is on. */
+export function sourceRules(source: SourceManifest): { field: string; rule: ExtractRule }[] {
+  return [...source.tables.flatMap((t) => t.columns), ...source.endpoints.flatMap((e) => e.fields)].flatMap((f) => (f.extract ?? []).map((rule) => ({ field: f.name, rule })));
 }
 
 function pivotAnswers(id: string, text: string | undefined): string {
