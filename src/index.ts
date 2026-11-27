@@ -4,8 +4,9 @@ export { VERSION } from "./version";
 
 export { Registry, PIVOT_TRUSTED_ONLY, TRUSTED_ONLY_KINDS } from "./catalogue/registry";
 export type { RootConfig } from "./catalogue/roots";
-export type { InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
+export type { ColumnNotes, ExtractRule, FieldManifest, InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
 export { Observables } from "./catalogue/observables";
+export { checkExtract, compileExtract, inheritNotes, MAX_EXTRACT_CELL, MAX_EXTRACT_PATTERN, MAX_EXTRACT_RULES, MAX_EXTRACT_VALUES, MAX_REVEALS } from "./catalogue/manifests";
 export { catalogueOf } from "./catalogue/views";
 export type { AdapterIn, AdapterOut, AdapterView, Catalogue, FieldView, InventoryView, PivotView, PlaybookView } from "./catalogue/views";
 
@@ -25,7 +26,8 @@ export { checkBound, rowsHash, renderPivot, prepare } from "./plan/render";
 export type { RenderInput, Rendered } from "./plan/render";
 export { bindPivot, yielded, PivotError } from "./plan/pivots";
 export { emptyMeans, readingOf } from "./plan/proof";
-export { observe, readTime } from "./plan/observe";
+export { extractObservables, observe, readTime } from "./plan/observe";
+export type { Extracted } from "./plan/observe";
 export { followRoute, followRoutes } from "./plan/follow";
 export type { HopRun } from "./plan/follow";
 

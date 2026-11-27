@@ -3,7 +3,8 @@
 import type { Json } from "../base/canonical";
 import { MAX_POINTS, MAX_SIGHTINGS } from "../types";
 import type { Observed, Sighting, Span } from "../types";
-import type { PivotManifest } from "../catalogue/manifests";
+import type { ColumnNotes, PivotManifest } from "../catalogue/manifests";
+import { compileExtract, MAX_EXTRACT_CELL, MAX_EXTRACT_VALUES } from "../catalogue/manifests";
 import type { Observables } from "../catalogue/observables";
 
 export { MAX_POINTS, MAX_SIGHTINGS };
@@ -134,4 +135,42 @@ export function observe(pivot: PivotManifest, value: string, columns: string[], 
   }
   const listed: Sighting[] = [...found.values()].slice(0, MAX_SIGHTINGS).map((f) => ({ type: f.type, value: f.value, ...spanOf(f.acc), points: pointsOf(f.acc) }));
   return { pivot: pivot.id, from: { type: pivot.from, value }, span: spanOf(span), found: listed, more, unread };
+}
+
+/** A typed value an extract rule pulled out of a cell: its type and value, the column and rule, and the first row it was in. */
+export interface Extracted { type: string; value: string; column: string; rule: string; row: number }
+
+/**
+ * The typed values a result's field notes extract For each column in `columns` order, each of its rules in order, and
+ * each row in order: the rule's pattern is run once on the string cell, cut to MAX_EXTRACT_CELL characters; its one capture, trimmed,
+ * is kept when it is of the rule's type. A value is given once per column and rule (at its first row), and a rule gives at most
+ * MAX_EXTRACT_VALUES. Pure. A rule that compileExtract refuses throws, naming the rule, and nothing is run.
+ */
+export function extractObservables(columns: string[], rows: Json[][], notes: Record<string, Pick<ColumnNotes, "extract">>, types: Observables): Extracted[] {
+  const plan = columns.flatMap((column, i) => {
+    if (columns.indexOf(column) !== i || !Object.hasOwn(notes, column)) return [];
+    return notes[column]!.extract.map((rule) => {
+      let re: RegExp;
+      try {
+        re = compileExtract(rule.pattern);
+      } catch (err) {
+        throw new Error(`column "${column}": rule "${rule.id}" refused: ${(err as Error).message}`);
+      }
+      return { i, column, rule, re };
+    });
+  });
+  const out: Extracted[] = [];
+  for (const { i, column, rule, re } of plan) {
+    const seen = new Set<string>();
+    for (let r = 0; r < rows.length && seen.size < MAX_EXTRACT_VALUES; r++) {
+      const row = rows[r];
+      const cell = Array.isArray(row) ? row[i] : undefined;
+      if (typeof cell !== "string") continue;
+      const value = re.exec(cell.slice(0, MAX_EXTRACT_CELL))?.[1]?.trim();
+      if (value === undefined || value === "" || seen.has(value) || !types.matches(rule.type, value)) continue;
+      seen.add(value);
+      out.push({ type: rule.type, value, column, rule: rule.id, row: r });
+    }
+  }
+  return out;
 }
