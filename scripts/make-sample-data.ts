@@ -127,11 +127,30 @@ export function makeSampleData(dir: string): void {
   const reputation: Record<string, { verdict: string; first_seen: string }> = { [BEACON_TARGET]: { verdict: "suspicious", first_seen: "2026-11-19" } };
   for (const s of SERVICES) reputation[s] = { verdict: "benign", first_seen: "2025-03-02" };
   writeFileSync(join(dir, "reputation.json"), JSON.stringify(reputation, null, 2) + "\n");
+
+  // wifi: each workstation joins its floor's access point every morning, one leaves each evening, and the beaconing workstation
+  // joins the lobby access point just before the sign-in from outside. The device and access point are only in the message text.
+  // Written without the random stream, so the data above is unchanged.
+  const wifi: { ts: string; address: string; message: string }[] = [];
+  const workstations = all.filter(h => h.role === "workstation");
+  const mac = (n: number): string => `${((n * 37) % 256).toString(16).padStart(2, "0")}:${((n * 91) % 256).toString(16).padStart(2, "0")}`;
+  const info = (n: number): string => `Connection Info: ssid=EXAMPLE-STAFF band=5GHz channel=${36 + 4 * (n % 4)} rssi=-${48 + (n % 9)}`;
+  for (let day = 0; day < 7; day++) {
+    workstations.forEach((h, i) => {
+      const n = Number(h.address.split(".")[3]);
+      wifi.push({ ts: iso(t0 + day * 24 * 60 * MINUTE + (7 * 60 + 30 + i) * MINUTE), address: h.address, message: `${h.asset} ${mac(n)} connected to ap-${1 + (i % 4)}. ${info(n)}` });
+    });
+    const leaving = workstations[day % workstations.length]!;
+    wifi.push({ ts: iso(t0 + day * 24 * 60 * MINUTE + 18 * 60 * MINUTE), address: leaving.address, message: `${leaving.asset} ${mac(Number(leaving.address.split(".")[3]))} disconnected from ap-${1 + ((day % workstations.length) % 4)}. Reason: idle timeout` });
+  }
+  wifi.push({ ts: "2026-11-20T03:05:00.000Z", address: "192.0.2.17", message: `ws-17.example.net ${mac(17)} connected to ap-9. ${info(17)}` });
+  wifi.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  writeFileSync(join(dir, "wifi.jsonl"), jsonl(wifi));
 }
 
-/** Generates the data only when flows.sqlite is missing. */
+/** Generates the data only when a file it writes is missing (flows.sqlite, or wifi.jsonl from data written before 0.2.0). */
 export function ensureSampleData(sampleRoot: string): void {
-  if (!existsSync(join(sampleRoot, "data", "flows.sqlite"))) makeSampleData(join(sampleRoot, "data"));
+  if (!["flows.sqlite", "wifi.jsonl"].every(f => existsSync(join(sampleRoot, "data", f)))) makeSampleData(join(sampleRoot, "data"));
 }
 
 if (import.meta.main) {

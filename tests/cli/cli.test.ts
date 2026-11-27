@@ -38,7 +38,7 @@ test("catalogue prints the sample's catalogue", () => {
   const r = pivot(home, "catalogue");
   expect(r.code).toBe(0);
   const out = JSON.parse(r.out);
-  expect(out.adapters).toHaveLength(6);
+  expect(out.adapters).toHaveLength(7);
   const check = pivot(home, "check");
   expect(check.code).toBe(0);
   expect(JSON.parse(check.out)).toMatchObject({ ok: true, problems: [], warnings: [] });

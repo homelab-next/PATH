@@ -55,7 +55,7 @@ test("every sample adapter states a purpose and every sample pivot states what i
   const c = catalogueOf(registry);
   expect(c.adapters.filter((a) => a.purpose === "").map((a) => a.id)).toEqual([]);
   expect(c.pivots.filter((p) => p.answers === "").map((p) => p.id)).toEqual([]);
-  expect(c.adapters).toHaveLength(6);
+  expect(c.adapters).toHaveLength(7);
   expect(c.pivots).toHaveLength(8);
   for (const a of c.adapters) expect(a.fields.filter((f) => f.meaning === "").map((f) => `${a.id}.${f.table}.${f.name}`)).toEqual([]);
 });
@@ -77,17 +77,17 @@ test("problems carry paths relative to their root", () => {
   expect(c.problems[0]!.path).toBe("sources/broken.yaml");
 });
 
-const WIFI_SOURCE = `kind: source\nid: wifi\ntitle: WiFi controller\nconnector: files\nlocation: ../data\nmarking: "TLP:GREEN"\nwhere: machine\npurpose: Says which device joined which access point.\n`
+const WIFI_SOURCE = `kind: source\nid: wlan\ntitle: WiFi controller\nconnector: files\nlocation: ../data\nmarking: "TLP:GREEN"\nwhere: machine\npurpose: Says which device joined which access point.\n`
   + "tables:\n  - name: wifi\n    about: One row per association.\n    file: wifi.jsonl\n    format: jsonl\n    columns:\n      - { name: address, type: address, meaning: The device's address. }\n"
   + "      - name: message\n        meaning: The controller's message.\n        reveals: The device's host name and the access point it joined.\n        extract:\n"
   + "          - { id: device, type: asset, pattern: '^(\\S+) [0-9a-f]{2}:[0-9a-f]{2} connected to' }\n          - { id: access_point, type: host, pattern: 'connected to (\\S+?)\\.' }\n";
-const WIFI_PIVOT = "kind: pivots\npivots:\n  - id: address_to_wifi\n    answers: which device had this address on the wifi\n    from: address\n    to: address\n    source: wifi\n"
+const WIFI_PIVOT = "kind: pivots\npivots:\n  - id: address_to_wifi\n    answers: which device had this address on the wifi\n    from: address\n    to: address\n    source: wlan\n"
   + "    query: \"select address as peer, message from wifi where address = {value}\"\n    yields: { peer: address }\n    columns:\n      peer: { means: The device that joined. }\n";
 
 function wifiRoot(trustedWifi: boolean): Registry {
-  const extra = join(dir, "wifi");
+  const extra = join(dir, "wlan");
   mkdirSync(join(extra, "sources"), { recursive: true });
-  writeFileSync(join(extra, "sources", "wifi.yaml"), trustedWifi ? WIFI_SOURCE : WIFI_SOURCE.replace(/        extract:[\s\S]*$/, ""));
+  writeFileSync(join(extra, "sources", "wlan.yaml"), trustedWifi ? WIFI_SOURCE : WIFI_SOURCE.replace(/        extract:[\s\S]*$/, ""));
   writeFileSync(join(extra, "pivots.yaml"), WIFI_PIVOT);
   return Registry.load([{ path: join(dir, "sample"), trusted: true, credentials: [] }, { path: extra, trusted: trustedWifi, credentials: [] }]);
 }
@@ -95,7 +95,7 @@ function wifiRoot(trustedWifi: boolean): Registry {
 test("a field's view says what it reveals, what its rules extract and where each leads", () => {
   const r = wifiRoot(true);
   expect(r.problems).toEqual([]);
-  const view = adapterView(r, r.source("wifi")!);
+  const view = adapterView(r, r.source("wlan")!);
   expect(view.fields.find((f) => f.name === "message")).toEqual({
     table: "wifi", name: "message", type: null, meaning: "The controller's message.", reveals: "The device's host name and the access point it joined.",
     extract: [{ id: "device", type: "asset", leads: ["asset_to_accounts"] }, { id: "access_point", type: "host", leads: [] }],
@@ -111,7 +111,7 @@ test("a pivot's view gives its result columns' notes, inherited and its own", ()
     name: "message", means: "The controller's message.", reveals: "The device's host name and the access point it joined.",
     extract: [{ id: "device", type: "asset", leads: ["asset_to_accounts"] }, { id: "access_point", type: "host", leads: [] }],
   });
-  const a = adapterView(r, r.source("wifi")!);
+  const a = adapterView(r, r.source("wlan")!);
   expect(a.out).toContainEqual({ pivot: "address_to_wifi", column: "peer", type: "address", role: "yield", meaning: "The device that joined." });
   const plain = catalogueOf(r).pivots.find((x) => x.id === "address_to_asset")!;
   expect(plain.columns).toEqual([{ name: "asset", means: "The host's registered name.", reveals: "", extract: [] }]);
@@ -120,10 +120,10 @@ test("a pivot's view gives its result columns' notes, inherited and its own", ()
 test("an untrusted root's reveals and means are withheld", () => {
   const r = wifiRoot(false);
   expect(r.problems).toEqual([]);
-  const view = adapterView(r, r.source("wifi")!);
+  const view = adapterView(r, r.source("wlan")!);
   expect(view.fields.find((f) => f.name === "message")).toMatchObject({ meaning: "", reveals: "", extract: [] });
   const p = catalogueOf(r).pivots.find((x) => x.id === "address_to_wifi")!;
   expect(p.columns.every((c) => c.means === "" && c.reveals === "")).toBe(true);
-  expect(JSON.stringify(catalogueOf(r))).not.toContain("access point it joined");
+  expect(JSON.stringify(catalogueOf(r))).not.toContain("The device's host name and");
   expect(JSON.stringify(catalogueOf(r))).not.toContain("The device that joined");
 });
