@@ -126,15 +126,22 @@ test("a catastrophic pattern is refused at load", () => {
   for (const pattern of ["^((?:a+)+)$", "((?:a|aa)*)b", "(x(?:\\w+\\s?)*)$"]) {
     const r = load(source(`        extract:\n${RULE("redos", "host", pattern)}`));
     expect(r.source("wifi")).toBeNull();
-    expect(errors(r)).toMatch(/rule "redos".*(exponential|took)/);
+    expect(errors(r)).toMatch(/rule "redos".*nested quantifier/);
   }
 });
 
-test("a pattern that is slow on a long cell is refused at load", () => {
-  // no nested quantifier, but cubic on a long run of one character
+test("a pattern with a backreference is refused at load", () => {
+  for (const pattern of ["(a)\\1", "(?<x>a)\\k<x>"]) {
+    const r = load(source(`        extract:\n${RULE("backref", "host", pattern)}`));
+    expect(r.source("wifi")).toBeNull();
+    expect(errors(r)).toMatch(/rule "backref".*backreference/);
+  }
+  expect(errors(load(source(`        extract:\n${RULE("escaped", "host", "(a)\\\\1")}`)))).toBe("");
+});
+
+test("loading does not time a pattern: one that is slow but not nested loads, and the cell limit bounds it", () => {
   const r = load(source(`        extract:\n${RULE("cubic", "host", "(a*a*a*b)")}`));
-  expect(r.source("wifi")).toBeNull();
-  expect(errors(r)).toMatch(/rule "cubic".*took/);
+  expect(errors(r)).toBe("");
 });
 
 test("extract rules are accepted only from a trusted root", () => {

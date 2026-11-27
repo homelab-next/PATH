@@ -7,7 +7,7 @@ import { escapeRe } from "../guard/sqlguard";
 import type { Schema } from "../base/schema";
 import { EMPTY_MEANS, MARKINGS, WHERES } from "../types";
 import type { Marking, Where } from "../types";
-import { hasNestedQuantifier, PATTERN_PROBE_LIMIT_MS, probeCompiled } from "./observables";
+import { hasNestedQuantifier } from "./observables";
 import type { ObservableType } from "./observables";
 import { INVENTORY_SCHEMA } from "./inventories";
 import { PLAYBOOK_SCHEMA } from "./playbooks";
@@ -40,11 +40,11 @@ export const MAX_EXTRACT_RULES = 8;
 export const MAX_EXTRACT_PATTERN = 200;
 export const MAX_EXTRACT_CELL = 4096;
 export const MAX_EXTRACT_VALUES = 200;
-const EXTRACT_PROBE_LENGTHS = [64, 128, 256, 1024, MAX_EXTRACT_CELL];
 
 /**
  * Compiles an extract rule's pattern as it is run: no flags (so no `g` or `y`, and no state between cells), exactly one capture
- * group, no control character, no quantified group that repeats a repeat or an alternation. Throws an Error saying which.
+ * group, no control character, no backreference, and no nested quantifier (a quantified group that holds a quantifier or an
+ * alternation). A static check: the same pattern is accepted or refused on any machine. Throws an Error saying which.
  */
 export function compileExtract(pattern: string): RegExp {
   if (CONTROL.test(pattern)) throw new Error("it holds a control character");
@@ -56,14 +56,24 @@ export function compileExtract(pattern: string): RegExp {
   }
   const groups = new RegExp(`(?:${pattern})|`).exec("")!.length - 1;
   if (groups !== 1) throw new Error(`it must have exactly one capture group, and it has ${groups}`);
-  if (hasNestedQuantifier(pattern)) throw new Error("it has a quantified group that repeats a repeat or an alternation, which can take exponential time");
+  if (hasBackreference(pattern)) throw new Error("it has a backreference (\\1 or \\k<name>), which is not allowed");
+  if (hasNestedQuantifier(pattern)) throw new Error("it has a nested quantifier (a quantified group that holds a quantifier or an alternation, as in (a+)+ or (a|aa)+), which can take exponential time");
   return re;
 }
 
-/** Compiles a rule's pattern and times it on probe strings up to MAX_EXTRACT_CELL long. Throws an Error if either refuses it. */
-export function checkExtract(pattern: string, limitMs = PATTERN_PROBE_LIMIT_MS): void {
-  const took = probeCompiled(compileExtract(pattern), pattern, EXTRACT_PROBE_LENGTHS, limitMs);
-  if (took > limitMs) throw new Error(`it took ${Math.round(took)} ms on a probe string of at most ${MAX_EXTRACT_CELL} characters (the limit is ${limitMs} ms)`);
+/** True when a pattern has a backreference: `\1`-`\9` or `\k<name>`, outside a character class, not after an escaped backslash. */
+function hasBackreference(pattern: string): boolean {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!;
+    if (c === "\\") {
+      const n = pattern[i + 1] ?? "";
+      if (!inClass && (/[1-9]/.test(n) || n === "k")) return true;
+      i++;
+    } else if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+  }
+  return false;
 }
 
 /** A field's rules from a validated list: ids differ, and each pattern compiles and is quick. `who` names the field in a refusal. */
@@ -73,7 +83,7 @@ function toRules(who: string, list: { id: string; type: string; pattern: string 
     if (seen.has(r.id)) throw new ManifestError(`${who} names rule "${r.id}" twice`);
     seen.add(r.id);
     try {
-      checkExtract(r.pattern);
+      compileExtract(r.pattern);
     } catch (err) {
       throw new ManifestError(`${who}: rule "${r.id}": pattern ${JSON.stringify(r.pattern)} refused: ${(err as Error).message}`);
     }

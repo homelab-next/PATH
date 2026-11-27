@@ -110,11 +110,7 @@ function literalPrefixes(pattern: string): { prefixes: string[]; quantified: str
  * time in milliseconds, or that of the first try over the limit.
  */
 export function probePattern(pattern: string, limitMs = PATTERN_PROBE_LIMIT_MS): number {
-  return probeCompiled(compileType(pattern), pattern, PROBE_LENGTHS, limitMs);
-}
-
-/** As probePattern, for a regex already compiled from `pattern`, tried at the given lengths in order. */
-export function probeCompiled(re: RegExp, pattern: string, lengths: readonly number[], limitMs = PATTERN_PROBE_LIMIT_MS): number {
+  const re = compileType(pattern);
   const chars = patternChars(pattern);
   const end = TERMINATORS.find((t) => !chars.includes(t)) ?? "\u0002";
   const bodies = [chars.join(""), chars[0]!, chars[chars.length - 1]!];
@@ -124,8 +120,7 @@ export function probeCompiled(re: RegExp, pattern: string, lengths: readonly num
   const units = [...bodies.map((body) => ({ prefix: "", body })), ...prefixes.flatMap((prefix) => withPrefix.map((body) => ({ prefix, body })))];
   let worst = 0;
   for (const { prefix, body: unit } of units) {
-    for (const length of lengths) {
-      re.lastIndex = 0;
+    for (const length of PROBE_LENGTHS) {
       const probe = (prefix + unit.repeat(Math.ceil(length / unit.length))).slice(0, length - 1) + end;
       const started = performance.now();
       re.test(probe);
