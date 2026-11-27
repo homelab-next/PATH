@@ -196,3 +196,17 @@ test("a pivot with no notes and none to inherit has no columns", () => {
   expect(r.problems).toEqual([]);
   expect(r.pivot("address_to_wifi")!.columns).toBeUndefined();
 });
+
+test("only a column in the select list, outside a function and not renamed, inherits", () => {
+  const cases: [string, string[]][] = [
+    ["select message from wifi where address = {value}", ["message"]],
+    ["select max(message) as last_message from wifi where address = {value}", []],
+    ["select address as peer, w.message from wifi w where address = {value}", ["message"]],
+    ["select address, message as text from wifi where address = {value}", ["address"]],
+  ];
+  for (const [query, want] of cases) {
+    const r = load(source(GOOD), `kind: pivots\npivots:\n  - id: p\n    from: address\n    to: address\n    source: wifi\n    query: ${JSON.stringify(query)}\n    yields: { peer: address }\n`);
+    expect(errors(r)).toBe("");
+    expect(Object.keys(r.pivot("p")!.columns ?? {})).toEqual(want);
+  }
+});

@@ -2,12 +2,17 @@
 import { relative } from "node:path";
 import { placeholders } from "../connectors/placeholders";
 import type { EmptyMeans, Marking, Where } from "../types";
-import type { PivotManifest, SourceManifest } from "./manifests";
+import type { ExtractRule, FieldManifest, PivotManifest, SourceManifest } from "./manifests";
 import { pivotWeight } from "./manifests";
 import { fromText, maxLookups, whenText } from "./playbooks";
 import type { Registry } from "./registry";
 
-export interface FieldView { table: string; name: string; type: string | null; meaning: string }
+/** An extract rule as a planner sees it: its id, the type it gives, and the pivots that take that type (where the value leads). */
+export interface ExtractView { id: string; type: string; leads: string[] }
+/** A source field: what it means and reveals (empty when unsaid or withheld) and the rules that extract typed values from it. */
+export interface FieldView { table: string; name: string; type: string | null; meaning: string; reveals: string; extract: ExtractView[] }
+/** A pivot's result column with notes: what it means and reveals (empty when unsaid or withheld), and its extract rules. */
+export interface ColumnView { name: string; means: string; reveals: string; extract: ExtractView[] }
 export interface AdapterIn { pivot: string; type: string; binds: string[]; needs_window: boolean; answers: string }
 export interface AdapterOut { pivot: string; column: string; type: string | null; role: "yield" | "time" | "count"; meaning: string }
 export interface AdapterView {
@@ -15,7 +20,10 @@ export interface AdapterView {
   access: { connector: string; where: Where; marking: Marking; confirmed: boolean; adhoc: boolean; cost: { weight: number; unit: string }; limits: { max_rows: number; timeout_ms: number }; needs_credential: boolean };
   in: AdapterIn[]; out: AdapterOut[]; fields: FieldView[]; inventories: string[]; quality: string;
 }
-export interface PivotView { id: string; title: string; answers: string; from: string; to: string; source: string; free: boolean; weight: number; unit: string; needs_window: boolean; empty_means: EmptyMeans; inventory: string | null; hash: string }
+export interface PivotView {
+  id: string; title: string; answers: string; from: string; to: string; source: string; free: boolean; weight: number; unit: string; needs_window: boolean; empty_means: EmptyMeans;
+  inventory: string | null; hash: string; columns: ColumnView[];
+}
 export interface InventoryView { id: string; title: string; holds: string; scope: string; complete: boolean; basis: string; derived: boolean }
 export interface PlaybookView { id: string; title: string; about: string; inputs: { name: string; type: string }[]; steps: { id: string; pivot: string; from: string; when: string | null; max_values: number }[]; end: string[]; max_lookups: number }
 export interface Catalogue { types: { id: string; title: string }[]; adapters: AdapterView[]; pivots: PivotView[]; playbooks: PlaybookView[]; inventories: InventoryView[]; problems: { path: string; error: string }[] }
@@ -52,6 +60,15 @@ function meaningOf(source: SourceManifest, pivot: PivotManifest, column: string)
   return "";
 }
 
+/** Each rule's id and type, and the ids of the pivots whose `from` is that type, in catalogue order. */
+function extractView(registry: Registry, rules: ExtractRule[]): ExtractView[] {
+  return rules.map((r) => ({ id: r.id, type: r.type, leads: registry.pivots().filter((p) => p.from === r.type).map((p) => p.id) }));
+}
+
+function fieldView(registry: Registry, table: string, f: FieldManifest, trusted: boolean): FieldView {
+  return { table, name: f.name, type: f.type, meaning: trusted ? f.meaning : "", reveals: trusted ? (f.reveals ?? "") : "", extract: extractView(registry, f.extract ?? []) };
+}
+
 export function adapterView(registry: Registry, source: SourceManifest): AdapterView {
   const trusted = trustedDir(registry, source.dir);
   const own = registry.pivots().filter((p) => p.source === source.id);
@@ -66,7 +83,8 @@ export function adapterView(registry: Registry, source: SourceManifest): Adapter
     const add = (column: string, type: string | null, role: AdapterOut["role"]): void => {
       if (seen.has(column)) return;
       seen.add(column);
-      outView.push({ pivot: p.id, column, type, role, meaning: trusted ? meaningOf(source, p, column) : "" });
+      const means = pTrusted ? (p.columns?.[column]?.means ?? "") : "";
+      outView.push({ pivot: p.id, column, type, role, meaning: means !== "" ? means : trusted ? meaningOf(source, p, column) : "" });
     };
     for (const [column, type] of Object.entries(p.yields)) add(column, type, "yield");
     if (p.times !== null) {
@@ -76,8 +94,8 @@ export function adapterView(registry: Registry, source: SourceManifest): Adapter
     if (p.inventory !== null && !inventories.includes(p.inventory)) inventories.push(p.inventory);
   }
   const fields: FieldView[] = [
-    ...source.tables.flatMap((t) => t.columns.map((c) => ({ table: t.name, name: c.name, type: c.type, meaning: text(c.meaning) }))),
-    ...source.endpoints.flatMap((e) => e.fields.map((c) => ({ table: e.name, name: c.name, type: c.type, meaning: text(c.meaning) }))),
+    ...source.tables.flatMap((t) => t.columns.map((c) => fieldView(registry, t.name, c, trusted))),
+    ...source.endpoints.flatMap((e) => e.fields.map((c) => fieldView(registry, e.name, c, trusted))),
   ];
   return {
     id: source.id, title: trusted ? source.title : source.id, purpose: text(source.purpose), answers: trusted ? [...source.answers] : [],
@@ -98,6 +116,11 @@ function pivotView(registry: Registry, p: PivotManifest): PivotView {
     id: p.id, title: trusted ? p.title : p.id, answers: trusted ? p.answers : "", from: p.from, to: p.to, source: p.source,
     free: weight === 0, weight, unit: source?.cost.unit ?? "seconds", needs_window: p.needs_window, empty_means: p.empty_means,
     inventory: p.inventory, hash: p.hash,
+    // inherited notes come from the source, so they are shown only when the source's root is trusted too
+    columns: Object.entries(p.columns ?? {}).map(([name, n]) => {
+      const shown = trusted && source !== null && trustedDir(registry, source.dir);
+      return { name, means: shown ? n.means : "", reveals: shown ? n.reveals : "", extract: extractView(registry, n.extract) };
+    }),
   };
 }
 

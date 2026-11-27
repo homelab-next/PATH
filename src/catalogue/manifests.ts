@@ -376,18 +376,21 @@ function fieldsRead(source: SourceManifest, pivot: Pick<PivotManifest, "query">)
 }
 
 /**
- * True when a query selects the column under its own name: the name is a word of the query, and nothing else is aliased to it
- * (`address as message` gives a column called message that is not the source's message). An http endpoint's fields always are.
+ * True when a query selects the column under its own name: in its select list (the text before the first `from`, or the whole query
+ * when there is none) the name appears outside a function's parentheses and is not renamed (`src as peer` gives peer, not src), and
+ * nothing else is renamed to it (`address as message` gives a column called message that is not the source's message). A heuristic
+ * over text, not a parser. An http endpoint's fields always are.
  */
 function selectsByName(source: SourceManifest, query: string, column: string): boolean {
   if (source.connector === "http") return true;
+  const list = /^\s*select\s+([\s\S]*?)\s+from\s/i.exec(query)?.[1] ?? query;
   const esc = escapeRe(column);
-  if (!new RegExp(`(?<![\\w])${esc}(?![\\w])`, "i").test(query)) return false;
-  for (const m of query.matchAll(new RegExp(`([^\\s,(]+)\\s+as\\s+"?${esc}"?(?![\\w])`, "gi"))) {
-    const from = m[1]!.replace(/"/g, "").split(".").pop()!;
-    if (from.toLowerCase() !== column.toLowerCase()) return false;
+  const same = (name: string): boolean => name.replace(/"/g, "").split(".").pop()!.toLowerCase() === column.toLowerCase();
+  for (const m of list.matchAll(new RegExp(`([^\\s,(]+)\\s+as\\s+"?${esc}"?(?![\\w])`, "gi"))) if (!same(m[1]!)) return false;
+  for (const m of list.matchAll(new RegExp(`(?<![\\w(])${esc}"?(?![\\w(]|\\s*\\))(?:\\s+as\\s+("?[\\w]+"?))?`, "gi"))) {
+    if (m[1] === undefined || same(m[1])) return true;
   }
-  return true;
+  return false;
 }
 
 /**
