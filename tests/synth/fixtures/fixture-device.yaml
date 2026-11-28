@@ -1,0 +1,33 @@
+# A synthetic storyline for the storyline engine's tests: a visitor's new device on the guest network, benign.
+kind: storyline
+id: fixture-device
+title: A synthetic new device on the guest network, for the storyline tests
+malicious: false
+case_type: unknown-device
+span_days: 2
+start: { earliest: 0, latest: 0.5, hour: 9 }
+cast:
+  device: { pick: new_device, where: { vendor: Example Screens } }
+  visitor: { pick: user }
+  ap: { pick: access_point }
+events:
+  - table: dhcp_leases
+    at: "+00:00:00"
+    repeat: { count: 3, every_s: 3600, jitter_s: 60 }
+    row: { mac: "{{device.mac}}", ip: "{{device.ip}}", hostname: "{{device.name}}", vendor_class: "{{device.vendor}}", network: guest }
+  - table: wifi_events
+    at: "+1d 01:00:00"
+    row: { ip: "{{device.ip}}", message: "{{device.name}} connected to {{ap.name}}", controller: wlc-a }
+task:
+  title: A device called {{device.name}}
+  question: What is {{device.mac}}, and whose is it?
+  starting: [{ type: mac, value: "{{device.mac}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: asset
+  seed_route: [mac_to_lease]
+truth:
+  summary: "{{device.mac}} is a {{device.vendor}} screen {{visitor.name}} brought in; it only used the guest network."
+  entities:
+    - { role: device, type: mac, value: "{{device.mac}}" }
+  findings:
+    - { claim: "{{device.mac}} leased {{device.ip}} on the guest network only", likelihood: almost certain, confidence: high }
