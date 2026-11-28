@@ -245,3 +245,56 @@ test("the rows of a storyline are not in the lake built without its source: the 
     expect(extra).toEqual(added);
   }
 });
+
+test("{{member.mac_tail}} is the last two octets of a host's or a new device's MAC, as the WiFi controller writes them", () => {
+  const text = DEVICE.replace('message: "{{device.name}} connected to {{ap.name}}"', 'message: "{{device.name}} {{device.mac_tail}} connected to {{ap.name}}. {{pc.mac_tail}}"')
+    .replace("  ap: { pick: access_point }", "  ap: { pick: access_point }\n  pc: { pick: host }");
+  const p = placeStorylines([parseStoryline(text)], company).placed[0]!;
+  const device = p.cast.device![0]!, pc = p.cast.pc![0]!;
+  expect(device.mac_tail).toBe(device.mac!.slice(-5));
+  expect(pc.mac_tail).toBe(pc.mac!.slice(-5));
+  expect(device.mac_tail).toMatch(/^[0-9a-f]{2}:[0-9a-f]{2}$/);
+  expect(p.rows.get("wifi_events")![0]!.message).toBe(`${device.name} ${device.mac_tail} connected to ${p.cast.ap![0]!.name}. ${pc.mac_tail}`);
+  refused(spray((o) => { o.events[1].row.user = "{{victim.mac_tail}}"; }), "events[1].row.user uses {{victim.mac_tail}}, and a user has no mac_tail (account, mailbox, name, site, host, ip)");
+});
+
+/** The spray fixture with its victim's workstation quiet in the noise's flows and process starts for the storyline's first day. */
+const quietSpray = (q: unknown): string => spray((o) => { o.quiet = q; });
+
+test("quiet: a storyline silences a cast member in the noise of the tables it names, on the days it names, and keeps its own rows", () => {
+  const s = parseStoryline(quietSpray([{ value: "{{victim.ip}}", tables: ["flows"], days: [0, 0] }, { value: "{{victim.host}}", tables: ["process_start"], days: [0, 0] }]));
+  expect(s.quiet).toEqual([{ value: "{{victim.ip}}", tables: ["flows"], days: [0, 0] }, { value: "{{victim.host}}", tables: ["process_start"], days: [0, 0] }]);
+  expect(parseStoryline(SPRAY).quiet).toEqual([]);
+  refused(quietSpray([{ value: "{{victim.ip}}", tables: ["logins"], days: [0, 0] }]), "quiet[0] names table logins, which is not a table of the lake");
+  refused(quietSpray([{ value: "{{victim.ip}}", tables: ["flows"], days: [0, 1] }]), "quiet[0]'s days must be two whole numbers within its span of 1 day, the first not after the second");
+  refused(quietSpray([{ value: "{{others.ip}}", tables: ["flows"], days: [0, 0] }]), "quiet[0]'s value must be one {{member.field}} of a cast member that is not a list");
+  refused(quietSpray([{ value: "{{victim.ip}}", tables: ["flows"], days: [0, 0], colour: 1 }]), "quiet[0] has an unknown key colour");
+
+  const c = makeCompany(TINY_PARAMS);
+  const r = placeStorylines([s], c);
+  const p = r.placed[0]!;
+  const victim = p.cast.victim![0]!;
+  const day = p.start.slice(0, 10);
+  const file = buildLake(join(dir, "quiet.sqlite"), c, { sources: [r.source], transforms: [r.quiet] }).file;
+  const db = new Database(file, { readonly: true });
+  try {
+    const n = (sql: string, ...args: string[]): number => Number((db.query(sql).get(...args) as { n: number }).n);
+    expect(n("SELECT count(*) AS n FROM flows WHERE dt = ? AND (src_ip = ? OR dst_ip = ?)", day, victim.ip!, victim.ip!)).toBe(0);
+    // its own rows stay: the storyline's process start on the victim's host is there, and only it
+    const own = p.rows.get("process_start")!.filter((x) => x.host === victim.host && String(x.ts).slice(0, 10) === day).length;
+    expect(own).toBeGreaterThan(0);
+    expect(n("SELECT count(*) AS n FROM process_start WHERE dt = ? AND host = ?", day, victim.host!)).toBe(own);
+    // the noise of the other days, and of the plain lake that day, has the rows
+    const plain = new Database(without.file, { readonly: true });
+    try {
+      expect(Number((plain.query("SELECT count(*) AS n FROM flows WHERE dt = ? AND (src_ip = ? OR dst_ip = ?)").get(day, victim.ip!, victim.ip!) as { n: number }).n)).toBeGreaterThan(0);
+    } finally { plain.close(); }
+    expect(n("SELECT count(*) AS n FROM flows WHERE dt <> ? AND (src_ip = ? OR dst_ip = ?)", day, victim.ip!, victim.ip!)).toBeGreaterThan(0);
+  } finally {
+    db.close();
+  }
+  // with no quiet, the transform changes nothing
+  const none = placeStorylines([parseStoryline(SPRAY)], c);
+  const rows = [{ ts: "2026-10-01T10:00:00.000Z", src_ip: victim.ip! }];
+  expect(none.quiet.apply(TABLES.find((t) => t.name === "flows")!, 0, rows, c)).toEqual(rows);
+});

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { canonical, isPlainObject, type Json } from "../base/canonical";
 import { sha256Hex } from "../base/hash";
 import { internalAddress, type Company, type Site } from "./company";
-import type { RowSource } from "./lake";
+import type { DayTransform, RowSource } from "./lake";
 import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso } from "./params";
 import { stream, type Rng } from "./rng";
@@ -20,12 +20,12 @@ export type Pool = (typeof POOLS)[number];
 /** What a member of each pool offers a template, each with the longest it renders to (the bound the truth's limits are checked against). */
 const FIELDS: Record<Pool, Record<string, number>> = {
   user: { account: 16, mailbox: 32, name: 24, site: 8, host: 12, ip: 15 },
-  host: { name: 12, ip: 15, mac: 17, site: 8, owner: 16, os: 20, vendor: 24 },
+  host: { name: 12, ip: 15, mac: 17, mac_tail: 5, site: 8, owner: 16, os: 20, vendor: 24 },
   site: { id: 8 },
   external_address: { address: 15, domain: 32 },
   external_domain: { address: 15, domain: 32 },
   access_point: { name: 8, site: 8 },
-  new_device: { name: 8, ip: 15, mac: 17, vendor: 24, site: 8 },
+  new_device: { name: 8, ip: 15, mac: 17, mac_tail: 5, vendor: 24, site: 8 },
   sha256: { value: 64 },
 };
 /** The `where` keys of each pool, and the values each may take (null: any text; "boolean": true or false). */
@@ -63,6 +63,8 @@ export interface CastSpec { pick: Pool; where: Record<string, string | boolean>;
 export interface RepeatSpec { over: string | null; count: number | null; every_s: number; jitter_s: number }
 export interface EventSpec { table: string; at: string; at_ms: number; repeat: RepeatSpec | null; row: Record<string, Literal> }
 export interface TaskSpec { title: string; question: string; starting: { type: string; value: string }[]; window: { before_days: number; after_days: number }; want: string; seed_route: string[] }
+/** A cast member's value the noise does not write in `tables` on the storyline's days `days[0]` to `days[1]` (from its first day, inclusive). */
+export interface QuietSpec { value: string; tables: string[]; days: [number, number] }
 export interface TruthSpec { summary: string; entities: { role: string; type: string; value: string }[]; findings: { claim: string; likelihood: TruthFinding["likelihood"]; confidence: TruthFinding["confidence"] }[] }
 export interface Storyline {
   id: string; title: string; malicious: boolean; case_type: string; span_days: number;
@@ -70,6 +72,8 @@ export interface Storyline {
   params: Record<string, string | number>;
   /** The drop rules of the mess this storyline's rows are left to, on purpose (its truth must say so); none by default. */
   mess: DropRule[];
+  /** Cast members the noise leaves silent, so a truth may say "no rows" of them; none by default. */
+  quiet: QuietSpec[];
   cast: Record<string, CastSpec>;
   events: EventSpec[];
   task: TaskSpec;
@@ -186,7 +190,7 @@ export function parseStoryline(text: string): Storyline {
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
   const c: Checker = new Checker(rawId ?? "(no id)");
   const o = c.obj(raw, "the manifest");
-  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "cast", "events", "task", "truth"]);
+  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth"]);
   if (o.kind !== "storyline") c.fail("the manifest's kind must be storyline");
   if (rawId === null) c.fail("id must match ^[a-z][a-z0-9-]{1,40}$");
   const id = rawId;
@@ -301,6 +305,32 @@ export function parseStoryline(text: string): Storyline {
   });
 
   const none: TemplateScope = { each: null, event: false };
+  const quiet: QuietSpec[] = [];
+  if (o.quiet !== undefined) {
+    if (!Array.isArray(o.quiet)) c.fail("quiet must be a list");
+    o.quiet.forEach((x, i) => {
+      const path = `quiet[${i}]`;
+      const q = c.obj(x, path);
+      c.keys(q, path, ["value", "tables", "days"]);
+      const value = c.text(q.value, `${path}.value`);
+      const nf = /^\{\{([^{}]*)\}\}$/.exec(value);
+      const ref = nf === null ? null : NAME_FIELD.exec(nf[1]!);
+      if (ref === null || !Object.hasOwn(cast, ref[1]!) || cast[ref[1]!]!.count !== null) c.fail(`${path}'s value must be one {{member.field}} of a cast member that is not a list`);
+      t.check(value, `${path}.value`, none);
+      if (!Array.isArray(q.tables) || q.tables.length === 0) c.fail(`${path}.tables must be a list of one or more tables`);
+      const tables = q.tables.map((name) => {
+        const tb = TABLES.find((x) => x.name === name);
+        if (tb === undefined) c.fail(`${path} names table ${String(name)}, which is not a table of the lake`);
+        if (!tb.partitioned) c.fail(`${path} names table ${tb.name}, which has no days`);
+        return tb.name;
+      });
+      const d = q.days;
+      if (!Array.isArray(d) || d.length !== 2 || !whole(d[0], 0) || !whole(d[1], 0) || d[0] > d[1] || d[1] >= span_days) {
+        c.fail(`${path}'s days must be two whole numbers within its span of ${span_days} ${plural(span_days, "day", "days")}, the first not after the second`);
+      }
+      quiet.push({ value, tables, days: [d[0] as number, d[1] as number] });
+    });
+  }
   const tk = c.obj(o.task, "task");
   c.keys(tk, "task", ["title", "question", "starting", "window", "want", "seed_route"]);
   const taskTitle = c.text(tk.title, "task.title");
@@ -353,7 +383,7 @@ export function parseStoryline(text: string): Storyline {
     return { claim, likelihood: f.likelihood as TruthFinding["likelihood"], confidence: f.confidence as TruthFinding["confidence"] };
   });
 
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, cast, events, task, truth: { summary, entities, findings } };
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings } };
 }
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -378,6 +408,9 @@ export function loadStorylines(dir: string): Storyline[] {
 type Member = Record<string, string>;
 export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]> }
 
+/** The last two octets of a MAC, lower-case and colon-joined: what the WiFi controller writes of a device. */
+const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
+
 /** A candidate a pool offers: its member and the key two storylines may not share (null: shared freely, as a site is). */
 interface Candidate { key: string | null; member: Member; where: Record<string, string> }
 
@@ -393,7 +426,7 @@ function candidates(pool: Pool, company: Company): Candidate[] {
       });
     }
     case "host":
-      return company.hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site } }));
+      return company.hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site } }));
     case "site":
       return company.sites.map((s) => ({ key: null, member: { id: s.id }, where: {} }));
     case "external_address":
@@ -439,7 +472,7 @@ function newDevice(r: Rng, spec: CastSpec, company: Company, taken: Set<string>)
     const mac = `${first.toString(16).padStart(2, "0")}:${rest}`;
     if (first === 2 || taken.has(`ip:${ip}`) || taken.has(`devname:${name}`) || taken.has(`mac:${mac}`)) continue;
     taken.add(`ip:${ip}`); taken.add(`devname:${name}`); taken.add(`mac:${mac}`);
-    return { name, ip, mac, vendor, site: site.id };
+    return { name, ip, mac, mac_tail: macTail(mac), vendor, site: site.id };
   }
   return "no new device could be drawn";
 }
@@ -577,8 +610,10 @@ function storedKey(t: TableSpec, row: Row): string {
  * Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`.
  * `keep` is for the mess (makeMess's `keep`): true for a storyline's row, so a drop rule leaves it, unless that storyline names the rule.
  * `hosts` is for the mess too (makeMess's `hosts`): every company host a cast holds, as a host or as a user's workstation.
+ * `quiet` takes out of a day's rows those that name a quiet member's value (in any column) on its quiet days, except the
+ * storylines' own rows; a build runs it before the mess.
  */
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string> } {
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
@@ -659,5 +694,33 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const own = new Set(company.hosts.map((h) => h.name));
   const hosts = new Set<string>();
   for (const pl of placed) for (const members of Object.values(pl.cast)) for (const m of members) for (const v of Object.values(m)) if (own.has(v)) hosts.add(v);
-  return { placed, left_out, source, keep, hosts };
+  const ownRows = new Map<string, Set<string>>();
+  const silent: { table: string; value: string; from: string; to: string }[] = [];
+  for (const pl of placed) {
+    for (const [table, xs] of pl.rows) {
+      const spec = TABLES.find((x) => x.name === table)!;
+      const keys = ownRows.get(table) ?? new Set<string>();
+      for (const row of xs) keys.add(storedKey(spec, row));
+      ownRows.set(table, keys);
+    }
+    const first = Math.floor(Date.parse(pl.start) / DAY) * DAY;
+    for (const q of pl.storyline.quiet) {
+      const value = render(q.value, pl.storyline, pl.cast, null, null);
+      for (const table of q.tables) silent.push({ table, value, from: dtOf(first + q.days[0] * DAY), to: dtOf(first + q.days[1] * DAY) });
+    }
+  }
+  const quiet: DayTransform = {
+    name: "storylines:quiet",
+    apply(table, day, rows) {
+      const dt = dtOf(dayStart(p, day));
+      const here = silent.filter((q) => q.table === table.name && q.from <= dt && dt <= q.to);
+      if (here.length === 0) return rows;
+      const own = ownRows.get(table.name);
+      return rows.filter((row) => {
+        if (!here.some((q) => Object.values(row).some((v) => v === q.value))) return true;
+        return own?.has(storedKey(table, row)) ?? false;
+      });
+    },
+  };
+  return { placed, left_out, source, keep, hosts, quiet };
 }
