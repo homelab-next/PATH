@@ -1,0 +1,40 @@
+# A synthetic benign look-alike: a server's nightly backup sends a very large flow to one storage address at the same
+# time each night. It looks like exfiltration until the account, the timing and the feeds say otherwise. All invented.
+kind: storyline
+id: backup-job
+title: A synthetic nightly backup to outside storage, benign
+malicious: false
+case_type: large-transfer
+span_days: 3
+start: { earliest: 0, latest: 0.25, hour: 1 }
+cast:
+  server: { pick: host, where: { role: server } }
+  store: { pick: external_address, where: { kind: storage, verdict: benign } }
+events:
+  - table: process_start
+    at: "+00:29:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 30 }
+    # sha256 is the noise's hash of backupd, the backup daemon every server runs.
+    row: { host: "{{server.name}}", user: s.backup, process: backupd, command_line: "/usr/sbin/backupd --nightly --to {{store.address}}", parent: crond, sha256: 679cb425e36ad3751a9318bfc3bcd101f39255b8eedab91fe09a074f6aa602bd, pid: 3141 }
+  - table: flows
+    at: "+00:30:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 120 }
+    row: { src_ip: "{{server.ip}}", dst_ip: "{{store.address}}", dst_port: 443, proto: tcp, bytes: 48000000000, packets: 40000000, action: allow }
+task:
+  title: A large transfer from {{server.name}}
+  question: Why does {{server.name}} send so much data to one outside address every night, and is it exfiltration?
+  starting: [{ type: host, value: "{{server.name}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: account
+  seed_route: [host_to_asset]
+truth:
+  summary: "Benign: {{server.name}} runs the nightly backup. Each night backupd, as s.backup, sends about 48 GB to {{store.address}}, a storage service the feeds call benign, starting within minutes of 01:30 UTC."
+  entities:
+    - { role: server, type: host, value: "{{server.name}}" }
+    - { role: store, type: address, value: "{{store.address}}" }
+    - { role: account, type: account, value: s.backup }
+  findings:
+    - { claim: "{{server.name}} sent about 48 GB to {{store.address}} on each of three nights, each transfer starting within minutes of 01:30 UTC", likelihood: almost certain, confidence: high }
+    - { claim: "The transfers were made by backupd running as s.backup", likelihood: very likely, confidence: moderate }
+    - { claim: "{{store.address}} is a storage service the feeds call benign", likelihood: likely, confidence: moderate }
+    - { claim: "The transfers from {{server.name}} are hostile exfiltration", likelihood: almost no chance, confidence: moderate }

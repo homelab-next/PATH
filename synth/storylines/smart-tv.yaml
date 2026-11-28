@@ -1,0 +1,68 @@
+# A synthetic benign look-alike: a visitor's smart display joins the guest network. It looks like an unknown device
+# until its lease, its WiFi message and the feeds say what it is. Every name, vendor and domain in it is invented.
+kind: storyline
+id: smart-tv
+title: A synthetic smart display on the guest network, benign
+malicious: false
+case_type: unknown-device
+span_days: 2
+start: { earliest: 0, latest: 0.5, hour: 18 }
+cast:
+  device: { pick: new_device, where: { vendor: Demo Displays, site: site-a } }
+  ap: { pick: access_point, where: { site: site-a } }
+  update: { pick: external_address, where: { kind: cdn, verdict: benign } }
+  stream: { pick: external_address, where: { kind: cdn, verdict: benign } }
+events:
+  - table: reputation
+    at: "+00:00:00"
+    row: { indicator: update.demodisplays.example, kind: domain, verdict: benign, first_seen: "2025-02-11T09:00:00.000Z", feed: example-intel }
+  - table: reputation
+    at: "+00:00:00"
+    row: { indicator: stream.demodisplays.example, kind: domain, verdict: benign, first_seen: "2025-02-11T09:00:00.000Z", feed: example-intel }
+  - table: dhcp_leases
+    at: "+00:00:00"
+    repeat: { count: 3, every_s: 28800, jitter_s: 60 }
+    row: { mac: "{{device.mac}}", ip: "{{device.ip}}", hostname: tv-lounge, vendor_class: "tv-client {{device.vendor}}", network: guest }
+  - table: wifi_events
+    at: "+00:00:20"
+    repeat: { count: 2, every_s: 86400, jitter_s: 30 }
+    # The controller writes the tail of the device's MAC; the engine has no field for it, so these two are written out.
+    row: { ip: "{{device.ip}}", message: "tv-lounge 5e:21 connected to {{ap.name}}. Connection Info: channel 36, {{device.vendor}} display", controller: wlc-a }
+  - table: dns
+    at: "+00:01:00"
+    repeat: { count: 12, every_s: 3600, jitter_s: 30 }
+    row: { client_ip: "{{device.ip}}", query: update.demodisplays.example, qtype: A, answer: "{{update.address}}", network: guest }
+  - table: dns
+    at: "+00:02:00"
+    repeat: { count: 12, every_s: 3600, jitter_s: 30 }
+    row: { client_ip: "{{device.ip}}", query: stream.demodisplays.example, qtype: A, answer: "{{stream.address}}", network: guest }
+  - table: flows
+    at: "+00:03:00"
+    repeat: { count: 4, every_s: 10800, jitter_s: 20 }
+    row: { src_ip: "{{device.ip}}", dst_ip: "{{update.address}}", dst_port: 443, proto: tcp, bytes: 40000, packets: 40, action: allow }
+  - table: flows
+    at: "+00:04:00"
+    repeat: { count: 20, every_s: 1800, jitter_s: 20 }
+    row: { src_ip: "{{device.ip}}", dst_ip: "{{stream.address}}", dst_port: 443, proto: tcp, bytes: 2400000, packets: 2000, action: allow }
+task:
+  title: An unknown device at {{device.ip}}
+  question: What is the device at {{device.ip}} on the guest network, and is its traffic a threat?
+  starting: [{ type: address, value: "{{device.ip}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: host
+  seed_route: [address_to_asset]
+truth:
+  summary: "Benign: {{device.ip}} is a {{device.vendor}} smart display, tv-lounge ({{device.mac}}), on the guest network at {{device.site}}. It is in no asset list; it looked up its vendor's update and streaming services, which the feeds call benign, and streamed from them steadily."
+  entities:
+    - { role: address, type: address, value: "{{device.ip}}" }
+    - { role: device, type: mac, value: "{{device.mac}}" }
+    - { role: name, type: host, value: tv-lounge }
+    - { role: update domain, type: domain, value: update.demodisplays.example }
+    - { role: streaming domain, type: domain, value: stream.demodisplays.example }
+    - { role: streaming address, type: address, value: "{{stream.address}}" }
+  findings:
+    - { claim: "{{device.mac}} leased {{device.ip}} on the guest network as tv-lounge, with a {{device.vendor}} vendor class", likelihood: almost certain, confidence: high }
+    - { claim: "The device at {{device.ip}} is not in the company's asset list", likelihood: almost certain, confidence: high }
+    - { claim: "The WiFi controller logged tv-lounge joining {{ap.name}} as a {{device.vendor}} display", likelihood: almost certain, confidence: high }
+    - { claim: "{{device.ip}} looked up update.demodisplays.example and stream.demodisplays.example, which the feeds call benign", likelihood: very likely, confidence: moderate }
+    - { claim: "The traffic of the device at {{device.ip}} is hostile", likelihood: very unlikely, confidence: moderate }

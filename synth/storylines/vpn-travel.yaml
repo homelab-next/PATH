@@ -1,0 +1,39 @@
+# A synthetic benign look-alike: a member of staff on a trip signs in from an outside address in another country for
+# three days. It looks like a stolen account until MFA and the user agent say otherwise. Every name in it is invented.
+kind: storyline
+id: vpn-travel
+title: A synthetic member of staff signing in while travelling, benign
+malicious: false
+case_type: suspicious-signin
+span_days: 3
+start: { earliest: 0, latest: 0.25, hour: 7 }
+cast:
+  traveller: { pick: user, where: { role: staff } }
+  away: { pick: external_address, where: { kind: unknown, verdict: unknown } }
+events:
+  - table: signins
+    at: "+00:40:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 600 }
+    row: { user: "{{traveller.account}}", src_ip: "{{away.address}}", user_agent: "ExampleBrowser/4.2 (Examplix 12)", mfa: passed, outcome: success, country: Farlandia, city: Portmere, app: vpn }
+  - table: signins
+    at: "+01:10:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 600 }
+    row: { user: "{{traveller.account}}", src_ip: "{{away.address}}", user_agent: "ExampleBrowser/4.2 (Examplix 12)", mfa: passed, outcome: success, country: Farlandia, city: Portmere, app: mail }
+task:
+  title: Sign-ins to {{traveller.account}} from abroad
+  question: Why is {{traveller.account}} signing in from another country, and is the account compromised?
+  starting: [{ type: account, value: "{{traveller.account}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: address
+  seed_route: [account_to_groups]
+truth:
+  summary: "Benign: {{traveller.account}} ({{traveller.name}}) was travelling. For three days the account signed in from {{away.address}} in Farlandia; every sign-in passed MFA and used a browser the company's own machines use."
+  entities:
+    - { role: traveller, type: account, value: "{{traveller.account}}" }
+    - { role: travel address, type: address, value: "{{away.address}}" }
+    - { role: workstation, type: host, value: "{{traveller.host}}" }
+  findings:
+    - { claim: "{{traveller.account}} signed in from {{away.address}} in Farlandia on three consecutive days", likelihood: almost certain, confidence: high }
+    - { claim: "Every sign-in to {{traveller.account}} from {{away.address}} passed MFA", likelihood: almost certain, confidence: high }
+    - { claim: "The sign-ins from {{away.address}} used a browser the company's own machines use", likelihood: likely, confidence: moderate }
+    - { claim: "The sign-ins from {{away.address}} are an intruder using the account", likelihood: very unlikely, confidence: moderate }

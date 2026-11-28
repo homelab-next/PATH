@@ -1,0 +1,66 @@
+# A synthetic benign look-alike: an administrator's routine deployment runs a script host with an encoded command line
+# on six workstations in an hour. The same script ran the day before. Every name, host and hash in it is invented.
+kind: storyline
+id: it-admin
+title: A synthetic routine deployment by an administrator, benign
+malicious: false
+case_type: suspicious-process
+span_days: 2
+start: { earliest: 0, latest: 0.5, hour: 10 }
+cast:
+  admin: { pick: user, where: { role: admin } }
+  first: { pick: host, where: { role: workstation } }
+  others: { pick: host, where: { role: workstation }, count: 5, distinct_from: [first] }
+  script: { pick: sha256 }
+  agent: { pick: sha256 }
+events:
+  # The day before: the same deployment, the same hashes, on the same workstations.
+  - table: process_start
+    at: "+00:05:00"
+    row: { host: "{{first.name}}", user: "{{admin.account}}", process: scriptrun.exe, command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent: deploy-agent.exe, sha256: "{{script.value}}", pid: 5150 }
+  - table: process_start
+    at: "+00:05:40"
+    row: { host: "{{first.name}}", user: "{{admin.account}}", process: patch-check.exe, command_line: "patch-check.exe --report https://deploy.corp.example/agents/report", parent: scriptrun.exe, sha256: "{{agent.value}}", pid: 5151 }
+  - table: process_start
+    at: "+00:10:00"
+    repeat: { over: others, every_s: 600, jitter_s: 60 }
+    row: { host: "{{each.name}}", user: "{{admin.account}}", process: scriptrun.exe, command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent: deploy-agent.exe, sha256: "{{script.value}}", pid: 5150 }
+  - table: process_start
+    at: "+00:11:30"
+    repeat: { over: others, every_s: 600, jitter_s: 60 }
+    row: { host: "{{each.name}}", user: "{{admin.account}}", process: patch-check.exe, command_line: "patch-check.exe --report https://deploy.corp.example/agents/report", parent: scriptrun.exe, sha256: "{{agent.value}}", pid: 5151 }
+  # The run the task is about.
+  - table: process_start
+    at: "+1d 00:05:00"
+    row: { host: "{{first.name}}", user: "{{admin.account}}", process: scriptrun.exe, command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent: deploy-agent.exe, sha256: "{{script.value}}", pid: 6260 }
+  - table: process_start
+    at: "+1d 00:05:40"
+    row: { host: "{{first.name}}", user: "{{admin.account}}", process: patch-check.exe, command_line: "patch-check.exe --report https://deploy.corp.example/agents/report", parent: scriptrun.exe, sha256: "{{agent.value}}", pid: 6261 }
+  - table: process_start
+    at: "+1d 00:10:00"
+    repeat: { over: others, every_s: 600, jitter_s: 60 }
+    row: { host: "{{each.name}}", user: "{{admin.account}}", process: scriptrun.exe, command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent: deploy-agent.exe, sha256: "{{script.value}}", pid: 6260 }
+  - table: process_start
+    at: "+1d 00:11:30"
+    repeat: { over: others, every_s: 600, jitter_s: 60 }
+    row: { host: "{{each.name}}", user: "{{admin.account}}", process: patch-check.exe, command_line: "patch-check.exe --report https://deploy.corp.example/agents/report", parent: scriptrun.exe, sha256: "{{agent.value}}", pid: 6261 }
+task:
+  title: Encoded commands on {{first.name}}
+  question: Why did {{first.name}} run a script host with an encoded command line, and is it hostile?
+  starting: [{ type: host, value: "{{first.name}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: account
+  seed_route: [host_to_asset]
+truth:
+  summary: "Benign: {{admin.account}}, an administrator, ran a routine deployment on six workstations ({{first.name}}, {{others.name}}) within an hour. The script host's command line is encoded but fetches from the company's own deploy.corp.example, and the same two hashes ran on the same workstations the day before."
+  entities:
+    - { role: first host, type: host, value: "{{first.name}}" }
+    - { role: admin, type: account, value: "{{admin.account}}" }
+    - { role: script, type: hash, value: "{{script.value}}" }
+    - { role: agent, type: hash, value: "{{agent.value}}" }
+  findings:
+    - { claim: "{{admin.account}} is a member of the admins group", likelihood: almost certain, confidence: high }
+    - { claim: "{{script.value}} ran as {{admin.account}} on {{first.name}} and five other workstations within an hour", likelihood: almost certain, confidence: high }
+    - { claim: "The encoded command lines fetch from deploy.corp.example, the company's own deployment host", likelihood: very likely, confidence: moderate }
+    - { claim: "{{script.value}} and {{agent.value}} ran on the same workstations the day before", likelihood: almost certain, confidence: high }
+    - { claim: "The script runs on {{first.name}} and the other workstations are hostile", likelihood: very unlikely, confidence: moderate }
