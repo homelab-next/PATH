@@ -27,7 +27,7 @@ task:
   title: Sign-ins to {{traveller.account}} from abroad
   question: Why is {{traveller.account}} signing in from another country, and is the account compromised?
   starting: [{ type: account, value: "{{traveller.account}}" }]
-  window: { before_days: 0, after_days: 0 }
+  window: { before_days: 1, after_days: 1 }
   want: address
   seed_route: [account_to_groups]
 truth:

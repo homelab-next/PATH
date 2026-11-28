@@ -48,7 +48,7 @@ task:
   title: Encoded commands on {{first.name}}
   question: Why did {{first.name}} run a script host with an encoded command line, and is it hostile?
   starting: [{ type: host, value: "{{first.name}}" }]
-  window: { before_days: 0, after_days: 0 }
+  window: { before_days: 1, after_days: 1 }
   want: account
   seed_route: [host_to_asset]
 truth:

@@ -24,7 +24,7 @@ task:
   title: A large transfer from {{server.name}}
   question: Why does {{server.name}} send so much data to one outside address every night, and is it exfiltration?
   starting: [{ type: host, value: "{{server.name}}" }]
-  window: { before_days: 0, after_days: 0 }
+  window: { before_days: 1, after_days: 1 }
   want: account
   seed_route: [host_to_asset]
 truth:

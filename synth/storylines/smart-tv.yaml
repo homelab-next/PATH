@@ -47,7 +47,7 @@ task:
   title: An unknown device at {{device.ip}}
   question: What is the device at {{device.ip}} on the guest network, and is its traffic a threat?
   starting: [{ type: address, value: "{{device.ip}}" }]
-  window: { before_days: 0, after_days: 0 }
+  window: { before_days: 1, after_days: 1 }
   want: host
   seed_route: [address_to_asset]
 truth:
