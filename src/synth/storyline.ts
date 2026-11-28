@@ -576,8 +576,9 @@ function storedKey(t: TableSpec, row: Row): string {
 /**
  * Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`.
  * `keep` is for the mess (makeMess's `keep`): true for a storyline's row, so a drop rule leaves it, unless that storyline names the rule.
+ * `hosts` is for the mess too (makeMess's `hosts`): every company host a cast holds, as a host or as a user's workstation.
  */
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow } {
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string> } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
@@ -655,5 +656,8 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     }
   }
   const keep: KeepRow = (rule, table, row) => kept.get(rule)?.get(table.name)?.has(storedKey(table, row)) ?? false;
-  return { placed, left_out, source, keep };
+  const own = new Set(company.hosts.map((h) => h.name));
+  const hosts = new Set<string>();
+  for (const pl of placed) for (const members of Object.values(pl.cast)) for (const m of members) for (const v of Object.values(m)) if (own.has(v)) hosts.add(v);
+  return { placed, left_out, source, keep, hosts };
 }

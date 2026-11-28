@@ -18,7 +18,8 @@ export const DROP_RULES = ["gap", "coverage", "dns_guest"] as const;
 export type DropRule = (typeof DROP_RULES)[number];
 /** True for a row a drop rule must leave where it is (a storyline's evidence). */
 export type KeepRow = (rule: DropRule, table: TableSpec, row: Row) => boolean;
-export interface MessOptions { keep?: KeepRow }
+/** `keep`: rows the drop rules leave. `hosts`: the hosts storylines name, which are never the renamed host or the randomised device. */
+export interface MessOptions { keep?: KeepRow; hosts?: ReadonlySet<string> }
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -118,14 +119,16 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
     });
   }
 
-  const workstations = company.hosts.filter((h) => h.role === "workstation");
+  const named = opts.hosts ?? new Set<string>();
+  const free = company.hosts.filter((h) => !named.has(h.name));
+  const workstations = free.filter((h) => h.role === "workstation");
 
   // rename: one wired workstation is renamed from the middle day on; the asset list holds only its new name.
   let renamed: Host | null = null;
   {
     const r = stream(seed, "mess:rename");
     const wired = workstations.filter((h) => !h.wireless);
-    renamed = r.pick(wired.length > 0 ? wired : workstations.length > 0 ? workstations : company.hosts);
+    renamed = r.pick(wired.length > 0 ? wired : workstations.length > 0 ? workstations : free.length > 0 ? free : company.hosts);
     const used = new Set(company.hosts.map((h) => h.name));
     let newName = "";
     do newName = `ws-${r.int(1000, 9999)}`; while (used.has(newName));
@@ -159,7 +162,7 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
   {
     const r = stream(seed, "mess:random_mac");
     const wireless = workstations.filter((h) => h.wireless && h !== renamed);
-    const others = company.hosts.filter((h) => h !== renamed);
+    const others = free.filter((h) => h !== renamed);
     const device = r.pick(wireless.length > 0 ? wireless : others.length > 0 ? others : company.hosts);
     const taken = new Set(company.hosts.map((h) => h.mac));
     const macs: Record<string, string> = {};

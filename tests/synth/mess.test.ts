@@ -284,3 +284,22 @@ test("a storyline's rows survive the gap, the coverage and the guest dns rules, 
     db.close();
   }
 });
+
+test("the renamed host and the device with the randomised MAC are never a host a storyline names", () => {
+  const plainMess = makeMess(company);
+  const detail = (mm: Mess, r: string): Record<string, Json> => mm.record.find((x) => x.rule === r)!.detail;
+  const renamed = String(detail(plainMess, "rename").old_name);
+  const randomised = String(detail(plainMess, "random_mac").host);
+  const avoided = makeMess(company, { hosts: new Set([renamed, randomised]) });
+  expect(String(detail(avoided, "rename").old_name)).not.toBe(renamed);
+  expect(String(detail(avoided, "rename").old_name)).not.toBe(randomised);
+  expect(String(detail(avoided, "random_mac").host)).not.toBe(randomised);
+  expect(String(detail(avoided, "random_mac").host)).not.toBe(renamed);
+  // placeStorylines names every company host its casts hold, as a host or as a user's workstation
+  const placed = placeStorylines([parseStoryline(exposed("story-kept", null))], company);
+  const far = placed.placed[0]!.cast.far![0]!.name!;
+  expect(placed.hosts.has(far)).toBe(true);
+  expect([...placed.hosts].every((h) => company.hosts.some((x) => x.name === h))).toBe(true);
+  // with no hosts given, the mess is what it was
+  expect(canonical(detail(makeMess(company, { hosts: new Set() }), "rename"))).toBe(canonical(detail(plainMess, "rename")));
+});
