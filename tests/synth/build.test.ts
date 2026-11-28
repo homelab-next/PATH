@@ -57,7 +57,7 @@ test("buildSynth makes the lake, the root and the truth, and the root loads from
   expect(a.storylines.map((s) => s.id)).toEqual(NINE);
   expect(a.storylines.filter((s) => s.malicious).length).toBe(5);
   expect(a.left_out).toEqual([]);
-  expect(a.tasks.map((t) => t.storyline)).toEqual(NINE);
+  expect(a.tasks.map((t) => t.storyline)).toEqual([...NINE, "source-health-1"]);
   for (const t of a.tasks) expect(t).toEqual(truthOf(a, t.storyline).task);
   for (const s of a.storylines) expect(s.case_type).toBe(truthOf(a, s.id).task.case_type);
 });
@@ -87,7 +87,7 @@ test("the four declared kinds of mess are quality notes of their sources, with t
 });
 
 test("a truth file is there for each storyline placed, and none for one left out", () => {
-  expect(files(a.truth)).toEqual([...NINE.map((id) => `${id}.json`), "mess.json"].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+  expect(files(a.truth)).toEqual([...NINE.map((id) => `${id}.json`), "mess.json", "source-health-1.json"].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
   for (const id of NINE) {
     const t = truthOf(a, id);
     expect(t).not.toBeNull();
@@ -104,7 +104,7 @@ test("a truth file is there for each storyline placed, and none for one left out
   try {
     expect(c.storylines.map((s) => s.id)).toEqual(["smart-tv"]);
     expect(c.left_out).toEqual([{ id: "backup-job", why: "it spans 5 days and the period has 4" }]);
-    expect(files(c.truth)).toEqual(["mess.json", "smart-tv.json"]);
+    expect(files(c.truth)).toEqual(["mess.json", "smart-tv.json", "source-health-1.json"]);
   } finally { rmSync(c.dir, { recursive: true, force: true }); }
 });
 
@@ -171,7 +171,7 @@ test("only builds the named storylines; an unknown id is refused", () => {
   const one = buildSynth(join(base, "only"), TINY_PARAMS, { only: ["vpn-travel", "smart-tv"] });
   try {
     expect(one.storylines.map((s) => s.id)).toEqual(["smart-tv", "vpn-travel"]);
-    expect(files(one.truth)).toEqual(["mess.json", "smart-tv.json", "vpn-travel.json"]);
+    expect(files(one.truth)).toEqual(["mess.json", "smart-tv.json", "source-health-1.json", "vpn-travel.json"]);
   } finally { rmSync(one.dir, { recursive: true, force: true }); }
   const nope = join(base, "nope");
   expect(() => buildSynth(nope, TINY_PARAMS, { only: ["smart-tv", "no-such-story"] })).toThrow(SynthRefused);

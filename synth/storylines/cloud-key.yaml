@@ -51,3 +51,23 @@ truth:
     - { claim: "From {{attacker.address}}, {{params.account}} listed buckets, made a new access key and read five objects of finance-reports", likelihood: almost certain, confidence: high }
     - { claim: "{{params.account}}'s key was typed into a commit on {{dev.host}} by {{dev.account}} two days earlier, and used once from {{dev.ip}}", likelihood: very likely, confidence: moderate }
     - { claim: "The key used from {{attacker.address}} leaked from that commit", likelihood: likely, confidence: low }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: the service account, the attacker, the developer and the developer's workstation and address. Left out: commit-tool (vcs.exe's hash), the company's ordinary commit tool, context rather than a party to the theft.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{params.account}}"
+        - "address:{{attacker.address}}"
+        - "account:{{dev.account}}"
+        - "host:{{dev.host}}"
+        - "address:{{dev.ip}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+2d 03:24:00" }, slack_ms: 900000 }

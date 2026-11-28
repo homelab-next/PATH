@@ -65,3 +65,20 @@ truth:
     - { claim: "The WiFi controller logged tv-lounge joining {{ap.name}} as a {{device.vendor}} display", likelihood: almost certain, confidence: high }
     - { claim: "{{device.ip}} looked up update.demodisplays.example and stream.demodisplays.example, which the feeds call benign", likelihood: very likely, confidence: moderate }
     - { claim: "The traffic of the device at {{device.ip}} is hostile", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the device by its address, its MAC and its name. Left out: the update domain, the streaming domain and the streaming address, the vendor's benign services it talked to, context rather than the device asked about.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "address:{{device.ip}}"
+        - "mac:{{device.mac}}"
+        - "host:tv-lounge"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+1d 00:00:20" }, slack_ms: 900000 }

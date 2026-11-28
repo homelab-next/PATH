@@ -64,3 +64,21 @@ truth:
     - { claim: "The encoded command lines fetch from deploy.corp.example, the company's own deployment host", likelihood: very likely, confidence: moderate }
     - { claim: "{{script.value}} and {{agent.value}} ran on the same workstations the day before", likelihood: almost certain, confidence: high }
     - { claim: "The script runs on {{first.name}} and the other workstations are hostile", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: all four of its entities (the first host, the admin, the two hashes); none is left out. The five other workstations are a cast list the truth's entities do not name.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{first.name}}"
+        - "account:{{admin.account}}"
+        - "hash:{{script.value}}"
+        - "hash:{{agent.value}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:05:00", to: "+1d 00:51:30" }, slack_ms: 900000 }

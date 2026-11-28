@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // One call builds a synthetic company in a folder: the lake, a root over it (the catalogue with the mess's quality notes)
-// and, beside the root and never inside it, the ground truth of every storyline placed and what the mess did.
+// and, beside the root and never inside it, the ground truth of every storyline placed, of each week's source health, and what the mess did.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Registry } from "../catalogue/registry";
 import { makeCompany } from "./company";
+import { sourceHealthTruths } from "./health";
 import { buildLake } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, MAX_LAKE_BYTES, type SynthParams } from "./params";
@@ -65,7 +66,7 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
 
 /**
  * Builds a synthetic company in `dir`: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
- * <dir>/truth/<storyline>.json and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
+ * <dir>/truth/<storyline>.json, <dir>/truth/source-health-<k>.json (one per week, from the mess's record) and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
  * MAX_LAKE_BYTES, or a folder that exists and is not empty. What it made is removed if it fails part-way.
  */
 export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts: { storylines?: string; catalogue?: string; only?: string[] } = {}): SynthBuild {
@@ -139,6 +140,12 @@ export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts:
       if (readGroundTruth(bytes) === null) throw new Error(`the ground truth of ${pl.storyline.id} does not read back`);
       writeFileSync(join(truth, `${pl.storyline.id}.json`), bytes);
     }
+    const health = sourceHealthTruths(company, mess.record);
+    for (const t of health) {
+      const bytes = new TextEncoder().encode(`${JSON.stringify(t, null, 2)}\n`);
+      if (readGroundTruth(bytes) === null) throw new Error(`the source-health truth ${t.storyline} does not read back`);
+      writeFileSync(join(truth, `${t.storyline}.json`), bytes);
+    }
     writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes.map(asRecorded), record: mess.record }, null, 2)}\n`);
 
     return {
@@ -146,7 +153,7 @@ export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts:
       storylines: placed.placed.map((x) => ({ id: x.storyline.id, title: x.storyline.title, malicious: x.storyline.malicious, case_type: x.storyline.case_type })),
       left_out: placed.left_out,
       tables: built.tables,
-      tasks: placed.placed.map((x) => x.truth.task),
+      tasks: [...placed.placed.map((x) => x.truth.task), ...health.map((t) => t.task)],
     };
   } catch (e) {
     if (existed) for (const n of readdirSync(dir)) rmSync(join(dir, n), { recursive: true, force: true });

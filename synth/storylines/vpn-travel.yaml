@@ -42,3 +42,19 @@ truth:
     - { claim: "The sign-ins from {{away.address}} used a browser the company's own machines use", likelihood: likely, confidence: moderate }
     - { claim: "{{traveller.host}}, the traveller's workstation, made no network flows on the three days of the sign-ins", likelihood: very likely, confidence: moderate }
     - { claim: "The sign-ins from {{away.address}} are an intruder using the account", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the traveller's account and the address abroad. Left out: workstation, the traveller's own machine, which stayed at home and made no flow; it is context (an absence), not a party to the sign-ins.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{traveller.account}}"
+        - "address:{{away.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:40:00", to: "+2d 01:10:00" }, slack_ms: 900000 }

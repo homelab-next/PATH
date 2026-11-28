@@ -134,8 +134,15 @@ test("two builds in two folders have the same lake bytes, root files and truth f
 test("all nine storylines are placed in the tiny company", () => {
   expect(a.storylines.map((s) => s.id)).toEqual(NINE);
   expect(a.left_out).toEqual([]);
-  expect(files(a.truth)).toEqual([...NINE.map((id) => `${id}.json`), "mess.json"].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+  expect(files(a.truth)).toEqual([...NINE.map((id) => `${id}.json`), "mess.json", "source-health-1.json"].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
   for (const id of NINE) expect(truthOf(id).storyline).toBe(id);
+  expect(a.tasks.map((t) => t.storyline)).toEqual([...NINE, "source-health-1"]);
+});
+
+test("every truth the tiny company writes is format 2: the nine storylines' with their parts, and the week's source health", () => {
+  for (const id of NINE) expect([truthOf(id).format, truthOf(id).kind, truthOf(id).parts!.map((p) => p.id).filter((x) => x !== "not-benign")]).toEqual([2, "storyline", ["verdict", "entities", "window"]]);
+  const health = truthOf("source-health-1");
+  expect([health.format, health.kind, health.task.case_type, health.task.starting]).toEqual([2, "source-health", "source-gap", []]);
 });
 
 test("every ground-truth entity is a value in at least one lake row", () => {

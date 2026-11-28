@@ -48,3 +48,23 @@ truth:
     - { claim: "kworkerx ({{miner.value}}) on {{srv.name}} is a coin miner pointed at {{pool.domain}}", likelihood: very likely, confidence: high }
     - { claim: "{{srv.ip}} resolved {{pool.domain}} to {{pool.address}} and held one long flow to it on port 3333", likelihood: almost certain, confidence: high }
     - { claim: "The miner on {{srv.name}} came in through {{params.cve}} in Placeholder Agent 5, its parent process", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all five of its entities (the server and its address, the miner, the pool and its address); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{srv.name}}"
+        - "address:{{srv.ip}}"
+        - "hash:{{miner.value}}"
+        - "domain:{{pool.domain}}"
+        - "address:{{pool.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+1d 02:00:00" }, slack_ms: 900000 }

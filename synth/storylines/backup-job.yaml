@@ -38,3 +38,20 @@ truth:
     - { claim: "The transfers were made by backupd running as s.backup", likelihood: very likely, confidence: moderate }
     - { claim: "{{store.address}} is a storage service the feeds call benign", likelihood: likely, confidence: moderate }
     - { claim: "The transfers from {{server.name}} are hostile exfiltration", likelihood: almost no chance, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: all three of its entities (the server, the store, the backup account); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{server.name}}"
+        - "address:{{store.address}}"
+        - "account:s.backup"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:29:00", to: "+2d 00:30:00" }, slack_ms: 900000 }

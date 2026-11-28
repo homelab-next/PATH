@@ -52,3 +52,23 @@ truth:
     - { claim: "Flows from {{insider.ip}} to {{store.address}} carried the same number of bytes as the posts", likelihood: very likely, confidence: high }
     - { claim: "The bytes {{insider.account}} posted to {{store.domain}} are more than a hundred times the account's daily median", likelihood: very likely, confidence: moderate }
     - { claim: "{{insider.account}} copied files it could newly read to a storage site outside the company", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all five of its entities (the insider, the workstation and its address, the storage site and its address); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{insider.account}}"
+        - "host:{{insider.host}}"
+        - "address:{{insider.ip}}"
+        - "domain:{{store.domain}}"
+        - "address:{{store.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+2d 11:00:00" }, slack_ms: 900000 }

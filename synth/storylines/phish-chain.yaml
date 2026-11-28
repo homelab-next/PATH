@@ -70,3 +70,26 @@ truth:
     - { claim: "{{ws.ip}} connected to {{c2.address}} on port 443 every ten minutes after the script host started, a beacon", likelihood: very likely, confidence: high }
     - { claim: "A credential tool, {{credtool.value}}, ran on {{ws.name}} about four hours after the attachment", likelihood: very likely, confidence: moderate }
     - { claim: "{{ws.owner}}'s account signed in from {{ws.ip}} to {{first.name}} and {{second.name}}, and the same stager ran on each", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all eight of its entities (the workstation, its address and owner, the attachment, the beacon, the credential tool, the two hosts reached); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{ws.name}}"
+        - "address:{{ws.ip}}"
+        - "account:{{ws.owner}}"
+        - "hash:{{attachment.value}}"
+        - "address:{{c2.address}}"
+        - "hash:{{credtool.value}}"
+        - "host:{{first.name}}"
+        - "host:{{second.name}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+06:10:00" }, slack_ms: 900000 }
