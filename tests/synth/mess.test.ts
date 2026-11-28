@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// The mess: seven kinds of real-world untidiness laid over the synthetic lake, four declared as quality notes.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { canonical, type Json } from "../../src/base/canonical";
+import { makeCompany, type Company } from "../../src/synth/company";
+import { buildLake } from "../../src/synth/lake";
+import { makeMess, type Mess, type MessNote, type MessRecord } from "../../src/synth/mess";
+import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
+import { rowBytes, TABLES } from "../../src/synth/tables";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+let dir: string;
+let company: Company;
+let mess: Mess;
+let plain: Database;
+let messy: Database;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "pivot-mess-"));
+  company = makeCompany(TINY_PARAMS);
+  mess = makeMess(company);
+  plain = new Database(buildLake(join(dir, "plain.sqlite"), company).file, { readonly: true });
+  messy = new Database(buildLake(join(dir, "messy.sqlite"), company, { transforms: mess.transforms }).file, { readonly: true });
+});
+afterAll(() => {
+  plain?.close();
+  messy?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+type R = Record<string, unknown>;
+const all = (db: Database, sql: string, ...args: (string | number)[]): R[] => db.query(sql).all(...args) as R[];
+const count = (db: Database, sql: string, ...args: (string | number)[]): number => Number(all(db, sql, ...args)[0]!.n);
+const note = (id: string): MessNote => {
+  const n = mess.notes.find((x) => x.id === id);
+  expect(n).toBeDefined();
+  return n!;
+};
+const rule = (name: string): MessRecord => {
+  const r = mess.record.find((x) => x.rule === name);
+  expect(r).toBeDefined();
+  return r!;
+};
+const days = Array.from({ length: TINY_PARAMS.days }, (_, n) => iso(dayStart(TINY_PARAMS, n)).slice(0, 10));
+const sorted = (xs: string[]): string[] => [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+test("the proxy gap holds no row and the note's from and to are its ends", () => {
+  const n = note("proxy-gap");
+  expect(n.source).toBe("proxy");
+  expect(n.from).not.toBeNull();
+  expect(n.to).not.toBeNull();
+  expect(Date.parse(n.to!) - Date.parse(n.from!)).toBe(6 * HOUR);
+  const day = days.indexOf(n.from!.slice(0, 10));
+  expect(day).toBeGreaterThanOrEqual(Math.floor(TINY_PARAMS.days / 3));
+  expect(day).toBeLessThan(Math.ceil((2 * TINY_PARAMS.days) / 3));
+  const inside = "SELECT count(*) AS n FROM proxy WHERE ts >= ? AND ts < ?";
+  expect(count(plain, inside, n.from!, n.to!)).toBeGreaterThan(0);
+  expect(count(messy, inside, n.from!, n.to!)).toBe(0);
+  const outside = "SELECT count(*) AS n FROM proxy WHERE ts < ? OR ts >= ?";
+  expect(count(messy, outside, n.from!, n.to!)).toBe(count(plain, outside, n.from!, n.to!));
+  expect(rule("gap").detail.from).toBe(n.from);
+  expect(rule("gap").detail.to).toBe(n.to);
+});
+
+test("the dns window holds each row twice and nothing outside it is doubled", () => {
+  const n = note("dns-duplicates");
+  expect(n.source).toBe("dns");
+  expect(Date.parse(n.to!) - Date.parse(n.from!)).toBe(4 * HOUR);
+  const cols = "ts, client_ip, query, qtype, answer, network, site";
+  const groups = all(messy, `SELECT ts, count(*) AS n FROM dns GROUP BY ${cols}`);
+  const inside = groups.filter((g) => (g.ts as string) >= n.from! && (g.ts as string) < n.to!);
+  const outside = groups.filter((g) => !((g.ts as string) >= n.from! && (g.ts as string) < n.to!));
+  expect(inside.length).toBeGreaterThan(0);
+  expect(inside.every((g) => g.n === 2)).toBe(true);
+  expect(outside.every((g) => g.n === 1)).toBe(true);
+  // the plain lake has no doubled row anywhere
+  expect(all(plain, `SELECT count(*) AS n FROM dns GROUP BY ${cols}`).every((g) => g.n === 1)).toBe(true);
+});
+
+test("flows has no row of the last site, and every other table has rows of it", () => {
+  const last = company.sites.at(-1)!.id;
+  const n = note("flows-site-coverage");
+  expect(n.source).toBe("flows");
+  expect(n.from).toBeNull();
+  expect(n.to).toBeNull();
+  expect(n.text).toContain(last);
+  expect(count(plain, "SELECT count(*) AS n FROM flows WHERE site = ?", last)).toBeGreaterThan(0);
+  expect(count(messy, "SELECT count(*) AS n FROM flows WHERE site = ?", last)).toBe(0);
+  expect(count(messy, "SELECT count(*) AS n FROM flows WHERE site <> ?", last)).toBe(count(plain, "SELECT count(*) AS n FROM flows WHERE site <> ?", last));
+  const withSite = TABLES.filter((t) => t.name !== "flows" && t.columns.some((c) => c.name === "site"));
+  expect(withSite.length).toBeGreaterThan(0);
+  for (const t of withSite) expect(count(messy, `SELECT count(*) AS n FROM ${t.name} WHERE site = ?`, last)).toBeGreaterThan(0);
+});
+
+test("every wifi ts is seven minutes after the same row's ts in the lake without the mess", () => {
+  const n = note("wifi-clock-skew");
+  expect(n.source).toBe("wifi");
+  expect(n.from).toBeNull();
+  expect(n.to).toBeNull();
+  const before = all(plain, "SELECT ts, ip, controller FROM wifi_events ORDER BY rowid");
+  const after = all(messy, "SELECT ts, ip, controller FROM wifi_events ORDER BY rowid");
+  expect(before.length).toBeGreaterThan(0);
+  expect(after.length).toBe(before.length);
+  const key = (r: R, shift: number): string => `${r.ip}|${r.controller}|${iso(Date.parse(r.ts as string) + shift)}`;
+  expect(sorted(after.map((r) => key(r, 0)))).toEqual(sorted(before.map((r) => key(r, 7 * MINUTE))));
+  for (const r of all(messy, "SELECT ts, dt FROM wifi_events")) expect(r.dt).toBe((r.ts as string).slice(0, 10));
+});
+
+test("the renamed host has one name before the middle day and the other from it, and assets holds only the new one", () => {
+  const r = rule("rename");
+  expect(r.declared).toBe(false);
+  const { old_name, new_name, from } = r.detail as { old_name: string; new_name: string; from: string };
+  expect(old_name).not.toBe(new_name);
+  expect(company.hosts.some((h) => h.name === old_name && h.role === "workstation")).toBe(true);
+  expect(company.hosts.some((h) => h.name === new_name)).toBe(false);
+  expect(new_name).toMatch(/^ws-\d{4}$/);
+  expect(from).toBe(days[Math.floor(TINY_PARAMS.days / 2)]);
+  for (const [table, col] of [["process_start", "host"], ["dhcp_leases", "hostname"], ["vuln_findings", "host"]] as const) {
+    expect(count(messy, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt >= ?`, old_name, from)).toBe(0);
+    expect(count(messy, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt < ?`, new_name, from)).toBe(0);
+    expect(count(messy, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt < ?`, old_name, from))
+      .toBe(count(plain, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt < ?`, old_name, from));
+    expect(count(messy, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt >= ?`, new_name, from))
+      .toBe(count(plain, `SELECT count(*) AS n FROM ${table} WHERE ${col} = ? AND dt >= ?`, old_name, from));
+  }
+  expect(count(messy, "SELECT count(*) AS n FROM process_start WHERE host = ?", old_name)).toBeGreaterThan(0);
+  expect(count(messy, "SELECT count(*) AS n FROM process_start WHERE host = ?", new_name)).toBeGreaterThan(0);
+  expect(count(messy, "SELECT count(*) AS n FROM assets WHERE host = ?", new_name)).toBe(1);
+  expect(count(messy, "SELECT count(*) AS n FROM assets WHERE host = ?", old_name)).toBe(0);
+});
+
+test("the device with the randomised MAC has as many MACs in dhcp_leases as days it was seen, each locally administered", () => {
+  const r = rule("random_mac");
+  expect(r.declared).toBe(false);
+  const { host, base_mac, macs } = r.detail as { host: string; base_mac: string; macs: Record<string, string> };
+  const h = company.hosts.find((x) => x.name === host)!;
+  expect(h.role).toBe("workstation");
+  expect(h.wireless).toBe(true);
+  expect(base_mac).toBe(h.mac);
+  expect(host).not.toBe((rule("rename").detail as { old_name: string }).old_name);
+  const leases = all(messy, "SELECT dt, mac FROM dhcp_leases WHERE hostname = ?", host);
+  const seen = new Set(leases.map((l) => l.dt as string));
+  const distinct = new Set(leases.map((l) => l.mac as string));
+  expect(seen.size).toBeGreaterThan(1);
+  expect(distinct.size).toBe(seen.size);
+  for (const l of leases) {
+    const mac = l.mac as string;
+    expect(mac).toBe(macs[l.dt as string]!);
+    expect(mac).not.toBe(h.mac);
+    expect(mac).toMatch(/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/);
+    const first = Number.parseInt(mac.slice(0, 2), 16);
+    expect(first & 2).toBe(2); // locally administered
+    expect(first & 1).toBe(0); // unicast
+  }
+  expect(count(messy, "SELECT count(*) AS n FROM dhcp_leases WHERE mac = ?", h.mac)).toBe(0);
+  // the WiFi controller sees the day's MAC too, never the device's own
+  for (const w of all(messy, "SELECT dt, message FROM wifi_events WHERE ip = ?", h.ip)) {
+    expect(w.message as string).toContain(macs[w.dt as string]!.slice(-5));
+  }
+});
+
+test("guest dns rows are about two in five of what they were, and corp rows are all there", () => {
+  const n = note("dns-duplicates");
+  const outside = (net: string): string => `SELECT count(*) AS n FROM dns WHERE network = '${net}' AND (ts < ? OR ts >= ?)`;
+  const insideDistinct = (net: string): string =>
+    `SELECT count(*) AS n FROM (SELECT DISTINCT ts, client_ip, query, qtype, answer, network, site FROM dns WHERE network = '${net}' AND ts >= ? AND ts < ?)`;
+  const guestBefore = count(plain, "SELECT count(*) AS n FROM dns WHERE network = 'guest'");
+  const guestAfter = count(messy, outside("guest"), n.from!, n.to!) + count(messy, insideDistinct("guest"), n.from!, n.to!);
+  expect(guestBefore).toBeGreaterThan(20);
+  expect(guestAfter / guestBefore).toBeGreaterThan(0.2);
+  expect(guestAfter / guestBefore).toBeLessThan(0.6);
+  expect(count(messy, outside("corp"), n.from!, n.to!)).toBe(count(plain, outside("corp"), n.from!, n.to!));
+  expect(count(messy, insideDistinct("corp"), n.from!, n.to!)).toBe(count(plain, insideDistinct("corp"), n.from!, n.to!));
+  const r = rule("dns_guest");
+  expect(mess.notes.some((x) => x.id === r.detail.note)).toBe(false);
+});
+
+test("makeMess is the same for the same company; four rules have a note and three have none; the record names all seven", () => {
+  const a = makeMess(makeCompany(TINY_PARAMS));
+  const b = makeMess(makeCompany(TINY_PARAMS));
+  const plainOf = (m: Mess): Json => ({ notes: m.notes as unknown as Json, record: m.record as unknown as Json });
+  expect(canonical(plainOf(a))).toBe(canonical(plainOf(b)));
+  expect(a.transforms.map((t) => t.name)).toEqual(b.transforms.map((t) => t.name));
+  expect(sorted(a.record.map((r) => r.rule))).toEqual(sorted(["gap", "duplicate", "coverage", "skew", "rename", "random_mac", "dns_guest"]));
+  expect(sorted(a.notes.map((x) => x.id))).toEqual(["dns-duplicates", "flows-site-coverage", "proxy-gap", "wifi-clock-skew"]);
+  const noted = a.record.filter((r) => typeof r.detail.note === "string").map((r) => r.rule);
+  expect(sorted(noted)).toEqual(sorted(["gap", "duplicate", "coverage", "skew"]));
+  for (const r of a.record) {
+    if (typeof r.detail.note === "string") expect(a.notes.some((x) => x.id === r.detail.note)).toBe(true);
+  }
+  expect(a.record.filter((r) => !r.declared).map((r) => r.rule).sort()).toEqual(["random_mac", "rename"]);
+  for (const x of a.notes) expect(x.text.length).toBeGreaterThan(20);
+  const other = makeMess(makeCompany({ ...TINY_PARAMS, seed: 16 }));
+  expect(canonical(plainOf(other))).not.toBe(canonical(plainOf(a)));
+});
+
+test("the partitions' rows and bytes are the rows that are there after the mess", () => {
+  const parts = all(messy, "SELECT tbl, dt, rows, bytes FROM _lake_partitions");
+  for (const t of TABLES) {
+    const mine = parts.filter((p) => p.tbl === t.name);
+    if (t.partitioned) {
+      const counted = all(messy, `SELECT dt, count(*) AS n FROM ${t.name} GROUP BY dt`);
+      for (const c of counted) {
+        const p = mine.find((x) => x.dt === c.dt);
+        expect(p).toBeDefined();
+        expect(p!.rows).toBe(c.n);
+      }
+      expect(mine.reduce((s, p) => s + Number(p.rows), 0)).toBe(count(messy, `SELECT count(*) AS n FROM ${t.name}`));
+    } else {
+      expect(mine.map((p) => p.dt)).toEqual([""]);
+      expect(mine[0]!.rows).toBe(count(messy, `SELECT count(*) AS n FROM ${t.name}`));
+    }
+    for (const p of mine) expect(p.bytes).toBe(Number(p.rows) * rowBytes(t) * TINY_PARAMS.scale);
+  }
+  const gapDay = note("proxy-gap").from!.slice(0, 10);
+  const rowsOf = (db: Database, tbl: string, dt: string): number => Number(all(db, "SELECT rows FROM _lake_partitions WHERE tbl = ? AND dt = ?", tbl, dt)[0]!.rows);
+  expect(rowsOf(messy, "proxy", gapDay)).toBeLessThan(rowsOf(plain, "proxy", gapDay));
+  const dupDay = note("dns-duplicates").from!.slice(0, 10);
+  expect(rowsOf(messy, "dns", dupDay)).toBe(count(messy, "SELECT count(*) AS n FROM dns WHERE dt = ?", dupDay));
+});
