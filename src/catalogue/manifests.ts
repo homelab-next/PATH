@@ -96,9 +96,10 @@ export interface TableManifest {
 }
 export interface EndpointManifest { name: string; method: "GET" | "POST"; path: string; read: boolean; rows: string; columns: string[]; fields: FieldManifest[] }
 export interface SourceManifest {
-  id: string; title: string; hash: string; dir: string; root: string; connector: "sql" | "files" | "http" | "trino"; location: string;
+  id: string; title: string; hash: string; dir: string; root: string; connector: "sql" | "files" | "http" | "trino" | "fakeathena"; location: string;
   credential: string | null; user: string | null; tls_verify: boolean; marking: Marking; where: Where; confirmed: boolean; adhoc: boolean;
-  cost: { weight: number; unit: string }; limits: { max_rows: number; timeout_ms: number };
+  /** `per_tb` and `per_lookup` (a fakeathena source only) are present only when the manifest states them. */
+  cost: { weight: number; unit: string; per_tb?: number; per_lookup?: number }; limits: { max_rows: number; timeout_ms: number };
   /** What the source is for, and the questions it helps with; empty if unsaid. */
   purpose: string; answers: string[];
   quality: string; quality_notes: QualityNote[]; tables: TableManifest[]; endpoints: EndpointManifest[];
@@ -144,7 +145,7 @@ export const SOURCE_SCHEMA: Schema = {
     kind: { const: "source" },
     id: name,
     title: name,
-    connector: { type: "string", enum: ["sql", "files", "http", "trino"] },
+    connector: { type: "string", enum: ["sql", "files", "http", "trino", "fakeathena"] },
     location: name,
     credential: nullableStr,
     user: nullableStr,
@@ -155,7 +156,7 @@ export const SOURCE_SCHEMA: Schema = {
     adhoc: { type: "boolean" },
     cost: {
       type: "object", additionalProperties: false, required: ["weight"],
-      properties: { weight: { type: "number", minimum: 0 }, unit: name },
+      properties: { weight: { type: "number", minimum: 0 }, unit: name, per_tb: { type: "number", minimum: 0 }, per_lookup: { type: "number", minimum: 0 } },
     },
     limits: {
       type: "object", additionalProperties: false,
@@ -322,7 +323,11 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
     id: b.id, title: b.title, hash, dir, root, connector: b.connector, location: b.location,
     credential: b.credential ?? null, user: b.user ?? null, tls_verify: b.tls_verify ?? true,
     marking: b.marking, where: b.where, confirmed: b.confirmed ?? true, adhoc: b.adhoc ?? false,
-    cost: { weight: b.cost?.weight ?? 0, unit: b.cost?.unit ?? "seconds" },
+    cost: {
+      weight: b.cost?.weight ?? 0, unit: b.cost?.unit ?? "seconds",
+      ...(b.cost?.per_tb !== undefined ? { per_tb: b.cost.per_tb } : {}),
+      ...(b.cost?.per_lookup !== undefined ? { per_lookup: b.cost.per_lookup } : {}),
+    },
     limits: { max_rows: b.limits?.max_rows ?? 500, timeout_ms: b.limits?.timeout_ms ?? 10000 },
     purpose: clean(b.purpose ?? "", "purpose"),
     answers: (b.answers ?? []).map((a: string) => clean(a, "answers")),

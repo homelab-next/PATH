@@ -312,7 +312,7 @@ export class Registry {
       const credential = typeof body.credential === "string" ? body.credential : null;
       if (!root.trusted) {
         if (statesExtract(body)) throw new ManifestError(`source "${id}": ${UNTRUSTED_EXTRACT}`);
-        if (connector === "http" || connector === "trino") throw new ManifestError(`a ${connector} source is accepted only from a trusted root`);
+        if (connector === "http" || connector === "trino" || connector === "fakeathena") throw new ManifestError(`a ${connector} source is accepted only from a trusted root`);
         if (credential !== null) throw new ManifestError(`source names credential "${credential}"; only a trusted root may name a credential`);
       } else if (credential !== null && !root.credentials.includes(credential)) {
         throw new ManifestError(`source names credential "${credential}", which the configuration does not grant to this root`);
@@ -323,6 +323,17 @@ export class Registry {
       // the runner compares a trino estimate, which is in rows, with a budget in the source's unit
       const unit = isPlainObject(body.cost) && typeof body.cost.unit === "string" ? body.cost.unit : "seconds";
       if (connector === "trino" && unit !== "rows") throw new ManifestError(`a trino source's cost unit must be rows (the engine estimates in rows), not ${unit}`);
+      const cost = isPlainObject(body.cost) ? body.cost : {};
+      const perTb = cost.per_tb !== undefined, perLookup = cost.per_lookup !== undefined;
+      if (connector !== "fakeathena" && (perTb || perLookup)) throw new ManifestError("only a fakeathena source states per_tb or per_lookup");
+      if (connector === "fakeathena") {
+        // the lake is data a trusted root reads, as a trino location is: it may lie outside the root; the connector opens only a synthetic lake
+        if (unit !== "USD") throw new ManifestError(`a fakeathena source's cost unit must be USD (the lake is billed in dollars), not ${unit}`);
+        const location = body.location as string;
+        if (isAbsolute(location) || location.includes("://")) throw new ManifestError("a fakeathena source's location is a path to a lake file, relative to the manifest");
+        if (perTb && perLookup) throw new ManifestError("a source is billed per terabyte scanned or per lookup, not both");
+        if (!Array.isArray(body.tables) || body.tables.length === 0) throw new ManifestError("a fakeathena source lists its tables");
+      }
       if (connector === "sql" || connector === "files") {
         if (!pathStaysInside(root.path, dir, body.location as string)) throw new ManifestError(`location "${body.location}" is outside the module root`);
         const where = resolve(dir, body.location as string);

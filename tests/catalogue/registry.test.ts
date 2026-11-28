@@ -335,6 +335,7 @@ test("an untrusted root may not define types, network sources or sources that na
     "types.yaml": TYPES,
     "sources/web.yaml": httpSource("web"),
     "sources/lake.yaml": trinoSource("lake"),
+    "sources/synth.yaml": `kind: source\nid: synth\ntitle: T\nconnector: fakeathena\nlocation: ../lake.sqlite\nmarking: "TLP:GREEN"\nwhere: machine\ncost: { weight: 0, unit: USD }\ntables:\n  - { name: assets, columns: [] }\n`,
     "sources/home.yaml": sourceWith("home", "credential: HOME\n"),
     "sources/ok.yaml": sourceWith("ok"),
     "p.yaml": "kind: pipeline\nid: deep\n",
@@ -346,6 +347,7 @@ test("an untrusted root may not define types, network sources or sources that na
   expect(why["types.yaml"]).toMatch(/types are accepted only from a trusted root/);
   expect(why["web.yaml"]).toMatch(/http source is accepted only from a trusted root/);
   expect(why["lake.yaml"]).toMatch(/trino source is accepted only from a trusted root/);
+  expect(why["synth.yaml"]).toMatch(/fakeathena source is accepted only from a trusted root/);
   expect(why["home.yaml"]).toMatch(/names credential "HOME"; only a trusted root may name a credential/);
 });
 

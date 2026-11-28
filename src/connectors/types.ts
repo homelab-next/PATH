@@ -32,7 +32,7 @@ export interface QueryOutcome {
  * `budget` on a request is in the source's cost unit; a connector that can count in that unit stops at it.
  */
 export interface Connector {
-  readonly kind: "sql" | "files" | "http" | "trino";
+  readonly kind: "sql" | "files" | "http" | "trino" | "fakeathena";
   render(req: QueryRequest): string;
   /** A cost known without contacting the source (a fixed price per request), or null. Never contacts anything. */
   estimate(req: QueryRequest): Promise<Cost | null>;
