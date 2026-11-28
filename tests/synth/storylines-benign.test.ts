@@ -48,7 +48,7 @@ beforeAll(() => {
   placed = r.placed;
   leftOut = r.left_out;
   lakeFile = join(dir, "lake.sqlite");
-  buildLake(lakeFile, company, { sources: [r.source], transforms: makeMess(company).transforms });
+  buildLake(lakeFile, company, { sources: [r.source], transforms: [r.quiet, ...makeMess(company, { keep: r.keep, hosts: r.hosts }).transforms] });
   const root = join(dir, "root");
   cpSync(CATALOGUE, root, { recursive: true });
   registry = Registry.load([{ path: root, trusted: true, credentials: [] }]);
@@ -214,10 +214,8 @@ test("backup-job: the nightly flows start within five minutes of the same time",
   expect(lake("SELECT DISTINCT user FROM process_start WHERE host = ? AND process = 'backupd' AND command_line LIKE '%' || ? || '%'", server.name, store)).toEqual([{ user: "s.backup" }]);
 });
 
-// The second half cannot hold yet: the noise gives every host flows every day, and a storyline can only add rows, so the
-// traveller's workstation is never silent, except at the site whose flows are not collected, which is a gap, not silence. It needs the storyline engine (src/synth/storyline.ts, not this task's) to let a
-// storyline quiet a cast member's background rows. test.failing turns red the day it holds; then make it test().
-test.failing("vpn-travel: every sign-in from the travel address passed MFA, and the workstation has no flows on those days", () => {
+// The storyline's `quiet:` keeps the noise from writing flows for the traveller's workstation on those days, at a site whose flows are collected.
+test("vpn-travel: every sign-in from the travel address passed MFA, and the workstation has no flows on those days", () => {
   const p = of("vpn-travel");
   const account = entity(p, "traveller");
   const away = entity(p, "travel address");

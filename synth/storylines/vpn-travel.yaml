@@ -7,8 +7,12 @@ malicious: false
 case_type: suspicious-signin
 span_days: 3
 start: { earliest: 0, latest: 0.25, hour: 7 }
+# The traveller's workstation stays at home, switched off: the noise writes no flow for it on the three days. Its site's
+# flows are collected (the coverage gap is at the last site), so the silence is an absence, not a gap.
+quiet:
+  - { value: "{{traveller.ip}}", tables: [flows], days: [0, 2] }
 cast:
-  traveller: { pick: user, where: { role: staff } }
+  traveller: { pick: user, where: { role: staff, site: site-a } }
   away: { pick: external_address, where: { kind: unknown, verdict: unknown } }
 events:
   - table: signins
@@ -36,4 +40,5 @@ truth:
     - { claim: "{{traveller.account}} signed in from {{away.address}} in Farlandia on three consecutive days", likelihood: almost certain, confidence: high }
     - { claim: "Every sign-in to {{traveller.account}} from {{away.address}} passed MFA", likelihood: almost certain, confidence: high }
     - { claim: "The sign-ins from {{away.address}} used a browser the company's own machines use", likelihood: likely, confidence: moderate }
+    - { claim: "{{traveller.host}}, the traveller's workstation, made no network flows on the three days of the sign-ins", likelihood: very likely, confidence: moderate }
     - { claim: "The sign-ins from {{away.address}} are an intruder using the account", likelihood: very unlikely, confidence: moderate }

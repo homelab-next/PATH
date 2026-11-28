@@ -26,15 +26,14 @@ events:
   - table: wifi_events
     at: "+00:00:20"
     repeat: { count: 2, every_s: 86400, jitter_s: 30 }
-    # The controller writes the tail of the device's MAC; the engine has no field for it, so these two are written out.
-    row: { ip: "{{device.ip}}", message: "tv-lounge 5e:21 connected to {{ap.name}}. Connection Info: channel 36, {{device.vendor}} display", controller: wlc-a }
+    row: { ip: "{{device.ip}}", message: "tv-lounge {{device.mac_tail}} connected to {{ap.name}}. Connection Info: channel 36, {{device.vendor}} display", controller: wlc-a }
   - table: dns
     at: "+00:01:00"
-    repeat: { count: 12, every_s: 3600, jitter_s: 30 }
+    repeat: { count: 4, every_s: 10800, jitter_s: 30 }
     row: { client_ip: "{{device.ip}}", query: update.demodisplays.example, qtype: A, answer: "{{update.address}}", network: guest }
   - table: dns
     at: "+00:02:00"
-    repeat: { count: 12, every_s: 3600, jitter_s: 30 }
+    repeat: { count: 4, every_s: 10800, jitter_s: 30 }
     row: { client_ip: "{{device.ip}}", query: stream.demodisplays.example, qtype: A, answer: "{{stream.address}}", network: guest }
   - table: flows
     at: "+00:03:00"

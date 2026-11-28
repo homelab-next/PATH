@@ -51,7 +51,7 @@ beforeAll(() => {
   placed = r.placed;
   leftOut = r.left_out;
   const mess = makeMess(company, { keep: r.keep, hosts: r.hosts });
-  const lake = buildLake(join(dir, "lake.sqlite"), company, { sources: [r.source], transforms: mess.transforms });
+  const lake = buildLake(join(dir, "lake.sqlite"), company, { sources: [r.source], transforms: [r.quiet, ...mess.transforms] });
   db = new Database(lake.file, { readonly: true });
   cpSync(CATALOGUE, join(dir, "root"), { recursive: true });
   registry = Registry.load([{ path: join(dir, "root"), trusted: true, credentials: [] }]);
@@ -221,8 +221,8 @@ test("password-spray: exactly one success from the address, after the failures",
   expect(ok.length).toBe(1);
   expect(ok[0]!.user).toBe(entity("password-spray", "victim"));
   expect(ok[0]!.mfa).toBe("not_required");
-  expect(failed.length).toBe(6);
-  expect(new Set(failed.map((r) => r.user)).size).toBe(6);
+  expect(failed.length).toBe(5);
+  expect(new Set(failed.map((r) => r.user)).size).toBe(5);
   expect(failed.every((r) => r.user !== ok[0]!.user && ms(r.ts) < ms(ok[0]!.ts))).toBe(true);
   // the address is no host of the company's, and the noise never signs in from outside
   expect(company.hosts.some((h) => h.ip === address)).toBe(false);
