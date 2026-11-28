@@ -74,6 +74,15 @@ test("each mistake is refused with its sentence", () => {
   expect(() => parseStoryline("kind: storyline\ntitle: no id\n")).toThrow(/^storyline \(no id\): /);
 });
 
+// the build writes the source-health truths as source-health-<k>.json beside the storylines' own truths
+test("a storyline id that the source-health truths use is refused", () => {
+  const text = spray((o) => { o.id = "source-health-1"; });
+  let err: unknown = null;
+  try { parseStoryline(text); } catch (e) { err = e; }
+  expect(err).toBeInstanceOf(StorylineError);
+  expect((err as Error).message).toBe("storyline source-health-1: the id prefix source-health- is reserved for the source-health truths");
+});
+
 test("loadStorylines gives the folder's storylines by id, and refuses two with one id", () => {
   const dir = mkdtempSync(join(tmpdir(), "pivot-story-"));
   try {

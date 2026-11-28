@@ -202,6 +202,8 @@ export function parseStoryline(text: string): Storyline {
   c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth"]);
   if (o.kind !== "storyline") c.fail("the manifest's kind must be storyline");
   if (rawId === null) c.fail("id must match ^[a-z][a-z0-9-]{1,40}$");
+  // the build writes the source-health truths as source-health-<k>.json, beside the storylines' own
+  if (rawId.startsWith("source-health-")) c.fail("the id prefix source-health- is reserved for the source-health truths");
   const id = rawId;
   const title = c.text(o.title, "title");
   if (typeof o.malicious !== "boolean") c.fail("malicious must be true or false");
