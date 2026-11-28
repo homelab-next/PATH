@@ -10,7 +10,7 @@ export type Row = Record<string, string | number | null>;
 /** The share of workstations that are wireless, as the company is made; used only to project the WiFi table's rows. */
 const WIRELESS_SHARE = 0.35;
 /** How much larger the file is than its rows: the indexes and the pages' slack. */
-const FILE_OVERHEAD = 1.6;
+const FILE_OVERHEAD = 1.8;
 
 const T = (name: string, width: number): ColumnSpec => ({ name, sql: "TEXT", width });
 const I = (name: string, width: number): ColumnSpec => ({ name, sql: "INTEGER", width });

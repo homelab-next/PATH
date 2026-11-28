@@ -47,4 +47,12 @@ export type { PivotConfig } from "./service/config";
 export { startService } from "./service/app";
 export type { Service } from "./service/app";
 
+export { buildSynth, SynthRefused } from "./synth/build";
+export type { SynthBuild } from "./synth/build";
+export { checkParams, DEFAULT_PARAMS, TINY_PARAMS } from "./synth/params";
+export type { SynthParams } from "./synth/params";
+export { readGroundTruth, LIKELIHOOD_TERMS } from "./synth/truth";
+export type { GroundTruth, PublicTask } from "./synth/truth";
+export { SYNTH_CATALOGUE, SYNTH_STORYLINES } from "./synth/paths";
+
 export * from "./types";

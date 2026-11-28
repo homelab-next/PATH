@@ -50,6 +50,8 @@ test("there are thirteen tables, one a source, each event table with ts first an
 test("projectedBytes of the default parameters is under MAX_LAKE_BYTES, and of 3000 hosts for 90 days at volume 4 is over", () => {
   expect(projectedBytes(DEFAULT_PARAMS)).toBeLessThan(MAX_LAKE_BYTES);
   expect(projectedBytes(DEFAULT_PARAMS)).toBeGreaterThan(0);
+  // A DEFAULT_PARAMS lake was measured at 1.08 GB on disk: the projection must never be under it (the overhead factor is 1.8).
+  expect(projectedBytes(DEFAULT_PARAMS)).toBeGreaterThanOrEqual(1_080_000_000);
   const big: SynthParams = { ...DEFAULT_PARAMS, hosts: 3000, days: 90, volume: 4 };
   expect(projectedBytes(big)).toBeGreaterThan(MAX_LAKE_BYTES);
   expect(projectedBytes({ ...DEFAULT_PARAMS, days: 60 })).toBeGreaterThan(projectedBytes(DEFAULT_PARAMS));

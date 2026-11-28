@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// One call builds a synthetic company in a folder: the lake, a root over it (the catalogue with the mess's quality notes)
+// and, beside the root and never inside it, the ground truth of every storyline placed and what the mess did.
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Registry } from "../catalogue/registry";
+import { makeCompany } from "./company";
+import { buildLake } from "./lake";
+import { makeMess, type DropRule, type MessNote } from "./mess";
+import { checkParams, MAX_LAKE_BYTES, type SynthParams } from "./params";
+import { SYNTH_CATALOGUE, SYNTH_STORYLINES } from "./paths";
+import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
+import { projectedBytes } from "./tables";
+import { readGroundTruth, type PublicTask } from "./truth";
+
+export interface SynthBuild {
+  dir: string; lake: string; root: string; truth: string; params: SynthParams; digest: string;
+  storylines: { id: string; title: string; malicious: boolean; case_type: string }[];
+  left_out: { id: string; why: string }[];
+  tables: { name: string; rows: number; bytes: number }[];
+  tasks: PublicTask[];
+}
+
+export class SynthRefused extends Error {
+  constructor(message: string) { super(message); this.name = "SynthRefused"; }
+}
+
+/** The note or inventory that declares each drop rule: a storyline that leaves its rows to the rule must name it in its truth. */
+const DECLARED_BY: Record<DropRule, string> = { gap: "proxy-gap", coverage: "flows-site-coverage", dns_guest: "dns-guest" };
+
+const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Every regular file under a folder, relative, sorted with `<`; a link or anything else that is not a file or a folder is refused. */
+function catalogueFiles(dir: string, at = ""): string[] {
+  const out: string[] = [];
+  for (const n of readdirSync(join(dir, at)).sort(byString)) {
+    const rel = at === "" ? n : join(at, n);
+    const st = lstatSync(join(dir, rel));
+    if (st.isSymbolicLink()) throw new SynthRefused(`the catalogue holds a link (${rel}); a root is copied from regular files only`);
+    if (st.isDirectory()) out.push(...catalogueFiles(dir, rel));
+    else if (st.isFile()) out.push(rel);
+    else throw new SynthRefused(`the catalogue holds ${rel}, which is not a regular file`);
+  }
+  return out;
+}
+
+const flow = (n: MessNote): string =>
+  `{ id: ${JSON.stringify(n.id)}, text: ${JSON.stringify(n.text)}, from: ${n.from === null ? "null" : JSON.stringify(n.from)}, to: ${n.to === null ? "null" : JSON.stringify(n.to)} }`;
+
+/** Appends a source's quality notes as one more key, then parses the file again to check it says what was meant. */
+function appendNotes(file: string, rel: string, notes: MessNote[]): void {
+  const before = readFileSync(file, "utf8");
+  const parsed = Bun.YAML.parse(before) as Record<string, unknown>;
+  if (Object.hasOwn(parsed, "quality_notes")) throw new SynthRefused(`${rel} already has quality_notes; the build adds them`);
+  const text = `${before.endsWith("\n") ? before : `${before}\n`}quality_notes:\n${notes.map((n) => `  - ${flow(n)}\n`).join("")}`;
+  writeFileSync(file, text);
+  const again = Bun.YAML.parse(text) as Record<string, unknown>;
+  const want = { ...parsed, quality_notes: notes.map((n) => ({ id: n.id, text: n.text, from: n.from, to: n.to })) };
+  if (JSON.stringify(again) !== JSON.stringify(want)) throw new Error(`${rel}: the quality notes did not read back as written`);
+}
+
+/**
+ * Builds a synthetic company in `dir`: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
+ * <dir>/truth/<storyline>.json and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
+ * MAX_LAKE_BYTES, or a folder that exists and is not empty. What it made is removed if it fails part-way.
+ */
+export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts: { storylines?: string; catalogue?: string; only?: string[] } = {}): SynthBuild {
+  const p = checkParams(params);
+  if (typeof p === "string") throw new SynthRefused(p);
+  const projected = projectedBytes(p);
+  if (projected > MAX_LAKE_BYTES) throw new SynthRefused(`the lake is projected at ${projected} bytes, over the limit of ${MAX_LAKE_BYTES}; take fewer days, hosts, users or less volume`);
+  const existed = existsSync(dir);
+  if (existed) {
+    if (!lstatSync(dir).isDirectory()) throw new SynthRefused(`${dir} is not a folder`);
+    if (readdirSync(dir).length > 0) throw new SynthRefused(`${dir} is not empty; a synthetic company is built only in an empty or new folder`);
+  }
+
+  const catalogue = opts.catalogue ?? SYNTH_CATALOGUE;
+  const copies = catalogueFiles(catalogue);
+  let stories: Storyline[];
+  try { stories = loadStorylines(opts.storylines ?? SYNTH_STORYLINES); } catch (e) {
+    if (e instanceof StorylineError) throw new SynthRefused(e.message);
+    throw e;
+  }
+  if (opts.only !== undefined) {
+    const known = new Set(stories.map((s) => s.id));
+    const unknown = opts.only.filter((id) => !known.has(id));
+    if (unknown.length > 0) throw new SynthRefused(`no storyline has the id ${unknown.join(", ")} (there are ${[...known].join(", ")})`);
+    const only = new Set(opts.only);
+    stories = stories.filter((s) => only.has(s.id));
+  }
+  for (const s of stories) {
+    for (const rule of s.mess) {
+      const note = DECLARED_BY[rule];
+      const said = [s.truth.summary, ...s.truth.findings.map((f) => f.claim)].some((t) => t.includes(note));
+      if (!said) throw new SynthRefused(`storyline ${s.id} leaves its rows to the mess's ${rule} rule, so its truth must name ${note}, and it does not`);
+    }
+  }
+
+  const lake = join(dir, "lake.sqlite"), root = join(dir, "root"), truth = join(dir, "truth");
+  mkdirSync(dir, { recursive: true });
+  try {
+    const company = makeCompany(p);
+    const placed = placeStorylines(stories, company);
+    const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts });
+    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...mess.transforms] });
+
+    for (const rel of copies) {
+      mkdirSync(join(root, rel, ".."), { recursive: true });
+      writeFileSync(join(root, rel), readFileSync(join(catalogue, rel)));
+    }
+    const sourceFile = new Map<string, string>();
+    for (const rel of copies) {
+      if (!/\.ya?ml$/.test(rel)) continue;
+      let m: unknown;
+      try { m = Bun.YAML.parse(readFileSync(join(root, rel), "utf8")); } catch { continue; }
+      const x = m as Record<string, unknown> | null;
+      if (x !== null && typeof x === "object" && x.kind === "source" && typeof x.id === "string") sourceFile.set(x.id, rel);
+    }
+    const bySource = new Map<string, MessNote[]>();
+    for (const n of mess.notes) bySource.set(n.source, [...(bySource.get(n.source) ?? []), n]);
+    for (const [source, notes] of [...bySource].sort((x, y) => byString(x[0], y[0]))) {
+      const rel = sourceFile.get(source);
+      if (rel === undefined) throw new SynthRefused(`the catalogue has no source ${source} to carry the note ${notes[0]!.id}`);
+      appendNotes(join(root, rel), rel, notes);
+    }
+    const registry = Registry.load([{ path: root, trusted: true, credentials: [] }]);
+    if (registry.problems.length > 0) {
+      throw new SynthRefused(`the root does not load: ${registry.problems.map((x) => `${x.path}: ${x.error}`).join("; ")}`);
+    }
+
+    mkdirSync(truth);
+    for (const pl of placed.placed) {
+      const bytes = new TextEncoder().encode(`${JSON.stringify(pl.truth, null, 2)}\n`);
+      if (readGroundTruth(bytes) === null) throw new Error(`the ground truth of ${pl.storyline.id} does not read back`);
+      writeFileSync(join(truth, `${pl.storyline.id}.json`), bytes);
+    }
+    writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes, record: mess.record }, null, 2)}\n`);
+
+    return {
+      dir, lake, root, truth, params: p, digest: built.digest,
+      storylines: placed.placed.map((x) => ({ id: x.storyline.id, title: x.storyline.title, malicious: x.storyline.malicious, case_type: x.storyline.case_type })),
+      left_out: placed.left_out,
+      tables: built.tables,
+      tasks: placed.placed.map((x) => x.truth.task),
+    };
+  } catch (e) {
+    if (existed) for (const n of readdirSync(dir)) rmSync(join(dir, n), { recursive: true, force: true });
+    else rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+}

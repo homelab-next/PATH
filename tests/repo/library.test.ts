@@ -68,3 +68,24 @@ test("no source file imports the library entry point, which re-exports them", ()
   const hits = filesUnder(SRC).filter((f) => f !== join(SRC, "index.ts") && importsOf(readFileSync(f, "utf8")).some((s) => s.startsWith(".") && resolve(dirname(f), s) === join(SRC, "index")));
   expect(hits).toEqual([]);
 });
+
+test("the package exports the synth surface, and nothing under src/synth or the connector imports the run code or the service", async () => {
+  const m = (await import("pivot")) as Record<string, unknown>;
+  for (const name of ["buildSynth", "SynthRefused", "checkParams", "readGroundTruth"]) expect(typeof m[name]).toBe("function");
+  expect(m.DEFAULT_PARAMS).toEqual({ seed: 15, start: "2026-10-01", days: 30, users: 200, hosts: 300, sites: 3, volume: 1, scale: 50000 });
+  expect(m.TINY_PARAMS).toEqual({ seed: 15, start: "2026-10-01", days: 4, users: 12, hosts: 16, sites: 2, volume: 0.05, scale: 50000 });
+  expect(m.LIKELIHOOD_TERMS).toEqual(["almost no chance", "very unlikely", "unlikely", "roughly even chance", "likely", "very likely", "almost certain"]);
+  expect(m.SYNTH_CATALOGUE).toBe(join(SRC, "..", "synth", "catalogue"));
+  expect(m.SYNTH_STORYLINES).toBe(join(SRC, "..", "synth", "storylines"));
+  const hits: string[] = [];
+  const files = [...filesUnder(join(SRC, "synth")), ...readdirSync(join(SRC, "connectors")).filter((n) => /^fakeathena.*\.ts$/.test(n)).map((n) => join(SRC, "connectors", n))];
+  expect(files.length).toBeGreaterThan(10);
+  for (const file of files) {
+    for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      if (!spec.startsWith(".")) continue;
+      const target = resolve(dirname(file), spec);
+      if (target === join(SRC, "index") || target.startsWith(join(SRC, "run")) || target.startsWith(join(SRC, "service"))) hits.push(`${file}: ${spec}`);
+    }
+  }
+  expect(hits).toEqual([]);
+});
