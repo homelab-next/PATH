@@ -1,0 +1,54 @@
+# A synthetic storyline: a user joins a group that reads a file share, then posts large bodies to one storage site over two evenings.
+# Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: insider-exfil
+title: A synthetic insider who uploaded large files to a storage site after hours
+malicious: true
+case_type: large-transfer
+span_days: 3
+start: { earliest: 0.1, latest: 0.7, hour: 9 }
+params: { body: 180000000, group: fs-finance-read }
+cast:
+  insider: { pick: user, where: { role: staff } }
+  store: { pick: external_domain, where: { kind: storage } }
+events:
+  - table: group_members
+    at: "+00:00:00"
+    row: { group_name: "{{params.group}}", user: "{{insider.account}}", added_ts: "{{event.ts}}" }
+  - table: proxy
+    at: "+1d 10:05:00"
+    repeat: { count: 8, every_s: 420, jitter_s: 60 }
+    row: { client_ip: "{{insider.ip}}", user: "{{insider.account}}", method: POST, url: "https://{{store.domain}}/upload/part-{{event.index}}", domain: "{{store.domain}}", status: 200, bytes_out: "{{params.body}}", bytes_in: 900, user_agent: "ExampleBrowser/4.2 (Examplix 12)" }
+  - table: flows
+    at: "+1d 10:05:00"
+    repeat: { count: 8, every_s: 420, jitter_s: 60 }
+    row: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", dst_port: 443, proto: tcp, bytes: "{{params.body}}", packets: 150000, action: allow }
+  - table: proxy
+    at: "+2d 10:20:00"
+    repeat: { count: 6, every_s: 480, jitter_s: 60 }
+    row: { client_ip: "{{insider.ip}}", user: "{{insider.account}}", method: POST, url: "https://{{store.domain}}/upload/part-b{{event.index}}", domain: "{{store.domain}}", status: 200, bytes_out: "{{params.body}}", bytes_in: 900, user_agent: "ExampleBrowser/4.2 (Examplix 12)" }
+  - table: flows
+    at: "+2d 10:20:00"
+    repeat: { count: 6, every_s: 480, jitter_s: 60 }
+    row: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", dst_port: 443, proto: tcp, bytes: "{{params.body}}", packets: 150000, action: allow }
+task:
+  title: Large uploads by {{insider.account}}
+  question: The proxy flagged large uploads by {{insider.account}} after hours. Where did they go, and is it the account's usual behaviour?
+  starting: [{ type: account, value: "{{insider.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: domain
+  seed_route: [account_to_groups]
+truth:
+  summary: "{{insider.account}} was added to {{params.group}}, a group that reads the finance file share, and over the next two evenings {{insider.host}} ({{insider.ip}}) posted fourteen bodies of {{params.body}} bytes each to {{store.domain}} ({{store.address}}), far above the account's usual uploads."
+  entities:
+    - { role: insider, type: account, value: "{{insider.account}}" }
+    - { role: workstation, type: host, value: "{{insider.host}}" }
+    - { role: workstation-address, type: address, value: "{{insider.ip}}" }
+    - { role: storage, type: domain, value: "{{store.domain}}" }
+    - { role: storage-address, type: address, value: "{{store.address}}" }
+  findings:
+    - { claim: "{{insider.account}} was added to {{params.group}} the day before the uploads began", likelihood: almost certain, confidence: high }
+    - { claim: "{{insider.ip}} posted fourteen bodies of {{params.body}} bytes to {{store.domain}} over two evenings, after working hours", likelihood: almost certain, confidence: high }
+    - { claim: "Flows from {{insider.ip}} to {{store.address}} carried the same number of bytes as the posts", likelihood: very likely, confidence: high }
+    - { claim: "The bytes {{insider.account}} posted to {{store.domain}} are more than a hundred times the account's daily median", likelihood: very likely, confidence: moderate }
+    - { claim: "{{insider.account}} copied files it could newly read to a storage site outside the company", likelihood: likely, confidence: moderate }

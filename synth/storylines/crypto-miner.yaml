@@ -1,0 +1,50 @@
+# A synthetic storyline: a server with an open critical finding starts a coin miner that talks to its pool for hours.
+# Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: crypto-miner
+title: A synthetic coin miner on a vulnerable server
+malicious: true
+case_type: suspicious-process
+span_days: 2
+start: { earliest: 0.2, latest: 0.8, hour: 1 }
+params: { cve: CVE-2099-0451 }
+cast:
+  srv: { pick: host, where: { role: server } }
+  pool: { pick: external_domain, where: { kind: unknown } }
+  miner: { pick: sha256 }
+events:
+  - table: vuln_findings
+    at: "+00:00:00"
+    row: { host: "{{srv.name}}", ip: "{{srv.ip}}", cve: "{{params.cve}}", severity: critical, product: Placeholder Agent 5, status: open }
+  - table: process_start
+    at: "+1d 01:00:00"
+    row: { host: "{{srv.name}}", user: daemon, process: kworkerx, command_line: "/tmp/.cache/kworkerx -o {{pool.domain}}:3333 --fallback {{pool.address}}:3333", parent: placeholder-agent, sha256: "{{miner.value}}", pid: 31337 }
+  - table: dns
+    at: "+1d 01:00:04"
+    row: { client_ip: "{{srv.ip}}", query: "{{pool.domain}}", qtype: A, answer: "{{pool.address}}" }
+  - table: flows
+    at: "+1d 01:00:06"
+    row: { src_ip: "{{srv.ip}}", dst_ip: "{{pool.address}}", dst_port: 3333, proto: tcp, bytes: 96000000, packets: 820000, action: allow }
+  - table: reputation
+    at: "+1d 02:00:00"
+    row: { indicator: "{{pool.domain}}", kind: domain, verdict: malicious, first_seen: "{{event.ts}}", feed: demo-threatlist }
+task:
+  title: High CPU on {{srv.name}}
+  question: Monitoring says {{srv.name}} has run at full CPU since the night. What is running on it, and why?
+  starting: [{ type: host, value: "{{srv.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: hash
+  seed_route: [host_to_vulns]
+truth:
+  summary: "{{srv.name}} ({{srv.ip}}) had an open critical finding, {{params.cve}}, in Placeholder Agent 5; a day later that agent started kworkerx ({{miner.value}}), which named the mining pool {{pool.domain}} in its command line, resolved it to {{pool.address}} and held one long flow to it on port 3333. A feed calls {{pool.domain}} malicious."
+  entities:
+    - { role: server, type: host, value: "{{srv.name}}" }
+    - { role: server-address, type: address, value: "{{srv.ip}}" }
+    - { role: miner, type: hash, value: "{{miner.value}}" }
+    - { role: pool, type: domain, value: "{{pool.domain}}" }
+    - { role: pool-address, type: address, value: "{{pool.address}}" }
+  findings:
+    - { claim: "{{srv.name}} had an open critical finding, {{params.cve}}, before the miner started", likelihood: almost certain, confidence: high }
+    - { claim: "kworkerx ({{miner.value}}) on {{srv.name}} is a coin miner pointed at {{pool.domain}}", likelihood: very likely, confidence: high }
+    - { claim: "{{srv.ip}} resolved {{pool.domain}} to {{pool.address}} and held one long flow to it on port 3333", likelihood: almost certain, confidence: high }
+    - { claim: "The miner on {{srv.name}} came in through {{params.cve}} in Placeholder Agent 5, its parent process", likelihood: likely, confidence: moderate }

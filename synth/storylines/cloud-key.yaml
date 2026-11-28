@@ -1,0 +1,53 @@
+# A synthetic storyline: a service account's key, committed on a workstation, is used days later from an outside address.
+# Every name and address in it is drawn from the invented company when the lake is built; s.deploy is the company's deploy account.
+kind: storyline
+id: cloud-key
+title: A synthetic leaked cloud key used from outside
+malicious: true
+case_type: cloud-activity
+span_days: 3
+start: { earliest: 0.1, latest: 0.7, hour: 10 }
+params: { account: s.deploy }
+cast:
+  dev: { pick: user, where: { role: staff } }
+  attacker: { pick: external_address, where: { kind: unknown } }
+  vcs: { pick: sha256 }
+events:
+  - table: process_start
+    at: "+00:00:00"
+    row: { host: "{{dev.host}}", user: "{{dev.account}}", process: vcs.exe, command_line: 'vcs.exe commit -a -m "deploy: add {{params.account}} key to config\deploy.env"', parent: shell.exe, sha256: "{{vcs.value}}", pid: 6021 }
+  - table: cloud_audit
+    at: "+00:03:00"
+    row: { principal: "{{params.account}}", action: GetCallerIdentity, resource: account/self, src_ip: "{{dev.ip}}", user_agent: "example-cloud-cli/2.4", outcome: success }
+  - table: cloud_audit
+    at: "+2d 03:10:00"
+    repeat: { count: 3, every_s: 40, jitter_s: 10 }
+    row: { principal: "{{params.account}}", action: ListBuckets, resource: "bucket/", src_ip: "{{attacker.address}}", user_agent: "SampleSDK/1.9", outcome: success }
+  - table: cloud_audit
+    at: "+2d 03:14:00"
+    row: { principal: "{{params.account}}", action: CreateAccessKey, resource: "user/{{params.account}}", src_ip: "{{attacker.address}}", user_agent: "SampleSDK/1.9", outcome: success }
+  - table: cloud_audit
+    at: "+2d 03:20:00"
+    repeat: { count: 5, every_s: 60, jitter_s: 15 }
+    row: { principal: "{{params.account}}", action: GetObject, resource: "bucket/finance-reports/ledger-{{event.index}}.xlsx", src_ip: "{{attacker.address}}", user_agent: "SampleSDK/1.9", outcome: success }
+task:
+  title: Cloud calls by {{params.account}} from an outside address
+  question: The cloud audit shows {{params.account}} listing buckets and making a key from an address it does not use. How did that happen, and what was read?
+  starting: [{ type: account, value: "{{params.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [account_to_groups]
+truth:
+  summary: "{{dev.account}} committed {{params.account}}'s key on {{dev.host}} ({{dev.ip}}) with vcs.exe and tried it once from there; two days later {{attacker.address}}, an outside address {{params.account}} had never used, listed buckets, made a new access key and read five files of finance-reports with it."
+  entities:
+    - { role: service-account, type: account, value: "{{params.account}}" }
+    - { role: attacker, type: address, value: "{{attacker.address}}" }
+    - { role: developer, type: account, value: "{{dev.account}}" }
+    - { role: workstation, type: host, value: "{{dev.host}}" }
+    - { role: workstation-address, type: address, value: "{{dev.ip}}" }
+    - { role: commit-tool, type: hash, value: "{{vcs.value}}" }
+  findings:
+    - { claim: "{{params.account}} made cloud calls from {{attacker.address}}, an address it had not used before", likelihood: almost certain, confidence: high }
+    - { claim: "From {{attacker.address}}, {{params.account}} listed buckets, made a new access key and read five objects of finance-reports", likelihood: almost certain, confidence: high }
+    - { claim: "{{params.account}}'s key was typed into a commit on {{dev.host}} by {{dev.account}} two days earlier, and used once from {{dev.ip}}", likelihood: very likely, confidence: moderate }
+    - { claim: "The key used from {{attacker.address}} leaked from that commit", likelihood: likely, confidence: low }

@@ -1,0 +1,72 @@
+# A synthetic storyline: a phishing mail whose attachment runs on a workstation, beacons out and moves to two more hosts.
+# Every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: phish-chain
+title: A synthetic phishing chain, from a mailed attachment to two more hosts
+malicious: true
+case_type: suspicious-process
+span_days: 2
+start: { earliest: 0.1, latest: 0.6, hour: 8 }
+cast:
+  ws: { pick: host, where: { role: workstation } }
+  sender: { pick: external_domain }
+  lure: { pick: external_domain }
+  c2: { pick: external_address, where: { kind: unknown } }
+  attachment: { pick: sha256 }
+  script: { pick: sha256 }
+  credtool: { pick: sha256 }
+  stager: { pick: sha256 }
+  first: { pick: host, distinct_from: [ws] }
+  second: { pick: host, distinct_from: [ws, first] }
+events:
+  - table: email
+    at: "+00:00:00"
+    row: { sender: "billing@{{sender.domain}}", recipient: "{{ws.owner}}@corp.example", subject: "Overdue invoice 0425", url: "https://{{lure.domain}}/invoice/view", attachment_name: invoice-0425.docm, attachment_sha256: "{{attachment.value}}", verdict: delivered }
+  - table: process_start
+    at: "+00:14:00"
+    row: { host: "{{ws.name}}", user: "{{ws.owner}}", process: invoice-0425.docm, command_line: 'C:\Programs\ExampleOffice\writer.exe /n invoice-0425.docm', parent: writer.exe, sha256: "{{attachment.value}}", pid: 7310 }
+  - table: process_start
+    at: "+00:14:20"
+    row: { host: "{{ws.name}}", user: "{{ws.owner}}", process: scripthost.exe, command_line: 'scripthost.exe //B C:\Temp\upd.js', parent: invoice-0425.docm, sha256: "{{script.value}}", pid: 7342 }
+  - table: flows
+    at: "+00:20:00"
+    repeat: { count: 36, every_s: 600 }
+    row: { src_ip: "{{ws.ip}}", dst_ip: "{{c2.address}}", dst_port: 443, proto: tcp, bytes: 1840, packets: 6, action: allow }
+  - table: process_start
+    at: "+04:10:00"
+    row: { host: "{{ws.name}}", user: "{{ws.owner}}", process: credsnatch.exe, command_line: 'C:\Temp\credsnatch.exe --dump --out C:\Temp\c.bin', parent: scripthost.exe, sha256: "{{credtool.value}}", pid: 8120 }
+  - table: signins
+    at: "+05:00:00"
+    row: { user: "{{ws.owner}}", src_ip: "{{ws.ip}}", user_agent: "example-remote/2.0", mfa: not_required, outcome: success, country: Exampleland, city: "", app: "{{first.name}}" }
+  - table: process_start
+    at: "+05:02:00"
+    row: { host: "{{first.name}}", user: "{{ws.owner}}", process: stager.exe, command_line: 'C:\Temp\stager.exe --collect', parent: remote-exec.exe, sha256: "{{stager.value}}", pid: 4410 }
+  - table: signins
+    at: "+05:40:00"
+    row: { user: "{{ws.owner}}", src_ip: "{{ws.ip}}", user_agent: "example-remote/2.0", mfa: not_required, outcome: success, country: Exampleland, city: "", app: "{{second.name}}" }
+  - table: process_start
+    at: "+05:42:00"
+    row: { host: "{{second.name}}", user: "{{ws.owner}}", process: stager.exe, command_line: 'C:\Temp\stager.exe --collect', parent: remote-exec.exe, sha256: "{{stager.value}}", pid: 5120 }
+task:
+  title: An office document started a script host on {{ws.name}}
+  question: The endpoint agent saw writer.exe start a script host on {{ws.name}}. What started it, and did anything follow?
+  starting: [{ type: host, value: "{{ws.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: host
+  seed_route: [host_to_asset]
+truth:
+  summary: "{{ws.owner}} opened a mailed attachment ({{attachment.value}}) on {{ws.name}}; it started a script host, the workstation then called {{c2.address}} every ten minutes, a credential tool ({{credtool.value}}) ran, and {{ws.owner}}'s account signed in to {{first.name}} and {{second.name}} from {{ws.ip}} and ran a stager on each."
+  entities:
+    - { role: workstation, type: host, value: "{{ws.name}}" }
+    - { role: workstation-address, type: address, value: "{{ws.ip}}" }
+    - { role: victim, type: account, value: "{{ws.owner}}" }
+    - { role: attachment, type: hash, value: "{{attachment.value}}" }
+    - { role: beacon, type: address, value: "{{c2.address}}" }
+    - { role: credential-tool, type: hash, value: "{{credtool.value}}" }
+    - { role: second-host, type: host, value: "{{first.name}}" }
+    - { role: third-host, type: host, value: "{{second.name}}" }
+  findings:
+    - { claim: "The attachment {{attachment.value}} mailed to {{ws.owner}} ran on {{ws.name}} under writer.exe and started scripthost.exe", likelihood: almost certain, confidence: high }
+    - { claim: "{{ws.ip}} connected to {{c2.address}} on port 443 every ten minutes after the script host started, a beacon", likelihood: very likely, confidence: high }
+    - { claim: "A credential tool, {{credtool.value}}, ran on {{ws.name}} about four hours after the attachment", likelihood: very likely, confidence: moderate }
+    - { claim: "{{ws.owner}}'s account signed in from {{ws.ip}} to {{first.name}} and {{second.name}}, and the same stager ran on each", likelihood: likely, confidence: moderate }
