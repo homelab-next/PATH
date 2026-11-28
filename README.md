@@ -79,6 +79,33 @@ bun run pivot verify
 
 `run` and `follow` open the same log file as the service, which has one writer. While the service runs they are refused with `the log is in use by another process (stop the service, or call its run endpoint)`. `run` also takes `--budget <n>` for a lookup that costs something, up to the ceiling in `run.budgets`.
 
+## A synthetic company
+
+The sample is a few tables; a synthetic company is a lake big enough to investigate in. A generator writes a fake company of a few hundred people and hosts over a month (people, workstations, servers, sites, guest WiFi, outside services), the background noise of thirteen log sources, the real-world mess such logs have, and nine storylines placed into the noise, each with a known answer. Everything in it is invented: its people, hosts, vendors and domains (`*.example`), and its internal addresses, which are computed and never written out.
+
+```sh
+bun run synth <synth>                       # the default company: 30 days, 200 people, 300 hosts, 3 sites
+bun run synth <synth> --days 4 --users 12 --hosts 16 --sites 2 --volume 0.05   # a tiny one, as the tests build
+```
+
+`<synth>` must be empty or new. The build writes three things into it and nowhere else:
+
+- `<synth>/lake.sqlite`: the lake, one SQLite file whose `_lake_meta` says `kind = pivot-synthetic-lake`, `format = 1`, the parameters and a content digest. The same parameters give the same bytes. A build projected over 2 GB is refused before a file is made.
+- `<synth>/root/`: a root over the lake: thirteen sources on the `fakeathena` connector, the pivots between them, field notes on every column, four inventories, and the mess's declared quality notes. Load it as a trusted root (a `fakeathena` source is accepted only from one).
+- `<synth>/truth/`: one ground-truth file per storyline placed (`<storyline>.json`: the task an analyst is given, the summary, the entities and the expected findings) and `mess.json` (everything the mess did, declared or not). **The ground truth is never in the lake or the root**; nothing a query can reach holds it.
+
+The thirteen sources (id: table): `signins`: `signins`, `groups`: `group_members`, `process`: `process_start`, `dns`: `dns`, `proxy`: `proxy`, `flows`: `flows`, `dhcp`: `dhcp_leases`, `wifi`: `wifi_events`, `email`: `email`, `cloud`: `cloud_audit`, `vulns`: `vuln_findings`, `assets`: `assets`, `reputation`: `reputation`.
+
+The nine storylines, five malicious and four benign look-alikes: `password-spray`, `phish-chain`, `insider-exfil`, `crypto-miner`, `cloud-key` (malicious); `vpn-travel`, `it-admin`, `backup-job`, `smart-tv` (benign). Each is a YAML manifest under `synth/storylines/`; a new one needs no code.
+
+**What the connector bills.** `fakeathena` is billed as a scanning lake is: by the simulated bytes a statement reads, at 5 USD a terabyte (10^12 bytes), at least 10 MB a query, rounded once to a millionth of a dollar. Only the days the request's window touches are read, and only the share of the table's columns the statement names (`select *` reads them all). Seven sources are costly (`signins`, `process`, `dns`, `proxy`, `flows`, `email`, `cloud`), five are free (`groups`, `dhcp`, `wifi`, `vulns`, `assets`) and `reputation` costs 0.002 USD a lookup. An estimate is a query of its own (`EXPLAIN (TYPE IO, FORMAT JSON) ...`), recorded in the log and answered from the lake's partition list without running anything. Every stored result says what it scanned. The lake speaks SQLite's SQL; nothing is translated. To run costly pivots, give the service a ceiling in dollars:
+
+```yaml
+run:
+  enabled: true
+  budgets: { USD: 5 }
+```
+
 ## Configuration
 
 One YAML file. It is `--config <path>`, else `$PIVOT_CONFIG`, else `~/.config/pivot/config.yaml`, else the defaults below. A key that is not listed is refused by name. A relative path is relative to the file; `~` is the home folder.
@@ -215,7 +242,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.2.0"`.
+Planning and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.3.0"`.
 
 ## Licence
 

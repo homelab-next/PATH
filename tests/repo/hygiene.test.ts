@@ -58,6 +58,15 @@ inCheckout("no address in the repository is outside loopback and the documentati
   expect(hits).toEqual([]);
 });
 
+inCheckout("no file under synth/ or src/synth/ writes out an address of the fake company: internal addresses are computed", () => {
+  const why = "the fake company's internal addresses are computed in code ([10, site, net, n].join(\".\")), never written out; a test reads one from the company model or a ground-truth record";
+  const files = textFiles().filter((f) => f.path.startsWith("synth/") || f.path.startsWith("src/synth/"));
+  expect(files.length).toBeGreaterThan(20);
+  const hits: string[] = [];
+  for (const f of files) f.lines.forEach((line, i) => { if (addressHit(line)) hits.push(`${f.path}:${i + 1}`); });
+  expect({ why, hits }).toEqual({ why, hits: [] });
+});
+
 test.skipIf(!IN_CHECKOUT || !process.env.PIVOT_PRIVATE_TERMS)("no private term is in the repository", () => {
   const terms = readFileSync(process.env.PIVOT_PRIVATE_TERMS!, "utf8").split("\n").map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith("#"));
   terms.forEach((t, n) => { if (t.length < 4) throw new Error(`private term #${n + 1} is under 4 characters`); });

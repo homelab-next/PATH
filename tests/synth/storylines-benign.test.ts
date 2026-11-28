@@ -245,8 +245,8 @@ test("vpn-travel: every sign-in from the travel address passed MFA, on three day
 });
 
 const nine = [...BENIGN, ...MALICIOUS].map((id) => join(STORYLINES, `${id}.yaml`));
-test.skipIf(!nine.every((f) => existsSync(f)))("with all nine storylines in one tiny build, no two share a cast member and all nine are placed", () => {
-  // Skipped until Task 8's five files are there; Task 11 runs it unskipped.
+test("with all nine storylines in one tiny build, no two share a cast member and all nine are placed", () => {
+  expect(nine.filter((f) => !existsSync(f))).toEqual([]);
   const all = loadStorylines(STORYLINES).filter((s) => BENIGN.includes(s.id) || MALICIOUS.includes(s.id));
   expect(all.length).toBe(9);
   const r = placeStorylines(all, makeCompany(TINY_PARAMS));
