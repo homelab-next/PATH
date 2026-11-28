@@ -23,7 +23,16 @@ export interface LoadedManifest {
   kind: string; id: string; title: string; hash: string; root: string; path: string; dir: string;
   body: Record<string, Json>; text: string | null;
 }
-export interface QualityNote { id: string; text: string; from: string | null; to: string | null }
+/** The kinds of defect a quality note may declare. */
+export const QUALITY_KINDS = ["gap", "duplicate", "coverage", "skew", "partial"] as const;
+export type QualityKind = (typeof QUALITY_KINDS)[number];
+/** The units a quality note's amount may be in. */
+export const QUALITY_UNITS = ["hours", "minutes"] as const;
+/**
+ * A source's quality note. `kind` (what defect it declares) and `amount` with `unit` (how much, a whole number) are present only when
+ * the manifest states them, so a note that states none is what it was before they existed.
+ */
+export interface QualityNote { id: string; text: string; from: string | null; to: string | null; kind?: QualityKind; amount?: number; unit?: (typeof QUALITY_UNITS)[number] }
 /** A rule that pulls one typed value out of a field's text: the first match of `pattern`, its one capture group, trimmed. */
 export interface ExtractRule { id: string; type: string; pattern: string }
 /**
@@ -116,6 +125,11 @@ export interface PivotManifest {
   /** The pivot's time columns, if it declares them. */
   times: PivotTimes | null;
   /**
+   * Present (and true) only for a profile pivot: an aggregate over its source's one table, from and to the type `source`, that yields
+   * nothing and is never offered as a route. The registry checks its shape when it loads.
+   */
+  profile?: true;
+  /**
    * Notes on the pivot's result columns, by name: its own `columns`, and what it inherits from the source column it selects by the same
    * name (the registry fills that in). Absent when no column has any.
    */
@@ -169,7 +183,10 @@ export const SOURCE_SCHEMA: Schema = {
       type: "array",
       items: {
         type: "object", additionalProperties: false, required: ["id", "text"],
-        properties: { id: name, text: str, from: nullableStr, to: nullableStr },
+        properties: {
+          id: name, text: str, from: nullableStr, to: nullableStr,
+          kind: { type: "string", enum: [...QUALITY_KINDS] }, amount: { type: "integer", minimum: 0 }, unit: { type: "string", enum: [...QUALITY_UNITS] },
+        },
       },
     },
     tables: {
@@ -209,7 +226,7 @@ export const TYPES_SCHEMA: Schema = {
     kind: { const: "types" },
     types: {
       type: "array",
-      items: { type: "object", additionalProperties: false, required: ["id", "pattern"], properties: { id: name, title: name, pattern: str } },
+      items: { type: "object", additionalProperties: false, required: ["id", "pattern"], properties: { id: name, title: name, pattern: str, recognise: { type: "boolean" } } },
     },
   },
 };
@@ -227,6 +244,7 @@ export const PIVOTS_SCHEMA: Schema = {
         properties: {
           id: name, title: name, from: name, to: name, source: name, query: name, answers: line200,
           needs_window: { type: "boolean" },
+          profile: { const: true },
           weight: { type: ["number", "null"], minimum: 0 },
           empty_means: { type: "string", enum: [...EMPTY_MEANS] },
           yields: { type: "object", additionalProperties: str },
@@ -332,7 +350,7 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
     purpose: clean(b.purpose ?? "", "purpose"),
     answers: (b.answers ?? []).map((a: string) => clean(a, "answers")),
     quality: b.quality ?? "",
-    quality_notes: (b.quality_notes ?? []).map((n: any): QualityNote => ({ id: n.id, text: n.text, from: n.from ?? null, to: n.to ?? null })),
+    quality_notes: (b.quality_notes ?? []).map((n: any): QualityNote => toNote(who, n)),
     tables: (b.tables ?? []).map((t: any): TableManifest => ({
       name: t.name, about: clean(t.about ?? "", `about of table "${t.name}"`), time_column: t.time_column ?? null, guarded: t.guarded ?? false, large_columns: t.large_columns ?? [],
       file: t.file ?? null, format: t.format ?? null,
@@ -346,13 +364,28 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
   };
 }
 
+/** A validated quality note with its defaults; the kind, amount and unit only when stated. An amount and a unit go together, under a kind. */
+function toNote(who: string, n: any): QualityNote {
+  const note: QualityNote = { id: n.id, text: n.text, from: n.from ?? null, to: n.to ?? null };
+  if ((n.amount === undefined) !== (n.unit === undefined)) throw new ManifestError(`${who}: quality note "${n.id}": an amount and a unit go together`);
+  if (n.amount !== undefined && n.kind === undefined) throw new ManifestError(`${who}: quality note "${n.id}": an amount needs a kind`);
+  if (n.kind !== undefined) note.kind = n.kind;
+  if (n.amount !== undefined) {
+    note.amount = n.amount;
+    note.unit = n.unit;
+  }
+  return note;
+}
+
 /** What a query by this pivot weighs: the pivot's own weight if it sets one, else its source's. Zero is free. */
 export function pivotWeight(pivot: Pick<PivotManifest, "weight">, source: Pick<SourceManifest, "cost">): number {
   return pivot.weight ?? source.cost.weight;
 }
 
 export function toType(item: Record<string, Json>): ObservableType {
-  return { id: item.id as string, title: (item.title as string | undefined) ?? (item.id as string), pattern: item.pattern as string };
+  const t: ObservableType = { id: item.id as string, title: (item.title as string | undefined) ?? (item.id as string), pattern: item.pattern as string };
+  if (item.recognise === false) t.recognise = false;
+  return t;
 }
 
 /**
@@ -366,6 +399,7 @@ export function toPivot(item: Record<string, Json>, hash: string): PivotManifest
     answers: pivotAnswers(i.id, i.answers),
     needs_window: i.needs_window ?? false, weight: i.weight ?? null, empty_means: i.empty_means ?? "not-seen", yields: i.yields ?? {},
     inventory: i.inventory ?? null, times: toTimes(i.id, i.times),
+    ...(i.profile === true ? { profile: true as const } : {}),
     ...(i.columns === undefined || Object.keys(i.columns).length === 0 ? {} : { columns: ownNotes(i.id, i.columns) }),
   };
 }

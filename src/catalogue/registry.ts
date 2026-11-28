@@ -10,12 +10,12 @@ import type { LoadedManifest, PivotManifest, SourceManifest } from "./manifests"
 import { compileType, MAX_VALUE_LENGTH, PATTERN_PROBE_LIMIT_MS, probePattern } from "./observables";
 import type { ObservableType } from "./observables";
 import { toInventory } from "./inventories";
-import { escapeRe } from "../guard/sqlguard";
+import { escapeRe, stripForAnalysis, tablePattern } from "../guard/sqlguard";
 import type { InventoryManifest } from "./inventories";
 import { fromText, toPlaybook } from "./playbooks";
 import type { PlaybookManifest } from "./playbooks";
 
-export type { ColumnNotes, ExtractRule, FieldManifest, LoadedManifest, PivotManifest, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./manifests";
+export type { ColumnNotes, ExtractRule, FieldManifest, LoadedManifest, PivotManifest, QualityKind, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./manifests";
 export type { ObservableType } from "./observables";
 export type { PlaybookManifest } from "./playbooks";
 export type { InventoryManifest } from "./inventories";
@@ -392,7 +392,8 @@ export class Registry {
       }
       else if (missingType !== undefined) reject("pivot", p.id, `pivot "${p.id}": type "${missingType}" is not a known observable type`);
       else if (rule !== undefined) reject("pivot", p.id, `pivot "${p.id}": column "${rule.column}": rule "${rule.r.id}" extracts "${rule.r.type}", which is not a known observable type`);
-      else if (!Object.values(p.yields).includes(p.to)) reject("pivot", p.id, `pivot "${p.id}": yields maps no column to its target type "${p.to}"`);
+      else if (p.profile === true && this.profileProblem(p) !== null) reject("pivot", p.id, this.profileProblem(p)!);
+      else if (p.profile !== true && !Object.values(p.yields).includes(p.to)) reject("pivot", p.id, `pivot "${p.id}": yields maps no column to its target type "${p.to}"`);
       else {
         const times = this.timesProblem(p);
         if (times !== null) reject("pivot", p.id, times);
@@ -407,6 +408,32 @@ export class Registry {
       }
     }
     this.crossCheckPlaybooks();
+  }
+
+  /**
+   * A profile pivot's shape: from and to `source`, yielding nothing and naming no inventory; its query names exactly one table, its own
+   * source's, and no other source's, and holds a group by; on a table with a time column it needs the window. A check over the query's
+   * text (comments and literals removed), not a parser: the guard still checks every rendered query.
+   */
+  private profileProblem(p: PivotManifest): string | null {
+    const who = `pivot "${p.id}": a profile pivot`;
+    if (p.from !== "source" || p.to !== "source") return `${who} goes from source to source`;
+    if (Object.keys(p.yields).length > 0) return `${who} yields nothing`;
+    if (p.inventory !== null) return `${who} names no inventory`;
+    const source = this.sourceById.get(p.source)!;
+    if (source.connector === "http") return `${who} reads a table, and source ${source.id} is an http source`;
+    const text = stripForAnalysis(p.query);
+    const own = source.tables.filter((t) => tablePattern(t.name).test(text));
+    const ownNames = new Set(source.tables.map((t) => t.name.toLowerCase()));
+    for (const other of this.sources()) {
+      if (other.id === source.id) continue;
+      const named = other.tables.find((t) => !ownNames.has(t.name.toLowerCase()) && tablePattern(t.name).test(text));
+      if (named !== undefined) return `${who} reads only its own source's table, and it names ${named.name}, a table of source ${other.id}`;
+    }
+    if (own.length !== 1) return `${who} names exactly one table of its source ${source.id}, and it names ${own.length === 0 ? "none" : own.map((t) => t.name).join(", ")}`;
+    if (!/\bgroup\s+by\b/.test(text)) return `${who} aggregates, so its query needs a group by`;
+    if (own[0]!.time_column !== null && !p.needs_window) return `${who} on table ${own[0]!.name}, which has a time column, needs needs_window: true`;
+    return null;
   }
 
   /**

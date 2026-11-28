@@ -13,3 +13,5 @@ types:
   - { id: access_point, title: Access point, pattern: 'ap-[a-z]-\d{2}' }
   - { id: vendor, title: Vendor, pattern: '[A-Z][A-Za-z0-9 .&-]{1,40}' }
   - { id: verdict, title: Reputation verdict, pattern: '(?:benign|suspicious|malicious|unknown)' }
+  # A source of the catalogue, by its id: what a profile pivot starts from. Never recognised in a question or a cell, since most words match it.
+  - { id: source, title: Source, pattern: '[a-z][a-z0-9_-]{1,40}', recognise: false }

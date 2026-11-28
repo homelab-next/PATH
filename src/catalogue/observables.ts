@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Json } from "../base/canonical";
 
-export interface ObservableType { id: string; title: string; pattern: string }
+/** An observable type. `recognise: false` (present only when stated) keeps a value from ever being recognised as one: it still matches. */
+export interface ObservableType { id: string; title: string; pattern: string; recognise?: false }
 
 /** Longest string tested against a type; anything longer matches no type. */
 export const MAX_VALUE_LENGTH = 512;
@@ -133,16 +134,16 @@ export function probePattern(pattern: string, limitMs = PATTERN_PROBE_LIMIT_MS):
 }
 
 export class Observables {
-  private readonly compiled: { id: string; re: RegExp }[];
+  private readonly compiled: { id: string; re: RegExp; recognise: boolean }[];
 
   constructor(types: ObservableType[]) {
-    this.compiled = types.map(t => ({ id: t.id, re: compileType(t.pattern) }));
+    this.compiled = types.map(t => ({ id: t.id, re: compileType(t.pattern), recognise: t.recognise !== false }));
   }
 
   /** The id of the first type whose pattern matches the whole value, or null. Only strings can match. */
   recognise(value: unknown): string | null {
     if (typeof value !== "string" || value.length > MAX_VALUE_LENGTH) return null;
-    for (const t of this.compiled) if (t.re.test(value)) return t.id;
+    for (const t of this.compiled) if (t.recognise && t.re.test(value)) return t.id;
     return null;
   }
 

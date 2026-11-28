@@ -3,6 +3,7 @@ import type { Json } from "../base/canonical";
 import type { Observables } from "../catalogue/observables";
 import type { PivotManifest } from "../catalogue/registry";
 import type { Bound } from "../connectors";
+import { placeholders } from "../connectors/placeholders";
 import type { Observable } from "../types";
 
 export class PivotError extends Error {
@@ -12,9 +13,13 @@ export class PivotError extends Error {
   }
 }
 
-/** The pivot's query template with the value to bind. Throws PivotError unless the value is of the pivot's `from` type. */
+/**
+ * The pivot's query template with the value to bind. Throws PivotError unless the value is of the pivot's `from` type. A profile pivot
+ * whose query has no {value} binds nothing: the value (its source's id) only says which source it profiles.
+ */
 export function bindPivot(pivot: PivotManifest, value: string, observables: Observables): { text: string; bound: Bound } {
   if (!observables.matches(pivot.from, value)) throw new PivotError(`pivot ${pivot.id} takes a ${pivot.from}; the value given is not one`);
+  if (pivot.profile === true && !placeholders(pivot.query).includes("value")) return { text: pivot.query, bound: {} };
   return { text: pivot.query, bound: { value } };
 }
 

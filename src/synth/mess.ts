@@ -4,13 +4,15 @@
 // the analyst to find. Every choice is drawn from stream(seed, "mess:<rule>"), so the mess is a pure function of the
 // company; what each rule did is in `record`, for the build's mess.json.
 import { canonical, type Json } from "../base/canonical";
+import type { QualityKind } from "../catalogue/manifests";
 import type { Company, Host } from "./company";
 import type { DayTransform } from "./lake";
 import { dayStart, iso } from "./params";
 import { stream } from "./rng";
 import type { Row, TableSpec } from "./tables";
 
-export interface MessNote { source: string; id: string; text: string; from: string | null; to: string | null }
+/** A quality note the mess declares on a source: its kind of defect, and for the skew how much (the build writes them into the root). */
+export interface MessNote { source: string; id: string; text: string; from: string | null; to: string | null; kind: QualityKind; amount?: number; unit?: "hours" | "minutes" }
 export interface MessRecord { rule: string; declared: boolean; table: string; detail: Record<string, Json> }
 export interface Mess { transforms: DayTransform[]; notes: MessNote[]; record: MessRecord[] }
 /** The rules that take rows away. A storyline's rows are kept from each unless its manifest names the rule under `mess:`. */
@@ -68,7 +70,7 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
     const fromMs = dayStart(p, day) + r.int(7, 13) * HOUR;
     const from = iso(fromMs), to = iso(fromMs + 6 * HOUR);
     const id = "proxy-gap";
-    notes.push({ source: "proxy", id, text: "No proxy log was kept between the two times: an empty answer there is a gap, not an absence.", from, to });
+    notes.push({ source: "proxy", id, text: "No proxy log was kept between the two times: an empty answer there is a gap, not an absence.", from, to, kind: "gap" });
     const detail: Record<string, Json> = { note: id, from, to };
     const count = counter(detail, "removed");
     record.push({ rule: "gap", declared: true, table: "proxy", detail });
@@ -87,7 +89,7 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
   {
     const site = company.sites[company.sites.length - 1]!.id;
     const id = "flows-site-coverage";
-    notes.push({ source: "flows", id, text: `No flow log is collected at ${site}: an empty answer for its hosts is a gap, not an absence.`, from: null, to: null });
+    notes.push({ source: "flows", id, text: `No flow log is collected at ${site}: an empty answer for its hosts is a gap, not an absence.`, from: null, to: null, kind: "coverage" });
     const detail: Record<string, Json> = { note: id, site };
     const count = counter(detail, "removed");
     record.push({ rule: "coverage", declared: true, table: "flows", detail });
@@ -105,7 +107,7 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
   // skew: the WiFi controllers' clocks run seven minutes fast.
   {
     const id = "wifi-clock-skew";
-    notes.push({ source: "wifi", id, text: "The WiFi controllers' clocks run seven minutes fast: take seven minutes off a WiFi time before lining it up with another source.", from: null, to: null });
+    notes.push({ source: "wifi", id, text: "The WiFi controllers' clocks run seven minutes fast: take seven minutes off a WiFi time before lining it up with another source.", from: null, to: null, kind: "skew", amount: SKEW_MS / MINUTE, unit: "minutes" });
     const detail: Record<string, Json> = { note: id, minutes: SKEW_MS / MINUTE };
     const count = counter(detail, "shifted");
     record.push({ rule: "skew", declared: true, table: "wifi_events", detail });
@@ -243,7 +245,7 @@ export function makeMess(company: Company, opts: MessOptions = {}): Mess {
     const fromMs = dayStart(p, day) + r.int(8, 16) * HOUR;
     const from = iso(fromMs), to = iso(fromMs + 4 * HOUR);
     const id = "dns-duplicates";
-    notes.push({ source: "dns", id, text: "Every DNS row between the two times was written twice: count distinct rows there, not rows.", from, to });
+    notes.push({ source: "dns", id, text: "Every DNS row between the two times was written twice: count distinct rows there, not rows.", from, to, kind: "duplicate" });
     const detail: Record<string, Json> = { note: id, from, to };
     const count = counter(detail, "doubled");
     record.push({ rule: "duplicate", declared: true, table: "dns", detail });

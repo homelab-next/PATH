@@ -2,7 +2,7 @@
 // The mess: seven kinds of real-world untidiness laid over the synthetic lake, four declared as quality notes.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonical, type Json } from "../../src/base/canonical";
@@ -302,4 +302,42 @@ test("the renamed host and the device with the randomised MAC are never a host a
   expect([...placed.hosts].every((h) => company.hosts.some((x) => x.name === h))).toBe(true);
   // with no hosts given, the mess is what it was
   expect(canonical(detail(makeMess(company, { hosts: new Set() }), "rename"))).toBe(canonical(detail(plainMess, "rename")));
+});
+
+test("the four notes say what kind of defect they declare, and the skew by how much; their text is as it was", () => {
+  const kinds = Object.fromEntries(mess.notes.map((n) => [n.id, { kind: n.kind, amount: n.amount, unit: n.unit }]));
+  expect(kinds).toEqual({
+    "proxy-gap": { kind: "gap", amount: undefined, unit: undefined },
+    "dns-duplicates": { kind: "duplicate", amount: undefined, unit: undefined },
+    "flows-site-coverage": { kind: "coverage", amount: undefined, unit: undefined },
+    "wifi-clock-skew": { kind: "skew", amount: 7, unit: "minutes" },
+  });
+  // a note states only the keys it has
+  for (const n of mess.notes) expect(Object.keys(n)).toEqual(["source", "id", "text", "from", "to", "kind", ...(n.amount === undefined ? [] : ["amount", "unit"])]);
+  expect(note("proxy-gap").text).toBe("No proxy log was kept between the two times: an empty answer there is a gap, not an absence.");
+  expect(note("wifi-clock-skew").text).toBe("The WiFi controllers' clocks run seven minutes fast: take seven minutes off a WiFi time before lining it up with another source.");
+});
+
+/** A pivot's query from the synthetic catalogue, run on a lake with the window bound. */
+function profile(db: Database, id: string, from: string, to: string): R[] {
+  const doc = Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", "..", "synth", "catalogue", "pivots.yaml"), "utf8")) as { pivots: { id: string; query: string }[] };
+  const q = doc.pivots.find((p) => p.id === id)!.query.replace("{window.from}", "$from").replace("{window.to}", "$to");
+  return db.query(q).all({ $from: from, $to: to }) as R[];
+}
+
+test("the profile pivots see the declared defects of the messy lake, and nothing of them in the plain one", () => {
+  const from = iso(dayStart(TINY_PARAMS, 0)), to = iso(dayStart(TINY_PARAMS, 7));
+  const dup = note("dns-duplicates");
+  const keys = profile(messy, "dns_duplicate_keys", from, to);
+  expect(keys.length).toBeGreaterThan(0);
+  expect(keys.length).toBeLessThanOrEqual(500);
+  for (const k of keys) expect({ ts: k.ts, inside: (k.ts as string) >= dup.from! && (k.ts as string) < dup.to! }).toEqual({ ts: k.ts, inside: true });
+  expect(profile(plain, "dns_duplicate_keys", from, to)).toEqual([]);
+  const gap = note("proxy-gap");
+  const hours = new Set(profile(messy, "proxy_profile_hourly", from, to).map((r) => r.hour as string));
+  for (let t = Date.parse(gap.from!); t < Date.parse(gap.to!); t += HOUR) expect(hours.has(iso(t).slice(0, 13))).toBe(false);
+  expect(new Set(profile(plain, "proxy_profile_hourly", from, to).map((r) => r.hour as string)).has(gap.from!.slice(0, 13))).toBe(true);
+  const last = company.sites[company.sites.length - 1]!.id;
+  expect(profile(messy, "flows_site_daily", from, to).some((r) => r.site === last)).toBe(false);
+  expect(profile(plain, "flows_site_daily", from, to).some((r) => r.site === last)).toBe(true);
 });

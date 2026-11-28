@@ -66,8 +66,14 @@ test("the four declared kinds of mess are quality notes of their sources, with t
   const mess = JSON.parse(readFileSync(join(a.truth, "mess.json"), "utf8")) as { notes: { source: string; id: string; text: string; from: string | null; to: string | null }[]; record: { rule: string; declared: boolean; detail: Record<string, unknown> }[] };
   expect(mess.record.map((r) => r.rule).sort()).toEqual(["coverage", "dns_guest", "duplicate", "gap", "random_mac", "rename", "skew"]);
   expect(mess.notes.map((n) => n.id).sort()).toEqual(["dns-duplicates", "flows-site-coverage", "proxy-gap", "wifi-clock-skew"]);
+  // mess.json keeps its notes as they were; the root's notes also say what kind of defect each declares
+  const kinds: Record<string, Record<string, unknown>> = {
+    "proxy-gap": { kind: "gap" }, "dns-duplicates": { kind: "duplicate" }, "flows-site-coverage": { kind: "coverage" },
+    "wifi-clock-skew": { kind: "skew", amount: 7, unit: "minutes" },
+  };
   for (const n of mess.notes) {
-    expect(registry.source(n.source)!.quality_notes).toEqual([{ id: n.id, text: n.text, from: n.from, to: n.to }]);
+    expect(Object.keys(n)).toEqual(["source", "id", "text", "from", "to"]);
+    expect(registry.source(n.source)!.quality_notes).toEqual([{ id: n.id, text: n.text, from: n.from, to: n.to, ...kinds[n.id] }]);
   }
   const gap = mess.record.find((r) => r.rule === "gap")!.detail;
   const dup = mess.record.find((r) => r.rule === "duplicate")!.detail;

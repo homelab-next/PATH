@@ -11,7 +11,10 @@ import { pivotWeight } from "../../src/catalogue/manifests";
 import { Registry } from "../../src/catalogue/registry";
 import { ConnectorPool } from "../../src/connectors";
 import type { PlanDeps } from "../../src/connectors/deps";
-import { tablePattern } from "../../src/guard/sqlguard";
+import { assertReadOnly, checkGuardedShape, checkGuardrails, tablePattern } from "../../src/guard/sqlguard";
+import { renderLiteral } from "../../src/connectors/literals";
+import { PLACEHOLDER } from "../../src/connectors/placeholders";
+import { DEFAULT_SEARCH, enumerate } from "../../src/plan/search";
 import { prepare } from "../../src/plan/render";
 import { extractObservables } from "../../src/plan/observe";
 import { Secrets } from "../../src/secrets";
@@ -75,7 +78,7 @@ test("the catalogue loads from a trusted root over a tiny lake with no problems"
   expect(registry.pivots().length).toBeGreaterThanOrEqual(30);
   expect(registry.inventories().map((i) => i.id).sort()).toEqual(["assets", "dhcp-leases", "dns-corp", "dns-guest"]);
   expect(registry.playbook("address-triage")).not.toBeNull();
-  expect(registry.types().map((t) => t.id).sort()).toEqual(["access_point", "account", "address", "domain", "hash", "host", "mac", "url", "vendor", "verdict"]);
+  expect(registry.types().map((t) => t.id).sort()).toEqual(["access_point", "account", "address", "domain", "hash", "host", "mac", "source", "url", "vendor", "verdict"]);
 });
 
 test("it is refused from a root that is not trusted", () => {
@@ -194,13 +197,14 @@ test("every pivot's query passes the connector's render with a value of its from
     address: h.ip, domain: company.externals[0]!.domain, host: h.name, account: h.owner, mac: h.mac, hash,
     url: `https://${company.externals[0]!.domain}/`, access_point: company.sites[0]!.access_points[0]!, vendor: h.vendor,
   };
+  const valueOf = (p: { from: string; source: string }): string => (p.from === "source" ? p.source : value[p.from]!);
   const window = { from: iso(dayStart(TINY_PARAMS, 0)), to: iso(dayStart(TINY_PARAMS, TINY_PARAMS.days)) };
   const failures: string[] = [];
   let withRows = 0;
   try {
     for (const p of registry.pivots()) {
-      expect({ id: p.id, typed: observables.matches(p.from, value[p.from]!) }).toEqual({ id: p.id, typed: true });
-      const prepared = await prepare(deps, { pivot: p.id, value: value[p.from]!, window });
+      expect({ id: p.id, typed: observables.matches(p.from, valueOf(p)) }).toEqual({ id: p.id, typed: true });
+      const prepared = await prepare(deps, { pivot: p.id, value: valueOf(p), window });
       if (!("rendered" in prepared)) { failures.push(`${p.id}: ${prepared.reasons.join("; ")}`); continue; }
       try {
         const out = await prepared.connector.run(prepared.req);
@@ -238,12 +242,78 @@ test("every type but verdict has a pivot from it and a pivot to it, and every so
   expect(registry.pivot("address_to_lease")!.inventory).toBe("dhcp-leases");
   expect(registry.pivot("mac_to_leases")!.inventory).toBe("dhcp-leases");
   for (const p of pivots) {
+    const routes = p.profile !== true;
     expect({ id: p.id, title: p.title !== p.id, answers: p.answers !== "", yields: Object.keys(p.yields).length > 0 })
-      .toEqual({ id: p.id, title: true, answers: true, yields: true });
+      .toEqual({ id: p.id, title: true, answers: true, yields: routes });
     expect(registry.get("pivot", p.id)!.body).toBeDefined();
     const event = registry.source(p.source)!.tables.some((t) => t.time_column !== null);
-    expect({ id: p.id, window: p.needs_window, times: p.times !== null }).toEqual({ id: p.id, window: event, times: event });
+    // a profile pivot counts rows over the window: it needs the window and names no time a value was seen
+    expect({ id: p.id, window: p.needs_window, times: p.times !== null }).toEqual({ id: p.id, window: event, times: event && routes });
   }
+});
+
+const GUARDED = ["cloud", "dhcp", "dns", "email", "flows", "process", "proxy", "signins", "vulns", "wifi"];
+const PROFILES = [...GUARDED.map((s) => `${s}_profile_hourly`), "flows_site_daily", "assets_sites", "dns_duplicate_keys"].sort();
+
+test("the source type and the profile pivots: one per guarded source, flows by site and day, assets by site, dns duplicates", () => {
+  const source = registry.types().find((t) => t.id === "source")!;
+  expect(source).toEqual({ id: "source", title: "Source", pattern: "[a-z][a-z0-9_-]{1,40}", recognise: false });
+  const observables = new Observables(registry.types());
+  for (const s of registry.sources()) expect({ s: s.id, ok: observables.matches("source", s.id) }).toEqual({ s: s.id, ok: true });
+  // never recognised: a word in a question or a cell is not taken for a source
+  expect(observables.recognise("proxy")).toBeNull();
+  const profiles = registry.pivots().filter((p) => p.profile === true);
+  expect(profiles.map((p) => p.id).sort()).toEqual(PROFILES);
+  for (const s of GUARDED) {
+    const p = registry.pivot(`${s}_profile_hourly`)!;
+    const table = registry.source(s)!.tables[0]!.name;
+    expect(p.source).toBe(s);
+    expect(p.query).toBe(`select substr(ts, 1, 13) as hour, count(*) as row_count from ${table} where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500`);
+  }
+  expect(registry.pivot("assets_sites")!.query).toBe("select site, count(*) as hosts from assets group by site order by site");
+  expect(registry.pivot("assets_sites")!.needs_window).toBe(false);
+  expect(registry.pivot("dns_duplicate_keys")!.query).toContain("having count(*) > 1");
+  for (const p of profiles) {
+    expect({ id: p.id, from: p.from, to: p.to, yields: p.yields, inventory: p.inventory, count_distinct: /count\s*\(\s*distinct/i.test(p.query) })
+      .toEqual({ id: p.id, from: "source", to: "source", yields: {}, inventory: null, count_distinct: false });
+  }
+});
+
+test("every profile pivot, rendered, passes the guard's three checks and returns at most 500 rows for a 7-day window of the tiny lake", async () => {
+  const observables = new Observables(registry.types());
+  const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
+  const deps: PlanDeps = { registry, pool, observables };
+  const window = { from: iso(dayStart(TINY_PARAMS, 0)), to: iso(dayStart(TINY_PARAMS, 7)) };
+  const literals = { from: renderLiteral("window.from", window.from), to: renderLiteral("window.to", window.to) };
+  const found: Record<string, number> = {};
+  try {
+    for (const p of registry.pivots().filter((x) => x.profile === true)) {
+      const source = registry.source(p.source)!;
+      const guards = source.tables.filter((t) => t.guarded).map((t) => ({ table: t.name, time_column: t.time_column, large_columns: t.large_columns }));
+      const sql = p.query.replace(PLACEHOLDER, (_m, n: string) => renderLiteral(n, n === "window.from" ? window.from : window.to));
+      expect(() => assertReadOnly(sql)).not.toThrow();
+      expect({ id: p.id, shape: checkGuardedShape(sql, guards, literals, source.limits.max_rows), rails: checkGuardrails(sql, guards) })
+        .toEqual({ id: p.id, shape: [], rails: [] });
+      const prepared = await prepare(deps, { pivot: p.id, value: p.source, window });
+      if (!("rendered" in prepared)) throw new Error(`${p.id}: ${prepared.reasons.join("; ")}`);
+      expect(prepared.rendered.bound).toEqual({});
+      const out = await prepared.connector.run(prepared.req);
+      expect({ id: p.id, coverage: out.coverage }).toEqual({ id: p.id, coverage: { kind: "full" } });
+      expect(out.rows.length).toBeLessThanOrEqual(500);
+      found[p.id] = out.rows.length;
+    }
+  } finally {
+    pool.closeAll();
+  }
+  // the tiny lake has no mess, so no dns key is there twice; every other profile has rows
+  expect(found.dns_duplicate_keys).toBe(0);
+  for (const id of PROFILES.filter((x) => x !== "dns_duplicate_keys")) expect({ id, rows: (found[id] ?? 0) > 0 }).toEqual({ id, rows: true });
+});
+
+test("no profile pivot is a route", () => {
+  const routes = enumerate(registry, registry.types().map((t) => t.id), registry.types().map((t) => ({ kind: "type" as const, type: t.id })), { ...DEFAULT_SEARCH, max_hops: 2 }).routes;
+  for (const list of routes.values()) for (const r of list) for (const h of r.hops) expect(registry.pivot(h.pivot)!.profile).toBeUndefined();
+  expect(routes.get("type:source")).toEqual([]);
 });
 
 /** The empty_means each pivot states in pivots.yaml. */

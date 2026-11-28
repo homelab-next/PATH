@@ -479,3 +479,138 @@ pivots:
     query: "select indicator, verdict, first_seen, feed from reputation where kind = 'hash' and indicator = {value}"
     empty_means: not-seen
     yields: { verdict: verdict }
+  # Profile pivots: what a profile stage proposes as plan steps, from the source's id. Each counts the rows of its source's one table over
+  # the window and yields nothing; none is ever a route. Duplicates are found with group by ... having count(*) > 1, not count(distinct).
+  - id: cloud_profile_hourly
+    title: "Cloud audit rows per hour"
+    answers: "how many cloud audit rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: cloud
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from cloud_audit where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: dhcp_profile_hourly
+    title: "DHCP lease rows per hour"
+    answers: "how many DHCP lease rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: dhcp
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from dhcp_leases where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: dns_profile_hourly
+    title: "DNS rows per hour"
+    answers: "how many DNS rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: dns
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from dns where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: email_profile_hourly
+    title: "Email rows per hour"
+    answers: "how many email rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: email
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from email where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: flows_profile_hourly
+    title: "Flow rows per hour"
+    answers: "how many flow rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: flows
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from flows where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: process_profile_hourly
+    title: "Process start rows per hour"
+    answers: "how many process start rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: process
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from process_start where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: proxy_profile_hourly
+    title: "Proxy rows per hour"
+    answers: "how many proxy rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: proxy
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from proxy where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: signins_profile_hourly
+    title: "Sign-in rows per hour"
+    answers: "how many sign-in rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: signins
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from signins where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: vulns_profile_hourly
+    title: "Vulnerability finding rows per hour"
+    answers: "how many vulnerability finding rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: vulns
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from vuln_findings where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: wifi_profile_hourly
+    title: "WiFi event rows per hour"
+    answers: "how many WiFi event rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: wifi
+    query: "select substr(ts, 1, 13) as hour, count(*) as row_count from wifi_events where ts >= {window.from} and ts < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: flows_site_daily
+    title: "Flow rows per site and day"
+    answers: "how many flow rows does each site send on each day of the window"
+    profile: true
+    from: source
+    to: source
+    source: flows
+    query: "select dt, site, count(*) as row_count from flows where ts >= {window.from} and ts < {window.to} group by dt, site order by dt, site limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: assets_sites
+    title: "Hosts in the asset list per site"
+    answers: "how many hosts does the asset list hold at each site"
+    profile: true
+    from: source
+    to: source
+    source: assets
+    query: "select site, count(*) as hosts from assets group by site order by site"
+    weight: 0
+    empty_means: not-seen
+  - id: dns_duplicate_keys
+    title: "DNS rows written more than once"
+    answers: "which DNS rows of the window are there more than once, and how many times"
+    profile: true
+    from: source
+    to: source
+    source: dns
+    query: "select ts, client_ip, query, qtype, answer, network, site, count(*) as copies from dns where ts >= {window.from} and ts < {window.to} group by ts, client_ip, query, qtype, answer, network, site having count(*) > 1 order by ts limit 500"
+    needs_window: true
+    empty_means: not-seen

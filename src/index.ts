@@ -4,9 +4,9 @@ export { VERSION } from "./version";
 
 export { Registry, PIVOT_TRUSTED_ONLY, TRUSTED_ONLY_KINDS } from "./catalogue/registry";
 export type { RootConfig } from "./catalogue/roots";
-export type { ColumnNotes, ExtractRule, FieldManifest, InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
+export type { ColumnNotes, ExtractRule, FieldManifest, InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityKind, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
 export { Observables } from "./catalogue/observables";
-export { compileExtract, inheritNotes, MAX_EXTRACT_CELL, MAX_EXTRACT_PATTERN, MAX_EXTRACT_RULES, MAX_EXTRACT_VALUES, MAX_REVEALS } from "./catalogue/manifests";
+export { compileExtract, inheritNotes, MAX_EXTRACT_CELL, MAX_EXTRACT_PATTERN, MAX_EXTRACT_RULES, MAX_EXTRACT_VALUES, MAX_REVEALS, QUALITY_KINDS, QUALITY_UNITS } from "./catalogue/manifests";
 export { catalogueOf } from "./catalogue/views";
 export type { AdapterIn, AdapterOut, AdapterView, Catalogue, FieldView, InventoryView, PivotView, PlaybookView } from "./catalogue/views";
 

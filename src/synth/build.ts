@@ -44,8 +44,12 @@ function catalogueFiles(dir: string, at = ""): string[] {
   return out;
 }
 
-const flow = (n: MessNote): string =>
-  `{ id: ${JSON.stringify(n.id)}, text: ${JSON.stringify(n.text)}, from: ${n.from === null ? "null" : JSON.stringify(n.from)}, to: ${n.to === null ? "null" : JSON.stringify(n.to)} }`;
+/** A note as the root's source manifest holds it: the mess's note without its source, the amount and unit only when it has them. */
+const asManifest = (n: MessNote): Record<string, string | number | null> =>
+  ({ id: n.id, text: n.text, from: n.from, to: n.to, kind: n.kind, ...(n.amount === undefined ? {} : { amount: n.amount, unit: n.unit! }) });
+/** A note as mess.json holds it: what it held before notes had kinds, so the file is unchanged. */
+const asRecorded = (n: MessNote): Record<string, string | null> => ({ source: n.source, id: n.id, text: n.text, from: n.from, to: n.to });
+const flow = (n: MessNote): string => `{ ${Object.entries(asManifest(n)).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ")} }`;
 
 /** Appends a source's quality notes as one more key, then parses the file again to check it says what was meant. */
 function appendNotes(file: string, rel: string, notes: MessNote[]): void {
@@ -55,7 +59,7 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
   const text = `${before.endsWith("\n") ? before : `${before}\n`}quality_notes:\n${notes.map((n) => `  - ${flow(n)}\n`).join("")}`;
   writeFileSync(file, text);
   const again = Bun.YAML.parse(text) as Record<string, unknown>;
-  const want = { ...parsed, quality_notes: notes.map((n) => ({ id: n.id, text: n.text, from: n.from, to: n.to })) };
+  const want = { ...parsed, quality_notes: notes.map(asManifest) };
   if (JSON.stringify(again) !== JSON.stringify(want)) throw new Error(`${rel}: the quality notes did not read back as written`);
 }
 
@@ -135,7 +139,7 @@ export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts:
       if (readGroundTruth(bytes) === null) throw new Error(`the ground truth of ${pl.storyline.id} does not read back`);
       writeFileSync(join(truth, `${pl.storyline.id}.json`), bytes);
     }
-    writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes, record: mess.record }, null, 2)}\n`);
+    writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes.map(asRecorded), record: mess.record }, null, 2)}\n`);
 
     return {
       dir, lake, root, truth, params: p, digest: built.digest,

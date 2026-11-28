@@ -41,7 +41,8 @@ export function enumerate(registry: Registry, have: string[], goals: Goal[], lim
   const edges = new Map<string, Hop[]>();
   for (const p of registry.pivots()) {
     const s = registry.source(p.source);
-    if (s === null || blocked.has(p.id) || (!s.confirmed && !limits.allow_unconfirmed)) continue;
+    // a profile pivot counts a source's rows: it is a plan step a stage proposes, never a route
+    if (s === null || p.profile === true || blocked.has(p.id) || (!s.confirmed && !limits.allow_unconfirmed)) continue;
     const list = edges.get(p.from) ?? [];
     list.push(hopOf(p, s, registry.rootOf(s.dir)?.trusted === true));
     edges.set(p.from, list);
@@ -182,7 +183,7 @@ export function planRoutes(registry: Registry, observables: Observables, input: 
   const reasonFor = (g: Goal): string => {
     const why = unknown(g);
     if (why !== null) return why;
-    const pivots = registry.pivots();
+    const pivots = registry.pivots().filter((p) => p.profile !== true);
     if (g.kind === "type" && !pivots.some((p) => p.to === g.type)) return `no pivot finds a ${g.type}`;
     if (g.kind === "inventory" && !pivots.some((p) => p.inventory === g.inventory)) return `no pivot asks ${g.inventory}`;
     const viaUnconfirmed = unconfirmed?.get(goalKey(g)) ?? [];
