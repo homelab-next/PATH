@@ -1,0 +1,50 @@
+kind: source
+id: vulns
+title: Vulnerability findings
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records what the weekly vulnerability scan found on each company host."
+answers:
+  - "what is vulnerable on this host"
+  - "which product is behind this finding"
+  - "is this finding still open"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. The scan runs weekly, so a host can be vulnerable for days before a row says so; hosts off at scan time are missed."
+tables:
+  - name: vuln_findings
+    about: "One row per finding of a weekly scan."
+    time_column: ts
+    guarded: true
+    columns:
+      - name: ts
+        meaning: "When the scan found it, in UTC."
+        reveals: "The scan's time, not when the weakness appeared."
+      - name: host
+        type: host
+        meaning: "The host scanned."
+        reveals: "The name the scanner resolved, which may be out of date after a rename."
+      - name: ip
+        type: address
+        meaning: "The address scanned."
+        reveals: "The address the host had at scan time."
+      - name: cve
+        meaning: "The weakness's identifier (an invented CVE-2099 number)."
+        reveals: "Invented numbers; read with severity, never as a link to a real advisory."
+      - name: severity
+        meaning: "The scanner's severity (low, medium, high, critical)."
+        reveals: "The scanner's rating, not whether the weakness was used."
+      - name: product
+        meaning: "The product and version the finding is in."
+        reveals: "Its first word names the vendor."
+        extract:
+          - { id: vendor, type: vendor, pattern: '^([A-Z][A-Za-z0-9.&-]{1,40}) ' }
+      - name: status
+        meaning: "Whether the finding is open or fixed."
+        reveals: "fixed means the next scan did not see it, not that it was never used."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

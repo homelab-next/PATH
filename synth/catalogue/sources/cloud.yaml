@@ -1,0 +1,51 @@
+kind: source
+id: cloud
+title: Cloud audit log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the calls made to the company's cloud account: who, what action, on what resource, and from where."
+answers:
+  - "what did this account do in the cloud"
+  - "which accounts called the cloud from this address"
+  - "who touched this bucket"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Reads of an object may be sampled, and what was in an object is not recorded."
+tables:
+  - name: cloud_audit
+    about: "One row per call to the cloud account's API."
+    time_column: ts
+    guarded: true
+    large_columns: [user_agent]
+    columns:
+      - name: ts
+        meaning: "When the call was made, in UTC."
+        reveals: "The cloud provider's clock."
+      - name: principal
+        type: account
+        meaning: "The account that made the call."
+        reveals: "A service account calls at any hour; a person's account calling from an unusual address is the hint."
+      - name: action
+        meaning: "The API action called (GetObject, PutObject, AssumeRole, ...)."
+        reveals: "ListBuckets then many GetObject calls is the shape of a collection; PutObject to an outside bucket of an upload."
+      - name: resource
+        meaning: "The resource the call was on (bucket/<name> or bucket/<host>/<key>)."
+        reveals: "Names the bucket; one named by a host outside the company's own buckets is a destination."
+        extract:
+          - { id: domain, type: domain, pattern: '^bucket/([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,6})(?:/|$)' }
+      - name: src_ip
+        type: address
+        meaning: "The address the call came from."
+        reveals: "An internal address is the device used; an outside one is a call from somewhere else."
+      - name: user_agent
+        meaning: "The client software the call said it was."
+        reveals: "Set by the client and easily forged."
+      - name: outcome
+        meaning: "Whether the call succeeded or failed."
+        reveals: "Many failures are someone trying what they are not allowed to."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

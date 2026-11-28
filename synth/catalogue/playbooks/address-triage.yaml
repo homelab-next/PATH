@@ -1,0 +1,11 @@
+kind: playbook
+id: address-triage
+title: Triage an address
+about: Is the address a corporate host; if the asset list does not hold it, which device was leased it; and which access points it joined.
+inputs:
+  - { name: address, type: address }
+steps:
+  - { id: asset, pivot: address_to_asset, from: input.address }
+  - { id: lease, pivot: address_to_lease, from: input.address, when: asset.empty }
+  - { id: wifi,  pivot: address_to_wifi,  from: input.address }
+end: [asset, lease, wifi]

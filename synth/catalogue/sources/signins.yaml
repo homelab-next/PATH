@@ -1,0 +1,55 @@
+kind: source
+id: signins
+title: Sign-in log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records every sign-in to the synthetic company's applications: who signed in, from where, and whether it worked."
+answers:
+  - "where did this account sign in from"
+  - "which accounts signed in from this address"
+  - "did this account fail sign-ins or skip MFA"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It holds the identity provider's sign-ins only, not sessions already open or local logons to a host."
+tables:
+  - name: signins
+    about: "One row per sign-in attempt to a company application."
+    time_column: ts
+    guarded: true
+    large_columns: [user_agent]
+    columns:
+      - name: ts
+        meaning: "When the sign-in was attempted, in UTC."
+        reveals: "The identity provider's clock; a session started earlier and still open has no row here."
+      - name: user
+        type: account
+        meaning: "The account that signed in or tried to."
+        reveals: "A service account signs in at any hour, a person mostly in working hours, so an odd hour stands out."
+      - name: src_ip
+        type: address
+        meaning: "The address the attempt came from."
+        reveals: "An internal address is the device used; an outside one is a remote sign-in, often mistaken for the user's home."
+      - name: user_agent
+        meaning: "The client software the attempt said it was."
+        reveals: "Set by the client and easily forged; a new agent for an account is a hint, never proof of a new device."
+      - name: mfa
+        meaning: "What happened to the second factor: passed, failed or not_required."
+        reveals: "not_required is normal for a service account and a warning for a person."
+      - name: outcome
+        meaning: "Whether the sign-in succeeded or failed."
+        reveals: "A burst of failures then a success is the shape of a guessed password."
+      - name: country
+        meaning: "The country the identity provider placed the source address in."
+        reveals: "Located from the address alone; a proxy or VPN moves it, so it is commonly mistaken for where the person is."
+      - name: city
+        meaning: "The city the identity provider placed the source address in."
+        reveals: "Coarser than country; two far cities minutes apart is the impossible-travel hint."
+      - name: app
+        meaning: "The application signed in to."
+        reveals: "An account reaching an application its role never uses is worth a look."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

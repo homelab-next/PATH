@@ -1,0 +1,37 @@
+kind: source
+id: reputation
+title: Reputation feed
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0.002, unit: USD, per_lookup: 0.002 }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Holds what the company's third-party feeds say about outside addresses, domains and hashes."
+answers:
+  - "what do the feeds say about this address"
+  - "what do the feeds say about this domain"
+  - "is this hash known"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It holds what the feeds have seen; an indicator not listed is unknown to them, never proven benign. It is billed per lookup."
+tables:
+  - name: reputation
+    about: "One row per indicator a feed has a verdict on."
+    time_column: null
+    columns:
+      - name: indicator
+        meaning: "The address, domain or hash the verdict is about."
+        reveals: "Matched exactly; a sub-domain of a listed domain is not itself listed."
+      - name: kind
+        meaning: "What the indicator is: address, domain or hash."
+        reveals: "Says which pivot to ask with."
+      - name: verdict
+        type: verdict
+        meaning: "What the feed says: benign, suspicious, malicious or unknown."
+        reveals: "A feed's opinion, often stale; suspicious is common for new and rare sites alike."
+      - name: first_seen
+        meaning: "When the feed first saw the indicator, in UTC."
+        reveals: "Long before the period for most indicators; a recent first_seen matters more than the verdict."
+      - name: feed
+        meaning: "Which feed gave the verdict."
+        reveals: "Invented feeds; two feeds can disagree."

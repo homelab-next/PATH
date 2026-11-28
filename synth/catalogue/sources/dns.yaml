@@ -1,0 +1,49 @@
+kind: source
+id: dns
+title: DNS resolver log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the names clients asked the company's resolvers for, on the corporate and the guest networks, and what came back."
+answers:
+  - "which names did this address look up"
+  - "who looked this name up"
+  - "which names resolved to this address"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Corporate clients can reach no other resolver, so their lookups are all here; guest clients may use their own resolver, so theirs are partial."
+tables:
+  - name: dns
+    about: "One row per lookup the company's resolvers served."
+    time_column: ts
+    guarded: true
+    columns:
+      - name: ts
+        meaning: "When the lookup was served, in UTC."
+        reveals: "The resolver's clock; a client's cache means a name used often is looked up rarely."
+      - name: client_ip
+        type: address
+        meaning: "The address that asked."
+        reveals: "On the corporate network the device that asked; on the guest network a short-lived lease, not a known device."
+      - name: query
+        type: domain
+        meaning: "The name that was asked for."
+        reveals: "A name nobody else asks for, or a long random-looking one, is the hint; a lookup is not a visit."
+      - name: qtype
+        meaning: "The record type asked for (A or AAAA)."
+        reveals: "An AAAA lookup often has no answer here; that is not a failure."
+      - name: answer
+        type: address
+        meaning: "The address the resolver gave back, if any."
+        reveals: "Empty for a lookup with no IPv4 answer; one address can serve many names, so it is commonly mistaken for one site."
+      - name: network
+        meaning: "Which network the client was on: corp (the corporate networks) or guest."
+        reveals: "Guest devices are not the company's; the corporate and guest records are complete to different degrees."
+      - name: site
+        meaning: "The company site the record belongs to (site-a, site-b, ...)."
+        reveals: "Says where a device sits, not where its user is; a device at an unusual site for its owner is a hint."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

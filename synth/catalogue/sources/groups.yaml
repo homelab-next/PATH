@@ -1,0 +1,31 @@
+kind: source
+id: groups
+title: Group membership
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Lists which directory groups each account of the synthetic company belongs to, and since when."
+answers:
+  - "which groups is this account in"
+  - "is this account an administrator"
+  - "when was this account added to a group"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It is the membership as it stands at the end of the period; a membership removed earlier leaves no row."
+tables:
+  - name: group_members
+    about: "One row per account and a group it is a member of."
+    time_column: null
+    columns:
+      - name: group_name
+        meaning: "The directory group."
+        reveals: "admins carries rights over every host; service-accounts holds accounts no person signs in with."
+      - name: user
+        type: account
+        meaning: "The member account."
+        reveals: "An account in admins that is not a known administrator is the classic sign of a privilege grab."
+      - name: added_ts
+        meaning: "When the account was added to the group, in UTC."
+        reveals: "A recent addition to admins near other activity matters more than an old one; commonly mistaken for an event's time."

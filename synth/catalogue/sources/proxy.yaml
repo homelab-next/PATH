@@ -1,0 +1,62 @@
+kind: source
+id: proxy
+title: Web proxy log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the web requests workstations made through the company's proxy: who, to where, and how much went each way."
+answers:
+  - "which sites did this address or account visit"
+  - "who visited this domain"
+  - "how much did this client send out"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Servers and guest devices do not use the proxy, and traffic that bypasses it is in the flow log only."
+tables:
+  - name: proxy
+    about: "One row per request through the proxy."
+    time_column: ts
+    guarded: true
+    large_columns: [url, user_agent]
+    columns:
+      - name: ts
+        meaning: "When the request was made, in UTC."
+        reveals: "The proxy's clock; a page loads many requests, so counts are larger than visits."
+      - name: client_ip
+        type: address
+        meaning: "The workstation address that made the request."
+        reveals: "The device, not the person; a shared or reassigned address needs the lease or asset list to name the host."
+      - name: user
+        type: account
+        meaning: "The account the proxy authenticated."
+        reveals: "The workstation's owner as the proxy saw them; a process can make requests with no one at the keyboard."
+      - name: method
+        meaning: "The HTTP method (GET or POST)."
+        reveals: "Many POSTs with large bytes_out to one domain is the shape of an upload."
+      - name: url
+        type: url
+        meaning: "The full requested URL."
+        reveals: "Holds the domain and the path; long, so costly to read in bulk."
+        extract:
+          - { id: domain, type: domain, pattern: '^https?://([a-z0-9.-]{1,253})(?:[/:?#]|$)' }
+      - name: domain
+        type: domain
+        meaning: "The domain of the URL."
+        reveals: "The name the client asked for, not who owns the server behind it."
+      - name: status
+        meaning: "The HTTP status the server answered."
+        reveals: "A 404 is still a contact; a block by the proxy is not in this log."
+      - name: bytes_out
+        meaning: "Bytes the client sent."
+        reveals: "The measure of an upload; commonly confused with bytes_in."
+      - name: bytes_in
+        meaning: "Bytes the client received."
+        reveals: "The measure of a download; large for media and software updates, so rarely a hint alone."
+      - name: user_agent
+        meaning: "The client software the request said it was."
+        reveals: "Set by the client and easily forged; a script often gives itself away by an agent no browser uses."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

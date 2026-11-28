@@ -1,0 +1,8 @@
+kind: inventory
+id: dns-corp
+title: DNS lookups on the corporate networks
+holds: domain
+scope: names looked up by clients on the corporate networks
+complete: true
+basis: Corporate clients can reach no other resolver, so every name they look up passes through the company's resolvers.
+derived: false

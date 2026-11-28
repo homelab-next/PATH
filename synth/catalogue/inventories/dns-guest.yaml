@@ -1,0 +1,7 @@
+kind: inventory
+id: dns-guest
+title: DNS lookups on the guest network
+holds: domain
+scope: names looked up by clients on the guest network through the company's resolvers
+complete: false
+derived: false

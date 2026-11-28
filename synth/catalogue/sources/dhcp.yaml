@@ -1,0 +1,54 @@
+kind: source
+id: dhcp
+title: DHCP leases
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the addresses the company's DHCP servers handed out, to which MAC and under which host name."
+answers:
+  - "which device held this address"
+  - "which addresses did this MAC hold"
+  - "what did this device say it was"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. A lease says who was given an address, not that the device used it; it is derived, never a complete inventory."
+tables:
+  - name: dhcp_leases
+    about: "One row per lease the DHCP servers granted."
+    time_column: ts
+    guarded: true
+    columns:
+      - name: ts
+        meaning: "When the lease was granted, in UTC."
+        reveals: "The server's clock; a device renews many times a day, so one device has many rows."
+      - name: mac
+        type: mac
+        meaning: "The MAC address the lease was given to."
+        reveals: "The address the device presented; a device can present a different one on another network or day, so it is not always a lasting identity."
+      - name: ip
+        type: address
+        meaning: "The address handed out."
+        reveals: "Held only until lease_end; the same address goes to other devices later."
+      - name: hostname
+        type: host
+        meaning: "The name the device asked to be known by."
+        reveals: "Chosen by the device itself; a corporate host's name matches the asset list, anything else is a claim."
+      - name: vendor_class
+        meaning: "The vendor class the client sent (its DHCP client and system)."
+        reveals: "Set by the device and easily forged; names the system or maker the device says it is."
+        extract:
+          - { id: vendor, type: vendor, pattern: '^[a-z-]{1,30} ([A-Z][A-Za-z0-9 .&-]{1,40})$' }
+      - name: lease_end
+        meaning: "When the lease runs out, in UTC."
+        reveals: "The address may be released earlier; commonly mistaken for when the device left."
+      - name: network
+        meaning: "Which network the lease was on: corp (the corporate networks) or guest."
+        reveals: "Guest devices are not the company's; the corporate and guest records are complete to different degrees."
+      - name: site
+        meaning: "The company site the record belongs to (site-a, site-b, ...)."
+        reveals: "Says where a device sits, not where its user is; a device at an unusual site for its owner is a hint."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

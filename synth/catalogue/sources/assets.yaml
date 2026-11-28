@@ -1,0 +1,50 @@
+kind: source
+id: assets
+title: Asset list
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Lists every corporate host of the synthetic company: its name, address, MAC, owner, site and role."
+answers:
+  - "is this address or host one of ours"
+  - "which host holds this address"
+  - "who owns this host"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It holds corporate hosts only, as they stand at the end of the period; guest and personal devices are not in it."
+tables:
+  - name: assets
+    about: "One row per corporate host."
+    time_column: null
+    columns:
+      - name: host
+        type: host
+        meaning: "The host's registered name."
+        reveals: "The registered name as it stands now; the list keeps no history of earlier names."
+      - name: ip
+        type: address
+        meaning: "The address the host was assigned."
+        reveals: "Its corporate address; an internal address not listed here is not a corporate host."
+      - name: mac
+        type: mac
+        meaning: "The host's registered MAC address."
+        reveals: "The address registered for the hardware; a device may present another one on the network."
+      - name: owner
+        type: account
+        meaning: "The account the host belongs to."
+        reveals: "A server belongs to a service account; a workstation to the person who uses it."
+      - name: site
+        meaning: "The company site the record belongs to (site-a, site-b, ...)."
+        reveals: "Says where a device sits, not where its user is; a device at an unusual site for its owner is a hint."
+      - name: role
+        meaning: "workstation or server."
+        reveals: "Says what is normal on the host: a server runs at night, a workstation mostly by day."
+      - name: os
+        meaning: "The operating system it runs."
+        reveals: "As registered, not as observed; an upgrade may not be entered."
+      - name: vendor
+        type: vendor
+        meaning: "The hardware's maker."
+        reveals: "Invented names; matches the vendor a lease or a finding may name."

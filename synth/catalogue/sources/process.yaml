@@ -1,0 +1,57 @@
+kind: source
+id: process
+title: Process starts
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records every program the endpoint agent saw start on a company host, with its command line and hash."
+answers:
+  - "what ran on this host"
+  - "which hosts ran this binary"
+  - "which account started this program"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Only hosts with the agent report, and a guest or personal device has none."
+tables:
+  - name: process_start
+    about: "One row per process start the endpoint agent recorded."
+    time_column: ts
+    guarded: true
+    large_columns: [command_line]
+    columns:
+      - name: ts
+        meaning: "When the process started, in UTC."
+        reveals: "The agent's clock on the host; it says when a process started, not how long it ran."
+      - name: host
+        type: host
+        meaning: "The host the process ran on."
+        reveals: "A server (srv-) or a workstation (ws-); the same program means different things on each."
+      - name: user
+        type: account
+        meaning: "The account the process ran as."
+        reveals: "A person's account running a server tool, or a service account on a workstation, is out of place."
+      - name: process
+        meaning: "The program's file name."
+        reveals: "Chosen by whoever wrote the file; a familiar name with an unfamiliar hash is a disguise."
+      - name: command_line
+        meaning: "The full command line the process was started with."
+        reveals: "Often holds the URLs, names and addresses the program was told to reach; long, so costly to read in bulk."
+        extract:
+          - { id: url, type: url, pattern: '(https?://[^\s"'']{1,500})' }
+          - { id: domain, type: domain, pattern: 'https?://([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,6})' }
+          - { id: address, type: address, pattern: '(?<![\d.])((?:\d{1,3}\.){3}\d{1,3})(?![\d.])' }
+      - name: parent
+        meaning: "The program that started this one."
+        reveals: "An office program starting a shell or a downloader is the usual sign of a malicious document."
+      - name: sha256
+        type: hash
+        meaning: "The SHA-256 of the program's file."
+        reveals: "The same program has the same hash everywhere; one seen on a single host is rare and worth looking up."
+      - name: pid
+        meaning: "The process id the host gave it."
+        reveals: "Reused by the host within a day; never a key across hosts or days."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

@@ -1,0 +1,8 @@
+kind: inventory
+id: assets
+title: Asset list
+holds: host
+scope: corporate hosts of the synthetic company
+complete: true
+basis: Every corporate host is entered in the asset list before it is given an address.
+derived: false

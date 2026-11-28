@@ -1,0 +1,58 @@
+kind: source
+id: email
+title: Mail gateway log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the mail the company's gateway handled: sender, recipient, subject, any link and attachment, and what it did."
+answers:
+  - "what mail did this account receive"
+  - "who received this attachment"
+  - "which links were mailed in"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It holds the gateway's view of each message, not whether a link was clicked or an attachment opened."
+tables:
+  - name: email
+    about: "One row per message and recipient the gateway handled."
+    time_column: ts
+    guarded: true
+    large_columns: [subject, url]
+    columns:
+      - name: ts
+        meaning: "When the gateway handled the message, in UTC."
+        reveals: "The gateway's clock; delivery to the mailbox may be later."
+      - name: sender
+        meaning: "The address the message said it was from."
+        reveals: "Easily forged; a company mailbox here is an account only if the gateway saw it sent from inside."
+        extract:
+          - { id: account, type: account, pattern: '^([a-z]\.[a-z]{2,20})@corp\.example$' }
+      - name: recipient
+        meaning: "The mailbox the message was for."
+        reveals: "A company mailbox names the account that received it."
+        extract:
+          - { id: account, type: account, pattern: '^([a-z]\.[a-z]{2,20})@corp\.example$' }
+      - name: subject
+        meaning: "The subject line."
+        reveals: "Written by the sender; urgency and invoices are the usual lures, and also the usual business."
+      - name: url
+        type: url
+        meaning: "The first link in the message, if any."
+        reveals: "A link mailed in is not a link visited; check the proxy log."
+        extract:
+          - { id: domain, type: domain, pattern: '^https?://([a-z0-9.-]{1,253})(?:[/:?#]|$)' }
+      - name: attachment_name
+        meaning: "The attachment's file name, if any."
+        reveals: "Chosen by the sender; a familiar name with an unfamiliar hash is a disguise."
+      - name: attachment_sha256
+        type: hash
+        meaning: "The SHA-256 of the attachment, if any."
+        reveals: "The same file has the same hash in every mailbox and on every host that saved it."
+      - name: verdict
+        meaning: "What the gateway did: delivered, quarantined or blocked."
+        reveals: "The gateway's judgement, not a reputation verdict; delivered means only that it passed the filters."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

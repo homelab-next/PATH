@@ -1,0 +1,7 @@
+kind: inventory
+id: dhcp-leases
+title: DHCP leases
+holds: host
+scope: devices the company's DHCP servers gave an address to
+complete: false
+derived: true

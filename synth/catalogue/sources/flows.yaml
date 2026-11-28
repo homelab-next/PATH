@@ -1,0 +1,54 @@
+kind: source
+id: flows
+title: Network flow log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the connections the company's firewalls saw: from where, to where, on which port and how much."
+answers:
+  - "which addresses did this address talk to"
+  - "who connected to this address"
+  - "how much data left from this address"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. It records connections, not their content, and the last site's firewall sends no flows."
+tables:
+  - name: flows
+    about: "One row per connection a firewall recorded."
+    time_column: ts
+    guarded: true
+    columns:
+      - name: ts
+        meaning: "When the connection started, in UTC."
+        reveals: "The firewall's clock; a long connection is one row, however long it lasted."
+      - name: src_ip
+        type: address
+        meaning: "The address that opened the connection."
+        reveals: "The side that started it, which is not always the side that sent the most."
+      - name: dst_ip
+        type: address
+        meaning: "The address connected to."
+        reveals: "An outside address is the far end, often a shared service in front of many sites."
+      - name: dst_port
+        meaning: "The destination port."
+        reveals: "Says what service was asked for, not what actually ran on it."
+      - name: proto
+        meaning: "The protocol (tcp or udp)."
+        reveals: "udp to port 53 or 123 is name or time service and usually dull."
+      - name: bytes
+        meaning: "Bytes in the connection, both ways."
+        reveals: "Both directions together; a large total is not by itself an upload."
+      - name: packets
+        meaning: "Packets in the connection."
+        reveals: "With bytes, tells a bulk transfer from many small messages."
+      - name: action
+        meaning: "Whether the firewall allowed or denied it."
+        reveals: "A denied connection still shows the attempt; repeated denies are the hint."
+      - name: site
+        meaning: "The company site the record belongs to (site-a, site-b, ...)."
+        reveals: "Says where a device sits, not where its user is; a device at an unusual site for its owner is a hint."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."

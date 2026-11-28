@@ -1,0 +1,481 @@
+kind: pivots
+# The pivots of the synthetic company's catalogue. A pivot on a free source says weight: 0; one on a costly source states none and
+# takes its source's. Every query on an event table begins its where clause with the window, as the guard requires.
+pivots:
+  - id: address_to_asset
+    title: "Corporate host with the address, by asset list"
+    answers: "which corporate host holds this address"
+    from: address
+    to: host
+    source: assets
+    query: "select host, ip, mac, owner, site, role from assets where ip = {value}"
+    weight: 0
+    inventory: assets
+    empty_means: proven-negative
+    yields: { host: host, mac: mac, owner: account }
+  - id: host_to_asset
+    title: "The host's entry in the asset list"
+    answers: "is this host one of ours, and what is it"
+    from: host
+    to: host
+    source: assets
+    query: "select host, ip, mac, owner, site, role, os, vendor from assets where host = {value}"
+    weight: 0
+    inventory: assets
+    empty_means: proven-negative
+    yields: { host: host, ip: address, mac: mac, owner: account, vendor: vendor }
+  - id: mac_to_asset
+    title: "Corporate host with the MAC, by asset list"
+    answers: "which corporate host has this MAC address"
+    from: mac
+    to: host
+    source: assets
+    query: "select host, ip, owner, site, role from assets where mac = {value}"
+    weight: 0
+    inventory: assets
+    empty_means: proven-negative
+    yields: { host: host, ip: address, owner: account }
+  - id: account_to_assets
+    title: "Hosts the account owns"
+    answers: "which hosts belong to this account"
+    from: account
+    to: host
+    source: assets
+    query: "select host, ip, mac, site, role from assets where owner = {value} order by host"
+    weight: 0
+    empty_means: not-seen
+    yields: { host: host, ip: address, mac: mac }
+  - id: host_to_vendor
+    title: "Maker of the host's hardware"
+    answers: "who made this host's hardware"
+    from: host
+    to: vendor
+    source: assets
+    query: "select host, vendor, os from assets where host = {value}"
+    weight: 0
+    empty_means: not-seen
+    yields: { vendor: vendor }
+  - id: vendor_to_assets
+    title: "Corporate hosts made by the vendor"
+    answers: "which of our hosts did this vendor make"
+    from: vendor
+    to: host
+    source: assets
+    query: "select host, ip, os, site from assets where vendor = {value} order by host"
+    weight: 0
+    empty_means: not-seen
+    yields: { host: host, ip: address }
+  - id: account_to_groups
+    title: "Groups the account is in"
+    answers: "which groups is this account a member of, and since when"
+    from: account
+    to: account
+    source: groups
+    query: "select group_name, user, added_ts from group_members where user = {value} order by group_name"
+    weight: 0
+    empty_means: not-seen
+    yields: { user: account }
+  - id: address_to_lease
+    title: "Devices leased the address"
+    answers: "which device was given this address"
+    from: address
+    to: host
+    source: dhcp
+    query: "select hostname, mac, vendor_class, min(ts) as first_seen, max(ts) as last_seen, count(*) as leases from dhcp_leases where ts >= {window.from} and ts < {window.to} and ip = {value} group by hostname, mac, vendor_class order by first_seen, hostname limit 500"
+    needs_window: true
+    weight: 0
+    inventory: dhcp-leases
+    empty_means: not-seen
+    yields: { hostname: host, mac: mac }
+    times: { first: first_seen, last: last_seen, count: leases }
+  - id: mac_to_leases
+    title: "Leases the MAC was given"
+    answers: "which addresses and names did this device take"
+    from: mac
+    to: host
+    source: dhcp
+    query: "select ip, hostname, vendor_class, network, min(ts) as first_seen, max(ts) as last_seen, count(*) as leases from dhcp_leases where ts >= {window.from} and ts < {window.to} and mac = {value} group by ip, hostname, vendor_class, network order by first_seen, ip limit 500"
+    needs_window: true
+    weight: 0
+    inventory: dhcp-leases
+    empty_means: not-seen
+    yields: { hostname: host, ip: address }
+    times: { first: first_seen, last: last_seen, count: leases }
+  - id: address_to_macs
+    title: "MACs leased the address"
+    answers: "which MAC addresses held this address"
+    from: address
+    to: mac
+    source: dhcp
+    query: "select mac, vendor_class, min(ts) as first_seen, max(ts) as last_seen, count(*) as leases from dhcp_leases where ts >= {window.from} and ts < {window.to} and ip = {value} group by mac, vendor_class order by first_seen, mac limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { mac: mac }
+    times: { first: first_seen, last: last_seen, count: leases }
+  - id: host_to_leases
+    title: "Addresses leased under the host name"
+    answers: "which addresses did a device of this name take"
+    from: host
+    to: address
+    source: dhcp
+    query: "select ip, mac, network, min(ts) as first_seen, max(ts) as last_seen, count(*) as leases from dhcp_leases where ts >= {window.from} and ts < {window.to} and hostname = {value} group by ip, mac, network order by first_seen, ip limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { ip: address, mac: mac }
+    times: { first: first_seen, last: last_seen, count: leases }
+  - id: address_to_wifi
+    title: "Access points the address joined"
+    answers: "which access point was this address on, and when"
+    from: address
+    to: access_point
+    source: wifi
+    query: "select substr(message, instr(message, 'connected to ') + 13, 7) as access_point, controller, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from wifi_events where ts >= {window.from} and ts < {window.to} and ip = {value} and message like '% connected to %' group by access_point, controller order by first_seen, access_point limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { access_point: access_point }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: access_point_to_clients
+    title: "Addresses that joined the access point"
+    answers: "which devices joined this access point"
+    from: access_point
+    to: address
+    source: wifi
+    query: "select ip, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from wifi_events where ts >= {window.from} and ts < {window.to} and message like '% connected to ' || {value} || '.%' group by ip order by first_seen, ip limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { ip: address }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: host_to_wifi
+    title: "Access points the host joined"
+    answers: "which access points did this host use"
+    from: host
+    to: access_point
+    source: wifi
+    query: "select substr(message, instr(message, 'connected to ') + 13, 7) as access_point, ip, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from wifi_events where ts >= {window.from} and ts < {window.to} and message like {value} || ' % connected to %' group by access_point, ip order by first_seen, access_point limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { access_point: access_point, ip: address }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: host_to_vulns
+    title: "Findings on the host"
+    answers: "what is vulnerable on this host, and in whose product"
+    from: host
+    to: vendor
+    source: vulns
+    query: "select cve, severity, product, status, substr(product, 1, instr(product, ' ') - 1) as vendor, min(ts) as first_seen, max(ts) as last_seen from vuln_findings where ts >= {window.from} and ts < {window.to} and host = {value} group by cve, severity, product, status order by first_seen, cve limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { vendor: vendor }
+    times: { first: first_seen, last: last_seen }
+  - id: address_to_vulns
+    title: "Findings on the address"
+    answers: "what is vulnerable at this address"
+    from: address
+    to: host
+    source: vulns
+    query: "select host, cve, severity, product, status, min(ts) as first_seen, max(ts) as last_seen from vuln_findings where ts >= {window.from} and ts < {window.to} and ip = {value} group by host, cve, severity, product, status order by first_seen, cve limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { host: host }
+    times: { first: first_seen, last: last_seen }
+  - id: vendor_to_vulns
+    title: "Hosts with findings in the vendor's products"
+    answers: "which hosts have a finding in this vendor's products"
+    from: vendor
+    to: host
+    source: vulns
+    query: "select host, ip, product, min(ts) as first_seen, max(ts) as last_seen, count(*) as findings from vuln_findings where ts >= {window.from} and ts < {window.to} and product like {value} || ' %' group by host, ip, product order by first_seen, host limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { host: host, ip: address }
+    times: { first: first_seen, last: last_seen, count: findings }
+  - id: account_to_signins
+    title: "Addresses the account signed in from"
+    answers: "where did this account sign in from"
+    from: account
+    to: address
+    source: signins
+    query: "select src_ip, app, outcome, mfa, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from signins where ts >= {window.from} and ts < {window.to} and user = {value} group by src_ip, app, outcome, mfa order by first_seen, src_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_signins
+    title: "Accounts that signed in from the address"
+    answers: "which accounts signed in from this address"
+    from: address
+    to: account
+    source: signins
+    query: "select user, app, outcome, mfa, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from signins where ts >= {window.from} and ts < {window.to} and src_ip = {value} group by user, app, outcome, mfa order by first_seen, user limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { user: account }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: host_to_processes
+    title: "Programs that ran on the host"
+    answers: "what ran on this host, as whom"
+    from: host
+    to: hash
+    source: process
+    query: "select process, sha256, user, parent, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from process_start where ts >= {window.from} and ts < {window.to} and host = {value} group by process, sha256, user, parent order by first_seen, process limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { sha256: hash, user: account }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: hash_to_hosts
+    title: "Hosts that ran the binary"
+    answers: "which hosts ran this binary"
+    from: hash
+    to: host
+    source: process
+    query: "select host, user, process, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from process_start where ts >= {window.from} and ts < {window.to} and sha256 = {value} group by host, user, process order by first_seen, host limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { host: host, user: account }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: account_to_processes
+    title: "Programs the account ran"
+    answers: "what did this account run, and where"
+    from: account
+    to: host
+    source: process
+    query: "select host, process, sha256, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from process_start where ts >= {window.from} and ts < {window.to} and user = {value} group by host, process, sha256 order by first_seen, host limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { host: host, sha256: hash }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_queries_corp
+    title: "Names the address looked up on the corporate networks"
+    answers: "which names did this corporate address look up"
+    from: address
+    to: domain
+    source: dns
+    query: "select query, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from dns where ts >= {window.from} and ts < {window.to} and client_ip = {value} and network = 'corp' group by query order by first_seen, query limit 500"
+    needs_window: true
+    inventory: dns-corp
+    empty_means: proven-negative
+    yields: { query: domain }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_queries_guest
+    title: "Names the address looked up on the guest network"
+    answers: "which names did this guest address look up through our resolver"
+    from: address
+    to: domain
+    source: dns
+    query: "select query, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from dns where ts >= {window.from} and ts < {window.to} and client_ip = {value} and network = 'guest' group by query order by first_seen, query limit 500"
+    needs_window: true
+    inventory: dns-guest
+    empty_means: not-seen
+    yields: { query: domain }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: domain_to_clients
+    title: "Clients that looked the name up"
+    answers: "who looked this name up"
+    from: domain
+    to: address
+    source: dns
+    query: "select client_ip, network, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from dns where ts >= {window.from} and ts < {window.to} and query = {value} group by client_ip, network order by first_seen, client_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_ip: address }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: domain_to_addresses
+    title: "Addresses the name resolved to"
+    answers: "which addresses did this name resolve to"
+    from: domain
+    to: address
+    source: dns
+    query: "select answer, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from dns where ts >= {window.from} and ts < {window.to} and query = {value} and answer is not null group by answer order by first_seen, answer limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { answer: address }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_names
+    title: "Names that resolved to the address"
+    answers: "which names resolved to this address"
+    from: address
+    to: domain
+    source: dns
+    query: "select query, min(ts) as first_seen, max(ts) as last_seen, count(*) as events from dns where ts >= {window.from} and ts < {window.to} and answer = {value} group by query order by first_seen, query limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { query: domain }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_proxy
+    title: "Sites the address visited through the proxy"
+    answers: "which sites did this address visit, and how much did it send"
+    from: address
+    to: domain
+    source: proxy
+    query: "select domain, user, method, min(ts) as first_seen, max(ts) as last_seen, count(*) as requests, sum(bytes_out) as sent, sum(bytes_in) as received from proxy where ts >= {window.from} and ts < {window.to} and client_ip = {value} group by domain, user, method order by first_seen, domain limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { domain: domain, user: account }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: account_to_proxy
+    title: "Sites the account visited through the proxy"
+    answers: "which sites did this account visit"
+    from: account
+    to: domain
+    source: proxy
+    query: "select domain, client_ip, method, min(ts) as first_seen, max(ts) as last_seen, count(*) as requests, sum(bytes_out) as sent from proxy where ts >= {window.from} and ts < {window.to} and user = {value} group by domain, client_ip, method order by first_seen, domain limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { domain: domain, client_ip: address }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: domain_to_proxy_clients
+    title: "Clients that visited the domain"
+    answers: "who visited this domain through the proxy"
+    from: domain
+    to: address
+    source: proxy
+    query: "select client_ip, user, min(ts) as first_seen, max(ts) as last_seen, count(*) as requests, sum(bytes_out) as sent from proxy where ts >= {window.from} and ts < {window.to} and domain = {value} group by client_ip, user order by first_seen, client_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_ip: address, user: account }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: domain_to_urls
+    title: "URLs requested on the domain"
+    answers: "which pages of this domain were requested"
+    from: domain
+    to: url
+    source: proxy
+    query: "select url, method, status, min(ts) as first_seen, max(ts) as last_seen, count(*) as requests from proxy where ts >= {window.from} and ts < {window.to} and domain = {value} group by url, method, status order by first_seen, url limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { url: url }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: url_to_proxy_clients
+    title: "Clients that requested the URL"
+    answers: "who requested this URL"
+    from: url
+    to: address
+    source: proxy
+    query: "select client_ip, user, method, status, min(ts) as first_seen, max(ts) as last_seen, count(*) as requests from proxy where ts >= {window.from} and ts < {window.to} and url = {value} group by client_ip, user, method, status order by first_seen, client_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_ip: address, user: account }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: address_to_flows_out
+    title: "Addresses the address connected to"
+    answers: "where did this address connect to, and how much"
+    from: address
+    to: address
+    source: flows
+    query: "select dst_ip, dst_port, proto, action, min(ts) as first_seen, max(ts) as last_seen, count(*) as connections, sum(bytes) as total_bytes from flows where ts >= {window.from} and ts < {window.to} and src_ip = {value} group by dst_ip, dst_port, proto, action order by first_seen, dst_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_ip: address }
+    times: { first: first_seen, last: last_seen, count: connections }
+  - id: address_to_flows_in
+    title: "Addresses that connected to the address"
+    answers: "who connected to this address"
+    from: address
+    to: address
+    source: flows
+    query: "select src_ip, dst_port, proto, action, min(ts) as first_seen, max(ts) as last_seen, count(*) as connections, sum(bytes) as total_bytes from flows where ts >= {window.from} and ts < {window.to} and dst_ip = {value} group by src_ip, dst_port, proto, action order by first_seen, src_ip limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address }
+    times: { first: first_seen, last: last_seen, count: connections }
+  - id: account_to_email
+    title: "Mail the account received"
+    answers: "what mail did this account receive, with which links and attachments"
+    from: account
+    to: url
+    source: email
+    query: "select ts, sender, subject, url, attachment_name, attachment_sha256, verdict from email where ts >= {window.from} and ts < {window.to} and recipient = {value} || '@corp.example' order by ts limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { url: url, attachment_sha256: hash }
+    times: { at: ts }
+  - id: hash_to_email
+    title: "Accounts mailed the attachment"
+    answers: "who was mailed this attachment"
+    from: hash
+    to: account
+    source: email
+    query: "select substr(recipient, 1, instr(recipient, '@') - 1) as account, sender, attachment_name, verdict, min(ts) as first_seen, max(ts) as last_seen, count(*) as messages from email where ts >= {window.from} and ts < {window.to} and attachment_sha256 = {value} group by recipient, sender, attachment_name, verdict order by first_seen, account limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    times: { first: first_seen, last: last_seen, count: messages }
+  - id: domain_to_email
+    title: "Accounts mailed a link to the domain"
+    answers: "who was mailed a link to this domain"
+    from: domain
+    to: account
+    source: email
+    query: "select substr(recipient, 1, instr(recipient, '@') - 1) as account, sender, url, verdict, min(ts) as first_seen, max(ts) as last_seen, count(*) as messages from email where ts >= {window.from} and ts < {window.to} and url like '%://' || {value} || '/%' group by recipient, sender, url, verdict order by first_seen, account limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account, url: url }
+    times: { first: first_seen, last: last_seen, count: messages }
+  - id: account_to_cloud
+    title: "Cloud calls the account made"
+    answers: "what did this account do in the cloud, and from where"
+    from: account
+    to: address
+    source: cloud
+    query: "select action, resource, src_ip, outcome, min(ts) as first_seen, max(ts) as last_seen, count(*) as calls from cloud_audit where ts >= {window.from} and ts < {window.to} and principal = {value} group by action, resource, src_ip, outcome order by first_seen, action limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address }
+    times: { first: first_seen, last: last_seen, count: calls }
+  - id: address_to_cloud
+    title: "Cloud calls made from the address"
+    answers: "which accounts called the cloud from this address"
+    from: address
+    to: account
+    source: cloud
+    query: "select principal, action, resource, outcome, min(ts) as first_seen, max(ts) as last_seen, count(*) as calls from cloud_audit where ts >= {window.from} and ts < {window.to} and src_ip = {value} group by principal, action, resource, outcome order by first_seen, principal limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { principal: account }
+    times: { first: first_seen, last: last_seen, count: calls }
+  - id: domain_to_cloud
+    title: "Cloud calls on a bucket named by the domain"
+    answers: "who touched a bucket at this host name"
+    from: domain
+    to: account
+    source: cloud
+    query: "select principal, action, resource, src_ip, min(ts) as first_seen, max(ts) as last_seen, count(*) as calls from cloud_audit where ts >= {window.from} and ts < {window.to} and resource like 'bucket/' || {value} || '/%' group by principal, action, resource, src_ip order by first_seen, principal limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { principal: account, src_ip: address }
+    times: { first: first_seen, last: last_seen, count: calls }
+  - id: address_to_reputation
+    title: "Feed verdicts on the address"
+    answers: "what do the feeds say about this address"
+    from: address
+    to: verdict
+    source: reputation
+    query: "select indicator, verdict, first_seen, feed from reputation where kind = 'address' and indicator = {value}"
+    empty_means: not-seen
+    yields: { verdict: verdict }
+  - id: domain_to_reputation
+    title: "Feed verdicts on the domain"
+    answers: "what do the feeds say about this domain"
+    from: domain
+    to: verdict
+    source: reputation
+    query: "select indicator, verdict, first_seen, feed from reputation where kind = 'domain' and indicator = {value}"
+    empty_means: not-seen
+    yields: { verdict: verdict }
+  - id: hash_to_reputation
+    title: "Feed verdicts on the hash"
+    answers: "what do the feeds say about this file hash"
+    from: hash
+    to: verdict
+    source: reputation
+    query: "select indicator, verdict, first_seen, feed from reputation where kind = 'hash' and indicator = {value}"
+    empty_means: not-seen
+    yields: { verdict: verdict }

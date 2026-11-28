@@ -1,0 +1,42 @@
+kind: source
+id: wifi
+title: WiFi controller log
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Records the WiFi controllers' connect and disconnect events, naming the device and the access point."
+answers:
+  - "which access point was this address on"
+  - "which devices joined this access point"
+  - "which access point did this host use"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. The message is free text, and a device that never roams leaves few rows; wired devices are not here."
+tables:
+  - name: wifi_events
+    about: "One row per event a WiFi controller logged."
+    time_column: ts
+    guarded: true
+    large_columns: [message]
+    columns:
+      - name: ts
+        meaning: "When the controller logged the event, in UTC."
+        reveals: "The controller's clock, which may not agree with the other sources'."
+      - name: ip
+        type: address
+        meaning: "The address the device had at the time."
+        reveals: "The address of the lease the device held, not a fixed identity."
+      - name: message
+        meaning: "The controller's message, as it wrote it."
+        reveals: "Names the device, the tail of its MAC and the access point; free text, so long and costly to read in bulk."
+        extract:
+          - { id: host, type: host, pattern: '^([a-z]{2,6}-[a-z0-9]{2,12}) [0-9a-f]{2}:[0-9a-f]{2} connected to' }
+          - { id: access_point, type: access_point, pattern: 'connected to (ap-[a-z]-\d{2})\.' }
+      - name: controller
+        meaning: "The controller that logged the event."
+        reveals: "One controller a site; the site of the device, not of its user."
+      - name: dt
+        meaning: "The day of ts (YYYY-MM-DD in UTC), the partition the lake prunes on."
+        reveals: "Not a local date; a query is billed for every whole day its window touches, so a narrow window is cheaper."
