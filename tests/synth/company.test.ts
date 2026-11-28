@@ -69,6 +69,7 @@ test("accounts, host names and MACs are unique and match the catalogue's type pa
   expect(servers.length).toBe(DEFAULT_PARAMS.hosts / 10);
   expect(servers.map((h) => h.name)).toContain("srv-db01");
   expect(servers.map((h) => h.name)).toContain("srv-file01");
+  expect(servers.slice(0, 3).map((h) => h.name)).toEqual(["srv-db01", "srv-bak01", "srv-app01"]);
   const ws = c.hosts.filter((h) => h.role === "workstation");
   ws.forEach((h, i) => expect(h.owner).toBe(people[i % people.length]!.account));
   for (const u of people) expect(u.host).toBe(ws.find((h) => h.owner === u.account)?.name ?? null);
@@ -80,11 +81,19 @@ test("accounts, host names and MACs are unique and match the catalogue's type pa
   for (const s of c.sites) { expect(s.access_points.length).toBe(3); for (const ap of s.access_points) expect(ap).toMatch(/^ap-[a-h]-\d{2}$/); }
 });
 
+test("the company always has at least three servers, the first three srv-db01, srv-bak01 and srv-app01, so every storyline has its server", () => {
+  const tiny = makeCompany(params({ users: 12, hosts: 16, sites: 2 }));
+  const servers = tiny.hosts.filter((h) => h.role === "server");
+  expect(servers.map((h) => h.name)).toEqual(["srv-db01", "srv-bak01", "srv-app01"]);
+  expect(servers.find((h) => h.name === "srv-bak01")!.owner).toBe("s.backup");
+  expect(tiny.hosts.filter((h) => h.role === "workstation").length).toBe(13);
+});
+
 test("the edges build: 8 users and 8 hosts on 2 sites; 2000 users and 3000 hosts on 8 sites", () => {
   const small = makeCompany(params({ users: 8, hosts: 8, sites: 2 }));
   expect(small.users.length).toBe(12);
   expect(small.hosts.length).toBe(8);
-  expect(small.hosts.filter((h) => h.role === "server").length).toBe(1);
+  expect(small.hosts.filter((h) => h.role === "server").map((h) => h.name)).toEqual(["srv-db01", "srv-bak01", "srv-app01"]);
   expect(small.sites.length).toBe(2);
   const big = makeCompany(params({ users: 2000, hosts: 3000, sites: 8 }));
   expect(big.users.length).toBe(2004);

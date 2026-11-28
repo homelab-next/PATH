@@ -16,7 +16,9 @@ const GIVEN = ["Ada", "Bram", "Cleo", "Dax", "Edda", "Fenn", "Gita", "Hale", "In
 const SURNAME_HEADS = ["ash", "bram", "cor", "dun", "elm", "fen", "gal", "hollin", "ivo", "jask", "kel", "lorn"];
 const SURNAME_TAILS = ["ford", "wick", "mere", "stone", "dale", "holt", "by", "worth", "combe", "ley"];
 const SERVICE = ["s.backup", "s.deploy", "s.scanner", "s.mailer"];
-const SERVER_ROLES = ["db", "file", "web", "bak", "app", "mail", "dc", "log", "print", "build"];
+const SERVER_ROLES = ["db", "bak", "app", "file", "web", "mail", "dc", "log", "print", "build"];
+/** A company has at least this many servers, so every storyline that needs one (and the backup host) has it. */
+const MIN_SERVERS = 3;
 const DEPARTMENTS = ["finance", "engineering", "sales", "operations", "support"];
 const GROUPS = ["all-staff", "admins", ...DEPARTMENTS, "service-accounts"];
 const WORKSTATION_OS = ["Examplix 11", "Examplix 12", "Demo OS 14"];
@@ -70,7 +72,7 @@ function makePeople(p: SynthParams, sites: Site[]): User[] {
 
 function makeHosts(p: SynthParams, sites: Site[], people: User[]): Host[] {
   const r = stream(p.seed, "company:hosts");
-  const servers = Math.max(1, Math.floor(p.hosts / 10));
+  const servers = Math.max(MIN_SERVERS, Math.floor(p.hosts / 10));
   const numbers = new Map<string, number>(sites.map((s) => [s.id, 10]));
   const nextIp = (site: Site): string => { const n = numbers.get(site.id)! + 1; numbers.set(site.id, n); return internalAddress(site, "corp", n); };
   const macs = new Set<string>();

@@ -12,7 +12,7 @@ import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
 import { rowBytes, TABLES, tableOf } from "../../src/synth/tables";
 
 // The content digest of the noise-only lake of TINY_PARAMS: the rows, not the file's layout.
-const TINY_DIGEST = "cb7cdf515316162270b9864ba2668b2ed80d3d2362d4604e87cb85c901d30388";
+const TINY_DIGEST = "4deb76df372f26636a5f51f6b7910d9fe23d42726d9b95c5cec9c21978228b57";
 
 let dir: string;
 let company: Company;
