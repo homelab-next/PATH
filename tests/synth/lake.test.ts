@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// The lake writer: thirteen tables of background noise in one SQLite file, its catalog, its hooks and its determinism.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { internalAddress, makeCompany, type Company } from "../../src/synth/company";
+import { readLakeCatalog } from "../../src/synth/format";
+import { buildLake, type DayTransform, type LakeBuild, type RowSource } from "../../src/synth/lake";
+import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
+import { rowBytes, TABLES, tableOf } from "../../src/synth/tables";
+
+// The content digest of the noise-only lake of TINY_PARAMS: the rows, not the file's layout.
+const TINY_DIGEST = "cb7cdf515316162270b9864ba2668b2ed80d3d2362d4604e87cb85c901d30388";
+
+let dir: string;
+let company: Company;
+let build: LakeBuild;
+let db: Database;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "pivot-lake-"));
+  company = makeCompany(TINY_PARAMS);
+  build = buildLake(join(dir, "lake.sqlite"), company);
+  db = new Database(build.file, { readonly: true });
+});
+afterAll(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const all = (sql: string, ...args: (string | number)[]): Record<string, unknown>[] => db.query(sql).all(...args) as Record<string, unknown>[];
+const days = Array.from({ length: TINY_PARAMS.days }, (_, n) => iso(dayStart(TINY_PARAMS, n)).slice(0, 10));
+const indexColumns = (d: Database, table: string): string[][] =>
+  (d.query(`PRAGMA index_list(${table})`).all() as { name: string }[])
+    .map((ix) => (d.query(`PRAGMA index_info(${ix.name})`).all() as { seqno: number; name: string }[]).sort((a, b) => a.seqno - b.seqno).map((c) => c.name));
+
+test("the lake has every table, the three meta tables, and an index on dt and on each key", () => {
+  const tables = all("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name as string).sort();
+  expect(tables).toEqual([...TABLES.map((t) => t.name), "_lake_meta", "_lake_partitions", "_lake_tables"].sort());
+  for (const t of TABLES) {
+    const cols = (db.query(`PRAGMA table_info(${t.name})`).all() as { name: string; type: string }[]);
+    expect(cols.map((c) => c.name)).toEqual(t.columns.map((c) => c.name));
+    expect(cols.map((c) => c.type)).toEqual(t.columns.map((c) => c.sql));
+    const ix = indexColumns(db, t.name);
+    if (t.partitioned) {
+      expect(ix).toContainEqual(["dt"]);
+      for (const k of t.keys) expect(ix).toContainEqual([k, "ts"]);
+    } else {
+      for (const k of t.keys) expect(ix).toContainEqual([k]);
+    }
+  }
+  const catalog = readLakeCatalog(db);
+  expect(catalog).not.toBeNull();
+  expect(catalog!.digest).toBe(build.digest);
+  expect(catalog!.params).toEqual({ ...TINY_PARAMS });
+  expect(catalog!.tables).toEqual(TABLES.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name), row_bytes: rowBytes(t), partitioned: t.partitioned })));
+  expect(build.tables.map((t) => t.name)).toEqual(TABLES.map((t) => t.name));
+  for (const t of TABLES) expect(Number(all(`SELECT count(*) AS n FROM ${t.name}`)[0]!.n)).toBeGreaterThan(0);
+});
+
+test("_lake_partitions holds, for every table and day, the rows that are there and rows * row_bytes * scale", () => {
+  const catalog = readLakeCatalog(db)!;
+  for (const t of TABLES) {
+    const parts = catalog.partitions.filter((p) => p.table === t.name);
+    if (!t.partitioned) {
+      const n = Number(all(`SELECT count(*) AS n FROM ${t.name}`)[0]!.n);
+      expect(parts).toEqual([{ table: t.name, dt: "", rows: n, bytes: n * rowBytes(t) * TINY_PARAMS.scale }]);
+      continue;
+    }
+    expect(parts.map((p) => p.dt)).toEqual(days);
+    for (const p of parts) {
+      const n = Number(all(`SELECT count(*) AS n FROM ${t.name} WHERE dt = ?`, p.dt)[0]!.n);
+      expect(p.rows).toBe(n);
+      expect(p.bytes).toBe(n * rowBytes(t) * TINY_PARAMS.scale);
+    }
+    const totals = build.tables.find((x) => x.name === t.name)!;
+    expect(totals.rows).toBe(parts.reduce((s, p) => s + p.rows, 0));
+    expect(totals.bytes).toBe(parts.reduce((s, p) => s + p.bytes, 0));
+  }
+  // Every seventh day holds the vulnerability scan; the others hold none of it.
+  const vulns = catalog.partitions.filter((p) => p.table === "vuln_findings");
+  expect(vulns[0]!.rows).toBeGreaterThan(0);
+  expect(vulns.slice(1).every((p) => p.rows === 0)).toBe(true);
+});
+
+test("every ts is inside the period and every dt is the day of its ts", () => {
+  const from = iso(dayStart(TINY_PARAMS, 0)), to = iso(dayStart(TINY_PARAMS, TINY_PARAMS.days));
+  for (const t of TABLES.filter((x) => x.partitioned)) {
+    const rows = all(`SELECT ts, dt FROM ${t.name} ORDER BY rowid`);
+    let last = "";
+    for (const r of rows) {
+      const ts = r.ts as string;
+      expect(ts).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(ts >= from && ts < to).toBe(true);
+      expect(r.dt).toBe(ts.slice(0, 10));
+      expect(ts >= last).toBe(true);
+      last = ts;
+    }
+  }
+});
+
+test("every address in the lake is the company's or an external's; every domain is a reserved example name", () => {
+  const allowed = new Set<string>([...company.hosts.map((h) => h.ip), ...company.externals.map((e) => e.address)]);
+  for (const s of company.sites) for (let n = 1; n <= 250; n++) allowed.add(internalAddress(s, "guest", n));
+  const reserved = (d: string) => d === company.domain || /^(?:[a-z0-9-]+\.)+example$/.test(d) || /^(?:[a-z0-9-]+\.)*example\.(?:com|net|org)$/.test(d);
+  const quad = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
+  const tld = /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|local|lan|internal|corp|home|example)\b/gi;
+  let quads = 0;
+  for (const t of TABLES) {
+    for (const r of all(`SELECT * FROM ${t.name}`)) {
+      for (const v of Object.values(r)) {
+        if (typeof v !== "string") continue;
+        for (const q of v.match(quad) ?? []) { quads++; expect(allowed.has(q)).toBe(true); }
+        for (const d of v.match(tld) ?? []) expect(reserved(d.toLowerCase())).toBe(true);
+      }
+    }
+  }
+  expect(quads).toBeGreaterThan(0);
+  const domains = [
+    ...all("SELECT query AS d FROM dns"), ...all("SELECT domain AS d FROM proxy"),
+    ...all("SELECT substr(sender, instr(sender, '@') + 1) AS d FROM email"),
+    ...all("SELECT substr(recipient, instr(recipient, '@') + 1) AS d FROM email"),
+  ].map((r) => r.d as string);
+  expect(domains.length).toBeGreaterThan(0);
+  for (const d of domains) expect(reserved(d)).toBe(true);
+  for (const r of all("SELECT url FROM proxy UNION SELECT url FROM email WHERE url IS NOT NULL")) expect(reserved(new URL(r.url as string).hostname)).toBe(true);
+  for (const r of all("SELECT cve FROM vuln_findings")) expect(r.cve).toMatch(/^CVE-2099-\d{4}$/);
+  for (const r of all("SELECT message FROM wifi_events")) {
+    expect(r.message).toMatch(/^(?:(?:ws-\d{4}|srv-[a-z]{2,6}\d{2}) [0-9a-f]{2}:[0-9a-f]{2} connected to ap-[a-z]-\d{2}\. Connection Info: channel \d+|client [0-9a-f]{2}:[0-9a-f]{2} disconnected)$/);
+  }
+  expect(Number(all("SELECT count(*) AS n FROM assets")[0]!.n)).toBe(company.hosts.length);
+  expect(all("SELECT host FROM assets ORDER BY host").map((r) => r.host)).toEqual(company.hosts.map((h) => h.name).sort());
+});
+
+test("a row a RowSource adds is in the table, in time order, and counted in its partition", () => {
+  const file = join(dir, "with-source.sqlite");
+  const at = iso(dayStart(TINY_PARAMS, 1) + 12 * 3_600_000 + 1);
+  const victim = company.users[0]!;
+  const source: RowSource = {
+    name: "test-story",
+    rows: (table, day) => (table.name === "signins" && day === 1
+      ? [{ ts: at, user: victim.account, src_ip: company.externals[0]!.address, user_agent: "StoryAgent/1.0", mfa: "failed", outcome: "failure", country: "Elsewhere", city: "Far", app: "mail", dt: "1999-01-01" }]
+      : []),
+  };
+  const b = buildLake(file, company, { sources: [source] });
+  const d = new Database(file, { readonly: true });
+  try {
+    const rows = d.query("SELECT rowid AS id, * FROM signins ORDER BY rowid").all() as Record<string, unknown>[];
+    const added = rows.filter((r) => r.user_agent === "StoryAgent/1.0");
+    expect(added.length).toBe(1);
+    expect(added[0]!.dt).toBe(at.slice(0, 10));
+    expect(added[0]!.ts).toBe(at);
+    const i = rows.indexOf(added[0]!);
+    if (i > 0) expect((rows[i - 1]!.ts as string) <= at).toBe(true);
+    if (i < rows.length - 1) expect((rows[i + 1]!.ts as string) >= at).toBe(true);
+    const part = readLakeCatalog(d)!.partitions.find((p) => p.table === "signins" && p.dt === at.slice(0, 10))!;
+    const before = readLakeCatalog(db)!.partitions.find((p) => p.table === "signins" && p.dt === at.slice(0, 10))!;
+    expect(part.rows).toBe(before.rows + 1);
+    expect(part.bytes).toBe((before.rows + 1) * rowBytes(tableOf("signins")) * TINY_PARAMS.scale);
+    expect(b.digest).not.toBe(build.digest);
+  } finally {
+    d.close();
+  }
+});
+
+test("a DayTransform that drops a table's rows of one day leaves that partition with zero rows and zero bytes", () => {
+  const file = join(dir, "with-transform.sqlite");
+  const drop: DayTransform = { name: "drop", apply: (table, day, rows) => (table.name === "proxy" && day === 2 ? [] : rows) };
+  buildLake(file, company, { transforms: [drop] });
+  const d = new Database(file, { readonly: true });
+  try {
+    const parts = readLakeCatalog(d)!.partitions.filter((p) => p.table === "proxy");
+    expect(parts.map((p) => p.dt)).toEqual(days);
+    expect(parts[2]).toEqual({ table: "proxy", dt: days[2]!, rows: 0, bytes: 0 });
+    expect(Number((d.query("SELECT count(*) AS n FROM proxy WHERE dt = ?").get(days[2]!) as { n: number }).n)).toBe(0);
+    expect(parts[1]!.rows).toBeGreaterThan(0);
+  } finally {
+    d.close();
+  }
+});
+
+test("buildLake refuses a file that exists", () => {
+  const file = join(dir, "taken.sqlite");
+  writeFileSync(file, "not a lake");
+  expect(() => buildLake(file, company)).toThrow(`${file} already exists`);
+  expect(readFileSync(file, "utf8")).toBe("not a lake");
+  expect(() => buildLake(build.file, company)).toThrow(`${build.file} already exists`);
+});
+
+test("two builds of the same parameters are the same file, byte for byte, and have the same digest", () => {
+  const file = join(dir, "again.sqlite");
+  const again = buildLake(file, makeCompany({ ...TINY_PARAMS }));
+  expect(again.digest).toBe(build.digest);
+  expect(again.tables).toEqual(build.tables);
+  expect(Buffer.compare(readFileSync(file), readFileSync(build.file))).toBe(0);
+  expect(build.digest).toBe(TINY_DIGEST);
+});
+
+test("another seed gives another digest; another scale gives the same rows and other partition bytes", () => {
+  const seeded = buildLake(join(dir, "seed.sqlite"), makeCompany({ ...TINY_PARAMS, seed: 16 }));
+  expect(seeded.digest).not.toBe(build.digest);
+  const scaled = buildLake(join(dir, "scale.sqlite"), makeCompany({ ...TINY_PARAMS, scale: 100 }));
+  expect(scaled.digest).toBe(build.digest);
+  expect(scaled.tables.map((t) => t.rows)).toEqual(build.tables.map((t) => t.rows));
+  for (const [i, t] of scaled.tables.entries()) expect(t.bytes * TINY_PARAMS.scale).toBe(build.tables[i]!.bytes * 100);
+  expect(scaled.tables.some((t, i) => t.bytes !== build.tables[i]!.bytes)).toBe(true);
+});
+
+test("no file under src/synth names Math.random, Date.now or a Date made with no argument", () => {
+  const root = join(import.meta.dir, "../../src/synth");
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+  expect(files).toContain("lake.ts");
+  for (const f of files) {
+    const text = readFileSync(join(root, f), "utf8");
+    expect({ f, hit: /Math\.random|Date\.now|new Date\(\s*\)|\bDate\(\s*\)/.test(text) }).toEqual({ f, hit: false });
+  }
+  expect(existsSync(join(root, "noise.ts"))).toBe(true);
+});
