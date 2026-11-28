@@ -9,7 +9,7 @@ import type { QueryOutcome, QueryRequest } from "./types";
 export type LocalSpec =
   | { kind: "sql"; path: string }                                   // resolved and checked to be inside the root by the connector
   | { kind: "files"; files: { table: TableManifest; path: string; file: string }[] }
-  | { kind: "fakeathena"; path: string; scan: Scan; cost: Cost };          // a synthetic lake, checked by the connector; scan and cost are this query's
+  | { kind: "fakeathena"; path: string; scan: Scan; cost: Cost; tables: string[] }; // a synthetic lake, checked by the connector; scan, cost and the tables priced are this query's
 
 const EMPTY_RESULT = new TextEncoder().encode('{"columns":[],"rows":[]}');
 const CHILD = new URL("./local-child.ts", import.meta.url).pathname;

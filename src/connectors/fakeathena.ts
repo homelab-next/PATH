@@ -6,12 +6,13 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Cost } from "../types";
 import type { SourceManifest } from "../catalogue/manifests";
-import { assertReadOnly, checkGuardedShape, checkGuardrails, GuardError } from "../guard/sqlguard";
+import { assertReadOnly, checkGuardedShape, checkGuardrails, GuardError, stripForAnalysis, tablePattern } from "../guard/sqlguard";
 import type { TableGuard } from "../guard/sqlguard";
 import { readLakeCatalog } from "../synth/format";
 import type { LakeCatalog } from "../synth/format";
 import { ESTIMATE_PREFIX, isEstimate, pricingOf, scanOf, tableProblem } from "./fakeathena-cost";
 import type { Pricing, Scan } from "./fakeathena-cost";
+import { planTables } from "./fakeathena-plan";
 import { renderLiteral } from "./literals";
 import { LocalQueryHost } from "./local-host";
 import { effectiveBound, PLACEHOLDER } from "./placeholders";
@@ -86,8 +87,11 @@ export class FakeAthenaConnector implements Connector {
     return this.source.tables.filter((t) => t.guarded).map((t) => ({ table: t.name, time_column: t.time_column, large_columns: t.large_columns }));
   }
 
-  /** Guards the request as the trino connector does (a literal rendering, with an estimate's prefix in place) and keeps it to its own tables. Returns the statement without the prefix. */
-  private check(req: QueryRequest): { rest: string; estimate: boolean; lake: LakeCatalog } {
+  /**
+   * Guards the request as the trino connector does (a literal rendering, with an estimate's prefix in place) and keeps it to its own tables,
+   * by its text and then by the tables SQLite's plan opens. Returns the statement without the prefix and the tables the plan opens.
+   */
+  private check(req: QueryRequest): { rest: string; estimate: boolean; lake: LakeCatalog; opened: string[] } {
     const estimate = isEstimate(req.text);
     const rest = estimate ? req.text.replace(/^\s*explain\s*\([^)]*\)\s*/i, "") : req.text;
     const guarded = estimate ? ESTIMATE_PREFIX + rest : rest;
@@ -106,7 +110,23 @@ export class FakeAthenaConnector implements Connector {
     const lake = this.catalog();
     const problem = tableProblem(rest, this.source.id, this.source.tables.map((t) => t.name), lake);
     if (problem !== null) throw new ConnectorError(problem);
-    return { rest, estimate, lake };
+    // the plan sees what the statement reads, however it is spelled: only the source's own tables, and a guarded one only where the guard saw it
+    const own = this.source.tables.map((t) => t.name.toLowerCase());
+    let plan: { tables: string[]; foreign: boolean };
+    try {
+      plan = planTables(this.db!, renderSql({ ...req, text: rest }));
+    } catch (err) {
+      // an estimate executes nothing and reads no row, so one of a statement SQLite cannot compile is priced from its text; a run is refused
+      if (!estimate || !(err instanceof ConnectorError)) throw err;
+      plan = { tables: [], foreign: false };
+    }
+    if (plan.foreign) throw new ConnectorError("this source's queries name only its own tables");
+    const other = plan.tables.find((t) => !own.includes(t));
+    if (other !== undefined) throw new ConnectorError(`table ${other} is not one of source ${this.source.id}'s tables`);
+    const seen = stripForAnalysis(sql);
+    const hidden = guards.find((g) => plan.tables.includes(g.table.toLowerCase()) && !tablePattern(g.table).test(seen));
+    if (hidden !== undefined) throw new ConnectorError(`table ${hidden.table} is read where the guard cannot see it; name it without quotes`);
+    return { rest, estimate, lake, opened: plan.tables };
   }
 
   render(req: QueryRequest): string {
@@ -134,8 +154,8 @@ export class FakeAthenaConnector implements Connector {
   }
 
   async run(req: QueryRequest): Promise<QueryOutcome> {
-    const { rest, estimate, lake } = this.check(req);
-    const scan = scanOf(rest, req.window, lake, this.pricing);
+    const { rest, estimate, lake, opened } = this.check(req);
+    const scan = scanOf(rest, req.window, lake, this.pricing, opened);
     if (estimate) {
       const columns = [...SCAN_COLUMNS];
       const rows = [[scan.bytes_scanned, scan.billed_bytes, scan.partitions, scan.usd]];
@@ -146,7 +166,7 @@ export class FakeAthenaConnector implements Connector {
       throw new ConnectorError(`the budget of ${req.budget} USD is below the cost of this query (${cost.amount} USD); not run`);
     }
     // each query carries its own price to the child, which writes it into the result beside the rows
-    const spec = { kind: "fakeathena" as const, path: this.path(), scan, cost };
+    const spec = { kind: "fakeathena" as const, path: this.path(), scan, cost, tables: opened };
     this.host ??= new LocalQueryHost(spec);
     return this.host.query(req, spec);
   }

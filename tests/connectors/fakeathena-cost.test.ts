@@ -142,3 +142,60 @@ test("scanOf is pure: the same inputs give the same Scan, and its inputs are not
   expect(JSON.stringify([catalog, w, pricing])).toBe(before);
   expect(catalog).toEqual(CATALOG);
 });
+
+// ---------- v0.3.1: review findings ----------
+
+test("tableProblem refuses a string literal in a table's place, and any quoted name, that names another source's table, in any letter case", () => {
+  for (const sql of [
+    "select * from 'beta'",
+    "select * from 'BeTa'",
+    "select c1 from alpha join 'beta' on alpha.c1 = 1",
+    "select c1 from alpha where c1 in (select c1 from 'beta')",
+    "with b as (select c1 from 'beta') select c1 from b",
+    "select * from (select * from 'beta') v",
+    "select * from \"Beta\"",
+    "select * from `beta`",
+    "select * from [beta]",
+  ]) expect(`${sql} -> ${tableProblem(sql, "a", ["alpha"], CATALOG)}`).toBe(`${sql} -> table beta is not one of source a's tables`);
+});
+
+test("tableProblem refuses a literal or quoted name that is a meta table, sqlite_* or pragma_*, wherever it stands", () => {
+  for (const sql of [
+    "select name, sql from 'sqlite_master'", "select * from 'SQLITE_SCHEMA'", "select key, value from '_lake_meta'",
+    "select * from \"_lake_partitions\"", "select * from `sqlite_master`", "select * from [_Lake_Tables]",
+    "select name from 'pragma_table_info'", "select c1 from alpha where c1 in (select name from 'sqlite_master')",
+  ]) expect(`${sql} -> ${tableProblem(sql, "a", ["alpha"], CATALOG)}`).toBe(`${sql} -> this source's queries name only its own tables`);
+});
+
+test("tableProblem still lets a value that happens to be a table's name, and the source's own table quoted", () => {
+  for (const sql of [
+    "select c1 from alpha where c1 = 'beta'",
+    "select c1 from alpha where c1 in ('beta', 'gamma')",
+    "select c1 from 'alpha' where ts >= $from",
+    "select c1 from \"ALPHA\" where ts >= $from",
+    "with b as (select c1 from alpha) select c1 from b",
+  ]) expect(`${sql} -> ${tableProblem(sql, "a", ["alpha"], CATALOG)}`).toBe(`${sql} -> null`);
+});
+
+test("a window end with an offset is priced by its UTC day, so a positive offset never drops a day", () => {
+  // 01:00 at +05:00 on the 3rd is 20:00 UTC on the 2nd: the 2nd and 3rd are touched
+  const zoned = scanOf(ALL_ALPHA, win("2026-10-03T01:00:00+05:00", "2026-10-04T00:00:00.000Z"), CATALOG, PLAIN);
+  expect(zoned.partitions).toBe(2);
+  expect(zoned.bytes_scanned).toBe(2 * DAY_BYTES);
+  // and a to with an offset: 02:00 at +03:00 on the 4th is 23:00 UTC on the 3rd
+  const toZoned = scanOf(ALL_ALPHA, win("2026-10-02T00:00:00.000Z", "2026-10-04T02:00:00+03:00"), CATALOG, PLAIN);
+  expect(toZoned.partitions).toBe(2);
+});
+
+test("a placeholder's name is not counted as a column the statement names", () => {
+  const two = scanOf("select ts from alpha where ts >= $from and c1 = 1", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN);
+  const placeholder = scanOf("select ts from alpha where ts >= {window.from} and c1 = {c2}", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN);
+  expect(placeholder.bytes_scanned).toBe(two.bytes_scanned);
+});
+
+test("scanOf prices a table the plan opened even when the text does not name it", () => {
+  const text = scanOf("select ts from alpha where ts >= $from", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN);
+  const withPlan = scanOf("select ts from alpha where ts >= $from", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN, ["alpha", "gamma"]);
+  expect(withPlan.bytes_scanned).toBeGreaterThan(text.bytes_scanned);
+  expect(scanOf("select ts from alpha where ts >= $from", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN, ["alpha"])).toEqual(text);
+});

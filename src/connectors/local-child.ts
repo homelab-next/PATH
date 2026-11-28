@@ -2,9 +2,10 @@
 // The program a LocalQueryHost runs, one process per query: JSON { spec, req } on standard input, one JSON line on standard output.
 import { Database } from "bun:sqlite";
 import { basename } from "node:path";
+import { planTables } from "./fakeathena-plan";
 import { buildFilesDatabase, statFiles, withNotes } from "./files";
 import type { LocalSpec } from "./local-host";
-import { runOnDatabase } from "./sqlite";
+import { renderSql, runOnDatabase } from "./sqlite";
 import { ConnectorError } from "./types";
 import type { QueryOutcome, QueryRequest } from "./types";
 
@@ -17,6 +18,9 @@ function answer(spec: LocalSpec, req: QueryRequest): QueryOutcome {
       throw new ConnectorError(`cannot open lake ${basename(spec.path)}: ${(err as Error).message}`);
     }
     try {
+      // defence in depth: the statement opens only the tables its price covers, read from SQLite's own plan before anything runs
+      const plan = planTables(db, renderSql(req));
+      if (plan.foreign || plan.tables.some((t) => !spec.tables.includes(t))) throw new ConnectorError("the query opens a table this source may not read");
       const out = runOnDatabase(db, req);
       // the raw bytes carry what the statement scanned beside the rows; rowsOfSqlRaw ignores the stats
       const raw = new TextEncoder().encode(JSON.stringify({ columns: out.columns, rows: out.rows, stats: spec.scan }));

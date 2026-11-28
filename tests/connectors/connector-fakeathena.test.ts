@@ -16,6 +16,8 @@ import { TrinoConnector } from "../../src/connectors/trino";
 import { FakeAthenaConnector, statsOfRaw } from "../../src/connectors/fakeathena";
 import { pricingOf, scanOf } from "../../src/connectors/fakeathena-cost";
 import type { Scan } from "../../src/connectors/fakeathena-cost";
+import { planTables } from "../../src/connectors/fakeathena-plan";
+import { LocalQueryHost } from "../../src/connectors/local-host";
 import { rowsOfBlob } from "../../src/connectors/rows";
 import { rowsOfSqlRaw, sqlRaw } from "../../src/connectors/sqlite";
 import { readLakeCatalog, writeLakeCatalog } from "../../src/synth/format";
@@ -40,6 +42,8 @@ function makeLake(path: string): void {
   db.run("CREATE TABLE signins (ts TEXT, account TEXT, src_ip TEXT, result TEXT, dt TEXT)");
   db.run("CREATE TABLE dns (ts TEXT, host TEXT, query TEXT, answer TEXT, dt TEXT)");
   db.run("CREATE TABLE assets (host TEXT, owner TEXT, site TEXT)");
+  db.run("CREATE INDEX signins_dt ON signins (dt)");
+  db.run("CREATE INDEX dns_host_ts ON dns (host, ts)");
   const partitions: LakePartition[] = [];
   DAYS.forEach((dt, d) => {
     for (let i = 0; i < 4; i++) {
@@ -364,7 +368,7 @@ function importsOf(file: string, seen = new Set<string>()): Set<string> {
 }
 
 test("the connector and the cost model import nothing that reaches a network, and a run calls fetch zero times", async () => {
-  for (const f of ["connectors/fakeathena.ts", "connectors/fakeathena-cost.ts", "connectors/literals.ts"]) {
+  for (const f of ["connectors/fakeathena.ts", "connectors/fakeathena-cost.ts", "connectors/fakeathena-plan.ts", "connectors/literals.ts"]) {
     const text = readFileSync(join(SRC, f), "utf8");
     for (const re of NETWORK) expect(`${f}: ${re.test(text)}`).toBe(`${f}: false`);
     expect(/from\s+["']\.\/(?:http|trino)["']/.test(text)).toBe(false);
@@ -404,3 +408,111 @@ test("the file's bytes are the same after a hundred queries", async () => {
   } finally { c.close(); }
   expect(readFileSync(lake).equals(before)).toBe(true);
 }, 60_000);
+
+// ---------- v0.3.1: a table named by a string literal or a quoted name, and the plan's own tables ----------
+
+const free = (): FakeAthenaConnector => make({ id: "assets", tables: [table("assets", false)], cost: { weight: 0, unit: "USD" } });
+const ESCAPES = [
+  "select * from 'signins'",
+  "select * from 'SignIns'",
+  "select name, sql from 'sqlite_master'",
+  "select * from 'sqlite_schema'",
+  "select key, value from '_lake_meta'",
+  "select host from assets where host in (select account from 'signins')",
+  "with s as (select account from 'signins') select * from s",
+  "select * from (select * from 'signins') v",
+  "select * from \"signins\"",
+  "select * from \"SIGNINS\"",
+  "select * from `signins`",
+  "select * from [signins]",
+  "select * from assets, 'signins'",
+  "select * from assets, 'sqlite_master'",
+  "select * from assets, 'dns' as d where d.host = assets.host",
+];
+
+test("a free source cannot read another source's table, a meta table or the schema through a string literal or a quoted name; nothing runs", async () => {
+  const before = readFileSync(lake);
+  const c = free();
+  try {
+    for (const text of ESCAPES) {
+      const r = req(text);
+      expect(`${text}: ${String(refusal(() => c.render(r)))}`).not.toBe(`${text}: null`);
+      let ran: unknown = null;
+      try { ran = await c.run(r); } catch { /* refused */ }
+      expect(`${text}: ${JSON.stringify(ran)}`).toBe(`${text}: null`);
+      let estimated: unknown = null;
+      try { estimated = await c.run(c.estimateRequest(r)!); } catch { /* refused */ }
+      expect(`${text}: ${JSON.stringify(estimated)}`).toBe(`${text}: null`);
+    }
+  } finally { c.close(); }
+  expect(readFileSync(lake).equals(before)).toBe(true);
+});
+
+test("the plan's tables: a comma join to a string literal, which the text cannot see, is refused by the plan", async () => {
+  const c = free();
+  try {
+    expect(() => c.render(req("select * from assets, 'signins'"))).toThrow("table signins is not one of source assets's tables");
+    expect(() => c.render(req("select * from assets, 'sqlite_master'"))).toThrow("this source's queries name only its own tables");
+  } finally { c.close(); }
+});
+
+test("planTables reads the tables SQLite opens: an index is its table, the schema and a virtual table are foreign, and nothing is executed", () => {
+  const db = new Database(lake, { readonly: true });
+  try {
+    expect(planTables(db, "select account from signins where ts >= $a and ts < $b")).toEqual({ tables: ["signins"], foreign: false });
+    expect(planTables(db, "select host from dns indexed by dns_host_ts where host = 'x'")).toEqual({ tables: ["dns"], foreign: false });
+    expect(planTables(db, "select * from assets, 'dns'")).toEqual({ tables: ["assets", "dns"], foreign: false });
+    expect(planTables(db, "with s as (select account from 'signins') select * from s join assets on assets.owner = s.account")).toEqual({ tables: ["assets", "signins"], foreign: false });
+    expect(planTables(db, "select * from 'sqlite_master'").foreign).toBe(true);
+    expect(planTables(db, "select * from temp.sqlite_master").foreign).toBe(true);
+    expect(planTables(db, "select * from \"pragma_table_info\"('signins')").foreign).toBe(true);
+    expect(() => planTables(db, "select approx_distinct(account) from signins")).toThrow("the source refused the query");
+  } finally { db.close(); }
+});
+
+test("a guarded table the plan opens but the guard cannot see (a string literal) is refused, not run unwindowed", async () => {
+  const c = make();
+  try {
+    for (const text of [
+      "select account from 'signins'",
+      "select account from 'SIGNINS' where ts >= {window.from} and ts < {window.to}",
+      "with s as (select account from 'signins') select account from s",
+    ]) {
+      expect(() => c.render(req(text))).toThrow("table signins is read where the guard cannot see it; name it without quotes");
+      await expect(c.run(req(text))).rejects.toThrow("table signins is read where the guard cannot see it");
+    }
+    // a double-quoted name is one the guard sees, so it is held to the window shape
+    expect(c.run(req("select account from \"signins\""))).rejects.toBeInstanceOf(GuardError);
+  } finally { c.close(); }
+});
+
+test("the query child refuses a statement that opens a table its spec does not price, whatever the parent decided", async () => {
+  const host = new LocalQueryHost({ kind: "fakeathena", path: lake, scan: { bytes_scanned: 0, billed_bytes: 0, partitions: 0, usd: 0 }, cost: { amount: 0, unit: "USD" }, tables: ["assets"] });
+  try {
+    for (const text of ["select * from 'signins'", "select * from assets, 'dns'", "select name from 'sqlite_master'"]) {
+      await expect(host.query(req(text))).rejects.toThrow("the query opens a table this source may not read");
+    }
+    const ok = await host.query(req("select host from assets"));
+    expect(ok.rows.length).toBe(2);
+  } finally { host.close(); }
+});
+
+test("legitimate queries still run and price as the text says: own tables plain, quoted, in a CTE and in a subquery", async () => {
+  const c = make({ tables: [table("signins", true), table("assets", false)] });
+  try {
+    const shaped = await c.run(req(SHAPED, { who: "ada" }));
+    expect(shaped.cost).toEqual({ amount: priceOf(SHAPED, WIN3).usd, unit: "USD" });
+    for (const text of [
+      "select host, owner from assets",
+      "select host from \"assets\"",
+      "select host from 'assets'",
+      "with a as (select host, owner from assets) select host from a",
+      "select * from (select host from assets) v",
+      "select host from assets where owner = 'signins'",
+    ]) {
+      const out = await c.run(req(text));
+      expect(out.rows.length).toBe(text.includes("'signins'") ? 0 : 2);
+      expect(out.cost).toEqual({ amount: priceOf(text, WIN3).usd, unit: "USD" });
+    }
+  } finally { c.close(); }
+});
