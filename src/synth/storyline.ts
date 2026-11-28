@@ -4,10 +4,11 @@
 // renders its ground truth. Every draw comes from stream(seed, "story:<id>:<name>"); nothing reads the clock.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isPlainObject } from "../base/canonical";
+import { canonical, isPlainObject, type Json } from "../base/canonical";
 import { sha256Hex } from "../base/hash";
 import { internalAddress, type Company, type Site } from "./company";
 import type { RowSource } from "./lake";
+import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso } from "./params";
 import { stream, type Rng } from "./rng";
 import { TABLES, type Row, type TableSpec } from "./tables";
@@ -67,6 +68,8 @@ export interface Storyline {
   id: string; title: string; malicious: boolean; case_type: string; span_days: number;
   start: { earliest: number; latest: number; hour: number };
   params: Record<string, string | number>;
+  /** The drop rules of the mess this storyline's rows are left to, on purpose (its truth must say so); none by default. */
+  mess: DropRule[];
   cast: Record<string, CastSpec>;
   events: EventSpec[];
   task: TaskSpec;
@@ -183,7 +186,7 @@ export function parseStoryline(text: string): Storyline {
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
   const c: Checker = new Checker(rawId ?? "(no id)");
   const o = c.obj(raw, "the manifest");
-  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "cast", "events", "task", "truth"]);
+  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "cast", "events", "task", "truth"]);
   if (o.kind !== "storyline") c.fail("the manifest's kind must be storyline");
   if (rawId === null) c.fail("id must match ^[a-z][a-z0-9-]{1,40}$");
   const id = rawId;
@@ -206,6 +209,15 @@ export function parseStoryline(text: string): Storyline {
       if (!CAST_NAME.test(k)) c.fail(`params has a key ${k} that is not a name`);
       if (typeof v !== "string" && !(typeof v === "number" && Number.isFinite(v))) c.fail(`params.${k} must be a number or text`);
       params[k] = v;
+    }
+  }
+
+  const mess: DropRule[] = [];
+  if (o.mess !== undefined) {
+    if (!Array.isArray(o.mess)) c.fail(`mess must be a list of rules (${DROP_RULES.join(", ")})`);
+    for (const x of o.mess) {
+      if (!(DROP_RULES as readonly unknown[]).includes(x)) c.fail(`mess names ${String(x)}, which is not a rule that drops rows (${DROP_RULES.join(", ")})`);
+      if (!mess.includes(x as DropRule)) mess.push(x as DropRule);
     }
   }
 
@@ -341,7 +353,7 @@ export function parseStoryline(text: string): Storyline {
     return { claim, likelihood: f.likelihood as TruthFinding["likelihood"], confidence: f.confidence as TruthFinding["confidence"] };
   });
 
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, cast, events, task, truth: { summary, entities, findings } };
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, cast, events, task, truth: { summary, entities, findings } };
 }
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -554,7 +566,18 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 }
 
 /** Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`. */
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource } {
+/** A row as a table stores it, as one string: every column, `dt` the day of `ts`. What the mess is handed, so a storyline row is known by it. */
+function storedKey(t: TableSpec, row: Row): string {
+  const o: Record<string, Json> = {};
+  for (const c of t.columns) o[c.name] = c.name === "dt" ? String(row.ts ?? "").slice(0, 10) : (row[c.name] ?? null);
+  return canonical(o);
+}
+
+/**
+ * Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`.
+ * `keep` is for the mess (makeMess's `keep`): true for a storyline's row, so a drop rule leaves it, unless that storyline names the rule.
+ */
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
@@ -618,5 +641,19 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row.ts as string).slice(0, 10) === dt).map((row) => ({ ...row })));
     },
   };
-  return { placed, left_out, source };
+  const kept = new Map<DropRule, Map<string, Set<string>>>(DROP_RULES.map((r) => [r, new Map()]));
+  for (const pl of placed) {
+    for (const [table, xs] of pl.rows) {
+      const spec = TABLES.find((x) => x.name === table)!;
+      for (const rule of DROP_RULES) {
+        if (pl.storyline.mess.includes(rule)) continue;
+        const byTable = kept.get(rule)!;
+        const keys = byTable.get(table) ?? new Set<string>();
+        for (const row of xs) keys.add(storedKey(spec, row));
+        byTable.set(table, keys);
+      }
+    }
+  }
+  const keep: KeepRow = (rule, table, row) => kept.get(rule)?.get(table.name)?.has(storedKey(table, row)) ?? false;
+  return { placed, left_out, source, keep };
 }

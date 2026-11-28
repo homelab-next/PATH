@@ -11,6 +11,7 @@ import { buildLake } from "../../src/synth/lake";
 import { makeMess, type Mess, type MessNote, type MessRecord } from "../../src/synth/mess";
 import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
 import { rowBytes, TABLES } from "../../src/synth/tables";
+import { parseStoryline, placeStorylines, type Placed } from "../../src/synth/storyline";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -223,4 +224,63 @@ test("the partitions' rows and bytes are the rows that are there after the mess"
   expect(rowsOf(messy, "proxy", gapDay)).toBeLessThan(rowsOf(plain, "proxy", gapDay));
   const dupDay = note("dns-duplicates").from!.slice(0, 10);
   expect(rowsOf(messy, "dns", dupDay)).toBe(count(messy, "SELECT count(*) AS n FROM dns WHERE dt = ?", dupDay));
+});
+
+/** A storyline that writes rows the three drop rules would take: proxy all period, flows of the last site, guest dns. */
+function exposed(id: string, mess: string[] | null): string {
+  const last = TINY_PARAMS.sites - 1;
+  return JSON.stringify({
+    kind: "storyline", id, title: `A synthetic storyline in the way of the mess (${id})`, malicious: false, case_type: "fixture", span_days: TINY_PARAMS.days,
+    start: { earliest: 0, latest: 0, hour: 0 },
+    ...(mess === null ? {} : { mess }),
+    cast: {
+      far: { pick: "host", where: { site: `site-${String.fromCharCode(97 + last)}` } },
+      guest: { pick: "new_device" },
+      out: { pick: "external_address" },
+    },
+    events: [
+      { table: "proxy", at: "+00:00:30", repeat: { count: 190, every_s: 1800 }, row: { client_ip: "{{far.ip}}", user: "{{far.owner}}", method: "GET", url: `https://{{out.domain}}/${id}`, domain: "{{out.domain}}", status: 200, bytes_out: 777, bytes_in: 7 } },
+      { table: "flows", at: "+00:01:00", repeat: { count: 40, every_s: 3600 }, row: { src_ip: "{{far.ip}}", dst_ip: "{{out.address}}", dst_port: 443, proto: "tcp", bytes: 4242, packets: 4, action: "allow" } },
+      { table: "dns", at: "+00:02:00", repeat: { count: 40, every_s: 3600 }, row: { client_ip: "{{guest.ip}}", query: `${id}.{{out.domain}}`, qtype: "A", answer: "{{out.address}}" } },
+    ],
+    task: { title: "t", question: "What is {{far.name}}?", starting: [{ type: "host", value: "{{far.name}}" }], window: { before_days: 0, after_days: 0 }, want: "host", seed_route: ["host_to_asset"] },
+    truth: { summary: "s", entities: [], findings: [{ claim: "c", likelihood: "likely", confidence: "low" }] },
+  });
+}
+
+test("a storyline's rows survive the gap, the coverage and the guest dns rules, unless its manifest names the rule under mess", () => {
+  const kept = parseStoryline(exposed("story-kept", null));
+  const named = parseStoryline(exposed("story-named", ["gap", "coverage", "dns_guest"]));
+  expect(kept.mess).toEqual([]);
+  expect(named.mess).toEqual(["gap", "coverage", "dns_guest"]);
+  expect(() => parseStoryline(exposed("story-bad", ["skew"]))).toThrow("storyline story-bad: mess names skew, which is not a rule that drops rows (gap, coverage, dns_guest)");
+  const placed = placeStorylines([kept, named], company);
+  expect(placed.left_out).toEqual([]);
+  const m = makeMess(company, { keep: placed.keep });
+  const file = buildLake(join(dir, "stories.sqlite"), company, { sources: [placed.source], transforms: m.transforms }).file;
+  const db = new Database(file, { readonly: true });
+  try {
+    const n = (sql: string, ...args: string[]): number => count(db, sql, ...args);
+    const gap = note("proxy-gap");
+    // the gap's six hours hold the kept storyline's proxy rows, and none of the one that named the rule
+    expect(n("SELECT count(*) AS n FROM proxy WHERE url LIKE '%/story-kept' AND ts >= ? AND ts < ?", gap.from!, gap.to!)).toBe(12);
+    expect(n("SELECT count(*) AS n FROM proxy WHERE url LIKE '%/story-named' AND ts >= ? AND ts < ?", gap.from!, gap.to!)).toBe(0);
+    expect(n("SELECT count(*) AS n FROM proxy WHERE url LIKE '%/story-kept'")).toBe(190);
+    expect(n("SELECT count(*) AS n FROM proxy WHERE url LIKE '%/story-named'")).toBe(190 - 12);
+    // the last site's flows are not collected, but the kept storyline's are there
+    const far = (pl: Placed): string => pl.cast.far![0]!.ip!;
+    const [pk, pn] = placed.placed;
+    expect(n("SELECT count(*) AS n FROM flows WHERE src_ip = ? AND bytes = 4242", far(pk!))).toBe(40);
+    expect(n("SELECT count(*) AS n FROM flows WHERE src_ip = ? AND bytes = 4242", far(pn!))).toBe(0);
+    // guest dns is partial, but not for the kept storyline's rows
+    expect(n("SELECT count(DISTINCT ts) AS n FROM dns WHERE query LIKE 'story-kept.%'")).toBe(40);
+    expect(n("SELECT count(DISTINCT ts) AS n FROM dns WHERE query LIKE 'story-named.%'")).toBeLessThan(40);
+    // no noise row is kept by it: the rules took as many of the noise's rows as they take with no storyline
+    const removed = (mm: Mess, r: string): number => Object.values(mm.record.find((x) => x.rule === r)!.detail.removed as Record<string, Record<string, number>>)
+      .flatMap((d) => Object.values(d)).reduce((s, v) => s + v, 0);
+    expect(removed(m, "gap")).toBe(removed(mess, "gap") + 12);
+    expect(removed(m, "coverage")).toBe(removed(mess, "coverage") + 40);
+  } finally {
+    db.close();
+  }
 });

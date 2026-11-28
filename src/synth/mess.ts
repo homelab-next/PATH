@@ -13,6 +13,12 @@ import type { Row, TableSpec } from "./tables";
 export interface MessNote { source: string; id: string; text: string; from: string | null; to: string | null }
 export interface MessRecord { rule: string; declared: boolean; table: string; detail: Record<string, Json> }
 export interface Mess { transforms: DayTransform[]; notes: MessNote[]; record: MessRecord[] }
+/** The rules that take rows away. A storyline's rows are kept from each unless its manifest names the rule under `mess:`. */
+export const DROP_RULES = ["gap", "coverage", "dns_guest"] as const;
+export type DropRule = (typeof DROP_RULES)[number];
+/** True for a row a drop rule must leave where it is (a storyline's evidence). */
+export type KeepRow = (rule: DropRule, table: TableSpec, row: Row) => boolean;
+export interface MessOptions { keep?: KeepRow }
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -43,7 +49,8 @@ function localMac(r: ReturnType<typeof stream>, taken: Set<string>): string {
 }
 
 /** The seven rules for this company. A pure function of it. */
-export function makeMess(company: Company): Mess {
+export function makeMess(company: Company, opts: MessOptions = {}): Mess {
+  const keep: KeepRow = opts.keep ?? (() => false);
   const p = company.params;
   const seed = p.seed;
   const dayOf = (n: number): string => iso(dayStart(p, n)).slice(0, 10);
@@ -68,7 +75,7 @@ export function makeMess(company: Company): Mess {
       name: "mess:gap",
       apply: (t, n, rows) => {
         if (t.name !== "proxy" || n !== day) return rows;
-        const kept = rows.filter((row) => !(String(row.ts) >= from && String(row.ts) < to));
+        const kept = rows.filter((row) => !(String(row.ts) >= from && String(row.ts) < to) || keep("gap", t, row));
         count(t.name, dayOf(n), rows.length - kept.length);
         return kept;
       },
@@ -87,7 +94,7 @@ export function makeMess(company: Company): Mess {
       name: "mess:coverage",
       apply: (t, n, rows) => {
         if (t.name !== "flows") return rows;
-        const kept = rows.filter((row) => row.site !== site);
+        const kept = rows.filter((row) => row.site !== site || keep("coverage", t, row));
         count(t.name, dayOf(n), rows.length - kept.length);
         return kept;
       },
@@ -216,6 +223,7 @@ export function makeMess(company: Company): Mess {
         const kept = rows.filter((row) => {
           if (row.network !== "guest") return true;
           guest++;
+          if (keep("dns_guest", t, row)) return true;
           return !stream(seed, `mess:dns_guest:${canonical(row as Record<string, Json>)}`).chance(GUEST_DROP);
         });
         seen(t.name, dayOf(n), guest);
