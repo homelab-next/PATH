@@ -11,6 +11,7 @@ import { buildLake, type LakeBuild } from "../../src/synth/lake";
 import { dayStart, dtOf, iso, TINY_PARAMS } from "../../src/synth/params";
 import { loadStorylines, parseStoryline, placeStorylines, StorylineError, type Placed } from "../../src/synth/storyline";
 import { TABLES } from "../../src/synth/tables";
+import { readGroundTruth } from "../../src/synth/truth";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const SPRAY = readFileSync(join(FIXTURES, "fixture-spray.yaml"), "utf8");
@@ -297,4 +298,71 @@ test("quiet: a storyline silences a cast member in the noise of the tables it na
   const none = placeStorylines([parseStoryline(SPRAY)], c);
   const rows = [{ ts: "2026-10-01T10:00:00.000Z", src_ip: victim.ip! }];
   expect(none.quiet.apply(TABLES.find((t) => t.name === "flows")!, 0, rows, c)).toEqual(rows);
+});
+
+// ---- truth.parts: templated like the claims, checked against the rendered truth.
+
+/** The spray fixture with the four parts of a malicious storyline. */
+const withParts = (f: (o: any) => void = () => {}): string => spray((o) => {
+  o.truth.claims_weight = 50;
+  o.truth.parts = [
+    { id: "verdict", scorer: "label", field: "verdict", weight: 30, truth: "hostile" },
+    { id: "not-benign", scorer: "forbid", field: "verdict", values: ["benign"] },
+    { id: "entities", scorer: "set", field: "entities", weight: 10, truth: [{ key: "address:{{attacker.address}}" }, "Account:{{victim.account}}"], beta2: 1 },
+    { id: "window", scorer: "interval", field: "window", weight: 10, truth: { from: "+00:10:00", to: "+01:00:00" }, slack_ms: 900000 },
+  ];
+  f(o);
+});
+
+test("a storyline's parts are rendered with its cast's values, its window from its start, in a format 2 truth", () => {
+  const s = parseStoryline(withParts());
+  const p = placeStorylines([s], makeCompany(TINY_PARAMS)).placed[0]!;
+  const t = p.truth;
+  const start = Date.parse(p.start);
+  const attacker = p.cast.attacker![0]!.address!, victim = p.cast.victim![0]!.account!;
+  expect([t.format, t.kind, t.claims_weight]).toEqual([2, "storyline", 50]);
+  expect(t.parts).toEqual([
+    { id: "verdict", scorer: "label", field: "verdict", weight: 30, truth: "hostile" },
+    { id: "not-benign", scorer: "forbid", field: "verdict", values: ["benign"] },
+    { id: "entities", scorer: "set", field: "entities", weight: 10, truth: [{ key: `address:${attacker.toLowerCase()}` }, { key: `account:${victim.toLowerCase()}` }], beta2: 1 },
+    { id: "window", scorer: "interval", field: "window", weight: 10, truth: { from: iso(start + 10 * M), to: iso(start + H) }, slack_ms: 900000 },
+  ]);
+  expect(JSON.stringify(t)).not.toContain("{{");
+  expect(readGroundTruth(new TextEncoder().encode(canonical(t as unknown as Json)))).toEqual(t);
+});
+
+test("a storyline with no parts renders parts [] and claims_weight 100", () => {
+  for (const p of placed) {
+    expect([p.truth.format, p.truth.kind, p.truth.claims_weight]).toEqual([2, "storyline", 100]);
+    expect(p.truth.parts).toEqual([]);
+  }
+});
+
+test("each mistake in truth.parts is refused with its sentence when the storyline loads", () => {
+  refused(withParts((o) => { o.truth.parts[0].truth = "benign"; }), "truth.parts[0]: a malicious storyline's verdict is hostile, not benign");
+  refused(withParts((o) => { o.malicious = false; }), "truth.parts[0]: a storyline that is not malicious has a verdict other than hostile");
+  refused(withParts((o) => { o.truth.parts[2].truth[0] = { key: "address:{{victim.ip}}" }; }), "truth.parts[2].truth[0]'s key address:{{victim.ip}} is not the type:value of one of the truth's entities");
+  refused(withParts((o) => { o.truth.parts[2].truth[0] = { key: "{{attacker.address}}" }; }), "truth.parts[2].truth[0]'s key {{attacker.address}} is not the type:value of one of the truth's entities");
+  refused(withParts((o) => { o.truth.parts[2].truth[0] = { key: "address:{{villain.address}}" }; }), "truth.parts[2].truth[0].key uses {{villain.address}}, and villain is not a param, a cast member, each or event");
+  refused(withParts((o) => { o.truth.parts[0].scorer = "interval"; }), "truth.parts[0]: the interval scorer does not read verdict (it reads window)");
+  refused(withParts((o) => { o.truth.parts[1].id = "verdict"; }), "truth.parts[1]'s id verdict is used twice");
+  refused(withParts((o) => { o.truth.parts[0].field = "disposition"; }), "truth.parts[0]'s field disposition is reserved for a later slice");
+  refused(withParts((o) => { o.truth.parts[3].truth.from = "soon"; }), "truth.parts[3].truth.from must be an offset (+HH:MM:SS or +Nd HH:MM:SS)");
+  refused(withParts((o) => { o.truth.parts[3].truth = { from: "+01:00:00", to: "+00:10:00" }; }), "truth.parts[3].truth must be { from, to }, ISO times with to not before from");
+  refused(withParts((o) => { o.truth.parts = Array.from({ length: 9 }, (_, i) => ({ ...o.truth.parts[0], id: `v${i}` })); }), "there are 9 parts, more than 8");
+  refused(withParts((o) => { delete o.truth.claims_weight; }), "truth.parts are given without truth.claims_weight");
+  refused(withParts((o) => { delete o.truth.parts; }), "truth.claims_weight is given without truth.parts");
+  refused(withParts((o) => { o.truth.claims_weight = 101; }), "truth.claims_weight must be a whole number from 0 to 100");
+  refused(withParts((o) => { o.truth.parts[2].truth[0] = { key: `address:{{attacker.address}}${"x".repeat(190)}` }; }), "truth.parts[2].truth[0]'s key may be 213 characters long once rendered, over 200");
+});
+
+test("a window that is not within the events' span, give or take its slack, is refused when the storyline is placed", () => {
+  const late = parseStoryline(withParts((o) => { o.truth.parts[3].truth = { from: "+00:10:00", to: "+01:20:00" }; }));
+  let err: unknown = null;
+  try { placeStorylines([late], makeCompany(TINY_PARAMS)); } catch (e) { err = e; }
+  expect(err).toBeInstanceOf(StorylineError);
+  expect((err as Error).message).toMatch(/^storyline fixture-spray: truth\.parts\[3\]'s window \S+ to \S+ is not within the events' span \S+ to \S+, give or take 900000 ms$/);
+  // Within the slack, it is placed.
+  const near = parseStoryline(withParts((o) => { o.truth.parts[3].truth = { from: "+00:00:00", to: "+01:10:00" }; }));
+  expect(placeStorylines([near], makeCompany(TINY_PARAMS)).placed.length).toBe(1);
 });

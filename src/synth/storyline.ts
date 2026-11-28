@@ -12,7 +12,7 @@ import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso } from "./params";
 import { stream, type Rng } from "./rng";
 import { TABLES, type Row, type TableSpec } from "./tables";
-import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, TRUTH_LIMITS, type GroundTruth, type PublicTask, type TruthFinding } from "./truth";
+import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
 export type Pool = (typeof POOLS)[number];
@@ -65,7 +65,16 @@ export interface EventSpec { table: string; at: string; at_ms: number; repeat: R
 export interface TaskSpec { title: string; question: string; starting: { type: string; value: string }[]; window: { before_days: number; after_days: number }; want: string; seed_route: string[] }
 /** A cast member's value the noise does not write in `tables` on the storyline's days `days[0]` to `days[1]` (from its first day, inclusive). */
 export interface QuietSpec { value: string; tables: string[]; days: [number, number] }
-export interface TruthSpec { summary: string; entities: { role: string; type: string; value: string }[]; findings: { claim: string; likelihood: TruthFinding["likelihood"]; confidence: TruthFinding["confidence"] }[] }
+/**
+ * The truth as the manifest gives it. `parts` hold templates (set keys, forbid values, select) and, for every interval,
+ * offsets from the storyline's start held as times from the epoch, until the storyline is placed. With no parts in the
+ * manifest, `parts` is [] and `claims_weight` 100.
+ */
+export interface TruthSpec {
+  summary: string; entities: { role: string; type: string; value: string }[];
+  findings: { claim: string; likelihood: TruthFinding["likelihood"]; confidence: TruthFinding["confidence"] }[];
+  parts: TruthPart[]; claims_weight: number;
+}
 export interface Storyline {
   id: string; title: string; malicious: boolean; case_type: string; span_days: number;
   start: { earliest: number; latest: number; hour: number };
@@ -356,7 +365,7 @@ export function parseStoryline(text: string): Storyline {
   const task: TaskSpec = { title: taskTitle, question, starting, window: { before_days: w.before_days, after_days: w.after_days }, want, seed_route };
 
   const tr = c.obj(o.truth, "truth");
-  c.keys(tr, "truth", ["summary", "entities", "findings"]);
+  c.keys(tr, "truth", ["summary", "entities", "findings", "parts", "claims_weight"]);
   const summary = c.text(tr.summary, "truth.summary");
   const longest = t.check(summary, "truth.summary", none);
   if (longest > TRUTH_LIMITS.summary) c.fail(`the truth's summary may be ${longest} characters long once rendered, over ${TRUTH_LIMITS.summary}`);
@@ -383,7 +392,80 @@ export function parseStoryline(text: string): Storyline {
     return { claim, likelihood: f.likelihood as TruthFinding["likelihood"], confidence: f.confidence as TruthFinding["confidence"] };
   });
 
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings } };
+  const { parts, claims_weight } = parseParts(c, t, tr, o.malicious, entities);
+
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight } };
+}
+
+/** An entity's set key: lower(type) + ":" + lower(trim(value)). */
+const entityKey = (type: string, value: string): string => `${type.toLowerCase()}:${value.trim().toLowerCase()}`;
+/** A set key on entities as written, `type:value`, by the same rule; null when it has no type before a colon. */
+function keyByRule(key: string): string | null {
+  const i = key.indexOf(":");
+  return i <= 0 ? null : entityKey(key.slice(0, i), key.slice(i + 1));
+}
+
+/** `truth.parts` and `truth.claims_weight`: each part checked as a truth's part, its templates checked, its truth against the storyline's. */
+function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malicious: boolean, entities: TruthSpec["entities"]): { parts: TruthPart[]; claims_weight: number } {
+  const hasParts = Object.hasOwn(tr, "parts"), hasWeight = Object.hasOwn(tr, "claims_weight");
+  if (!hasParts && !hasWeight) return { parts: [], claims_weight: 100 };
+  if (!hasWeight) c.fail("truth.parts are given without truth.claims_weight");
+  if (!hasParts) c.fail("truth.claims_weight is given without truth.parts");
+  if (!whole(tr.claims_weight, 0) || tr.claims_weight > 100) c.fail("truth.claims_weight must be a whole number from 0 to 100");
+  if (!Array.isArray(tr.parts)) c.fail("truth.parts must be a list");
+  const none: TemplateScope = { each: null, event: false };
+  const text = (x: unknown, path: string, what: string): unknown => {
+    if (typeof x !== "string") return x;
+    const longest = t.check(x, path, none);
+    if (longest > PART_LIMITS.key) c.fail(`${what} may be ${longest} characters long once rendered, over ${PART_LIMITS.key}`);
+    return x;
+  };
+  const offsets = (x: unknown, path: string): unknown => {
+    if (!isPlainObject(x)) return x;
+    const at = (v: unknown, end: string): unknown => {
+      if (v === undefined) return v;
+      const m = typeof v === "string" ? OFFSET.exec(v) : null;
+      if (m === null || Number(m[2]) > 23 || Number(m[3]) > 59 || Number(m[4]) > 59) c.fail(`${path}.${end} must be an offset (+HH:MM:SS or +Nd HH:MM:SS)`);
+      return iso(Number(m[1] ?? 0) * DAY + Number(m[2]) * H + Number(m[3]) * 60 * S + Number(m[4]) * S);
+    };
+    return { ...x, from: at(x.from, "from"), to: at(x.to, "to") };
+  };
+  const probe = tr.parts.map((x, i): unknown => {
+    if (!isPlainObject(x)) return x;
+    const path = `truth.parts[${i}]`;
+    const p: Record<string, unknown> = { ...x };
+    if (p.scorer === "interval") p.truth = offsets(p.truth, `${path}.truth`);
+    if (p.scorer === "set" && Array.isArray(p.truth)) {
+      p.truth = p.truth.map((y, j) => {
+        const ip = `${path}.truth[${j}]`;
+        const item = typeof y === "string" ? { key: y } : y;
+        if (!isPlainObject(item)) return item;
+        const out: Record<string, unknown> = { ...item, key: text(item.key, `${ip}.key`, `${ip}'s key`) };
+        if (Object.hasOwn(item, "interval")) out.interval = offsets(item.interval, `${ip}.interval`);
+        return out;
+      });
+    }
+    if (p.scorer === "forbid" && Array.isArray(p.values)) p.values = p.values.map((v, j) => text(v, `${path}.values[${j}]`, `${path}.values[${j}]`));
+    if (p.scorer === "metric") p.select = text(p.select, `${path}.select`, `${path}'s select`);
+    if (p.select === undefined) delete p.select;
+    return p;
+  });
+  const problem = partsProblem(probe);
+  if (problem !== null) c.fail(problem.startsWith("parts[") ? `truth.${problem}` : problem);
+  const parts = probe as TruthPart[];
+  const known = new Set(entities.map((e) => entityKey(e.type, e.value)));
+  parts.forEach((p, i) => {
+    const path = `truth.parts[${i}]`;
+    if (p.scorer === "label" && malicious && p.truth !== "hostile") c.fail(`${path}: a malicious storyline's verdict is hostile, not ${p.truth}`);
+    if (p.scorer === "label" && !malicious && p.truth === "hostile") c.fail(`${path}: a storyline that is not malicious has a verdict other than hostile`);
+    if (p.scorer === "set" && p.field === "entities") {
+      p.truth.forEach((item, j) => {
+        const k = keyByRule(item.key);
+        if (k === null || !known.has(k)) c.fail(`${path}.truth[${j}]'s key ${item.key} is not the type:value of one of the truth's entities`);
+      });
+    }
+  });
+  return { parts, claims_weight: tr.claims_weight };
 }
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -514,6 +596,48 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn): { cast: Record<
     cast[name] = members;
   }
   return { cast, keys: taken };
+}
+
+/**
+ * A storyline's parts rendered: templates with its cast, set keys on entities by the key rule, intervals from its start.
+ * Each is checked again against the rendered truth: a set key is one of its entities, a window is within its events' span
+ * give or take the part's slack.
+ */
+function renderParts(s: Storyline, entities: GroundTruth["entities"], none: (text: string) => string, startMs: number, first: number, last: number): TruthPart[] {
+  const fail = (what: string): never => { throw new StorylineError(`storyline ${s.id}: ${what}`); };
+  const shift = (iv: Interval): Interval => ({ from: iso(startMs + Date.parse(iv.from)), to: iso(startMs + Date.parse(iv.to)) });
+  const known = new Set(entities.map((e) => entityKey(e.type, e.value)));
+  const parts = s.truth.parts.map((p, i): TruthPart => {
+    const path = `truth.parts[${i}]`;
+    switch (p.scorer) {
+      case "set": {
+        const truth = p.truth.map((item, j) => {
+          const rendered = none(item.key);
+          const key = p.field === "entities" ? keyByRule(rendered) : rendered;
+          if (p.field === "entities" && (key === null || !known.has(key))) fail(`${path}.truth[${j}]'s key ${rendered} is not the type:value of one of the truth's entities`);
+          return item.interval === undefined ? { key: key! } : { key: key!, interval: shift(item.interval) };
+        });
+        return { ...p, truth };
+      }
+      case "interval": {
+        const truth = shift(p.truth);
+        const slack = p.slack_ms ?? 0;
+        if (Date.parse(truth.from) < first - slack || Date.parse(truth.to) > last + slack) {
+          fail(`${path}'s window ${truth.from} to ${truth.to} is not within the events' span ${iso(first)} to ${iso(last)}, give or take ${slack} ms`);
+        }
+        return { ...p, truth };
+      }
+      case "forbid":
+        return { ...p, values: p.values.map((v) => { const r = none(v); return p.field === "entities" ? (keyByRule(r) ?? r) : r; }) };
+      case "metric":
+        return p.select === undefined ? { ...p } : { ...p, select: none(p.select) };
+      case "label":
+        return { ...p };
+    }
+  });
+  const problem = partsProblem(parts);
+  if (problem !== null) fail(problem.startsWith("parts[") ? `truth.${problem}` : problem);
+  return parts;
 }
 
 /** Renders every template of a text. `lists` joins a cast list's members with ", ". */
@@ -660,12 +784,16 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       window: { from: iso(firstDay - s.task.window.before_days * DAY), to: iso(lastDay + DAY + s.task.window.after_days * DAY) },
       want: s.task.want, seed_route: [...s.task.seed_route],
     };
+    const entities = s.truth.entities.map((e) => ({ role: e.role, type: e.type, value: none(e.value) }));
     const truth: GroundTruth = {
       format: GROUND_TRUTH_FORMAT, storyline: s.id, title: s.title, malicious: s.malicious, seed: p.seed, task,
       summary: none(s.truth.summary),
-      entities: s.truth.entities.map((e) => ({ role: e.role, type: e.type, value: none(e.value) })),
+      entities,
       findings: s.truth.findings.map((f) => ({ claim: none(f.claim), likelihood: f.likelihood, confidence: f.confidence })),
       events,
+      kind: "storyline",
+      parts: renderParts(s, entities, none, startMs, first, lastMs),
+      claims_weight: s.truth.claims_weight,
     };
     placed.push({ storyline: s, truth, rows, start: iso(startMs), cast });
   }

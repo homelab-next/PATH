@@ -4,17 +4,45 @@
 import { isPlainObject, parseJson } from "../base/canonical";
 import type { Observable, TimeWindow } from "../types";
 
-export const GROUND_TRUTH_FORMAT = 1;
+export const GROUND_TRUTH_FORMAT = 2;
+/** What a format 2 truth is the truth of: a storyline's investigation, or a week of the sources' health. */
+export const TRUTH_KINDS = ["storyline", "source-health"] as const;
+export type TruthKind = (typeof TRUTH_KINDS)[number];
 export const LIKELIHOOD_TERMS = ["almost no chance", "very unlikely", "unlikely", "roughly even chance", "likely", "very likely", "almost certain"] as const;
 export const TRUTH_LIMITS = { summary: 600, findings: 12, claim: 300 } as const;
 export const CONFIDENCES = ["low", "moderate", "high"] as const;
 
+/** The scored parts of a truth: the same JSON as the workbench's AnswerPart. */
+export const PART_LIMITS = { parts: 8, set: 64, key: 200, forbid: 16, weight: 100 } as const;
+export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid"] as const;
+export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage"] as const;
+/** Fields a later slice defines (a triage note's); refused until then, so no old truth can hold one. */
+export const RESERVED_PART_FIELDS = ["disposition", "route"] as const;
+export const VERDICTS = ["hostile", "benign", "undetermined"] as const;
+export const ENTITY_ROLES = ["actor", "affected", "infrastructure", "context"] as const;
+export const BETA2 = [1, 2, 4] as const;
+export type PartScorer = (typeof PART_SCORERS)[number];
+export type PartField = (typeof PART_FIELDS)[number];
+export type Verdict = (typeof VERDICTS)[number];
+export type EntityRole = (typeof ENTITY_ROLES)[number];
+/** ISO UTC times, [from, to). */
+export interface Interval { from: string; to: string }
+export interface SetItem { key: string; interval?: Interval }
+export type TruthPart =
+  | { id: string; scorer: "label"; field: "verdict"; weight: number; truth: string; credit?: Record<string, number> }
+  | { id: string; scorer: "set"; field: "entities" | "items"; weight: number; truth: SetItem[]; role?: EntityRole; beta2?: 1 | 2 | 4; iou_min?: number }
+  | { id: string; scorer: "interval"; field: "window"; weight: number; truth: Interval; slack_ms?: number }
+  | { id: string; scorer: "metric"; field: "items" | "coverage"; weight: number; truth: number; tolerance: number; select?: string }
+  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items"; values: string[]; role?: EntityRole };
+
 export interface TruthFinding { claim: string; likelihood: (typeof LIKELIHOOD_TERMS)[number]; confidence: "low" | "moderate" | "high" }
 export interface PublicTask { storyline: string; case_type: string; title: string; question: string; starting: Observable[]; window: TimeWindow; want: string; seed_route: string[] }
 export interface GroundTruth {
-  format: 1; storyline: string; title: string; malicious: boolean; seed: number; task: PublicTask;
+  format: 1 | 2; storyline: string; title: string; malicious: boolean; seed: number; task: PublicTask;
   summary: string; entities: { role: string; type: string; value: string }[]; findings: TruthFinding[];
   events: { table: string; rows: number; first: string; last: string }[];
+  /** Format 2 only, all three present. */
+  kind?: TruthKind; parts?: TruthPart[]; claims_weight?: number;
 }
 
 const str = (x: unknown): x is string => typeof x === "string";
@@ -26,13 +54,126 @@ const each = <T>(x: unknown, ok: (v: unknown) => v is T): x is T[] => Array.isAr
 const observable = (x: unknown): x is Observable => isPlainObject(x) && keysAre(x, ["type", "value"]) && str(x.type) && str(x.value);
 const time = (x: unknown): boolean => x === null || (str(x) && Number.isFinite(Date.parse(x)));
 
-function isTask(x: unknown): x is PublicTask {
+/** `bare`: the task may start from nothing and have no seed route (a source-health truth's). */
+function isTask(x: unknown, bare: boolean): x is PublicTask {
   if (!isPlainObject(x) || !keysAre(x, ["storyline", "case_type", "title", "question", "starting", "window", "want", "seed_route"])) return false;
   const w = x.window;
   return str(x.storyline) && str(x.case_type) && str(x.title) && str(x.question) && str(x.want)
-    && each(x.starting, observable) && x.starting.length > 0
+    && each(x.starting, observable) && (bare || x.starting.length > 0)
     && isPlainObject(w) && keysAre(w, ["from", "to"]) && time(w.from) && time(w.to)
-    && each(x.seed_route, str) && x.seed_route.length > 0;
+    && each(x.seed_route, str) && (bare || x.seed_route.length > 0);
+}
+
+// ---- parts
+
+/** The scorers each field may be read by. */
+const FIELD_SCORERS: Record<PartField, readonly PartScorer[]> = {
+  verdict: ["label", "forbid"], entities: ["set", "forbid"], window: ["interval"], items: ["set", "metric", "forbid"], coverage: ["metric"],
+};
+/** Each scorer's keys: those it needs and those it may have. */
+const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
+  label: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["credit"] },
+  set: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["role", "beta2", "iou_min"] },
+  interval: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["slack_ms"] },
+  metric: { needs: ["id", "scorer", "field", "weight", "truth", "tolerance"], may: ["select"] },
+  forbid: { needs: ["id", "scorer", "field", "values"], may: ["role"] },
+};
+const PART_ID = /^[a-z][a-z0-9-]{0,31}$/;
+const within = (x: unknown, lo: number, hi: number): x is number => Number.isSafeInteger(x) && (x as number) >= lo && (x as number) <= hi;
+const among = <T extends string | number>(list: readonly T[], x: unknown): x is T => (list as readonly unknown[]).includes(x);
+const keyText = (x: unknown): x is string => str(x) && x.length >= 1 && x.length <= PART_LIMITS.key;
+/** An interval of ISO times, to not before from. */
+export function isInterval(x: unknown): x is Interval {
+  if (!isPlainObject(x) || !keysAre(x, ["from", "to"]) || !str(x.from) || !str(x.to)) return false;
+  const f = Date.parse(x.from), t = Date.parse(x.to);
+  return Number.isFinite(f) && Number.isFinite(t) && f <= t;
+}
+const INTERVAL_RULE = "must be { from, to }, ISO times with to not before from";
+
+/** What is wrong with the part at index `i`, as its sentence, or null for a part. */
+export function partProblem(p: unknown, i: number): string | null {
+  const at = `parts[${i}]`;
+  if (!isPlainObject(p)) return `${at} is not a mapping`;
+  if (!str(p.id) || !PART_ID.test(p.id)) return `${at}'s id must match ${PART_ID.source}`;
+  if (!among(PART_SCORERS, p.scorer)) return `${at}'s scorer ${String(p.scorer)} is not one of ${PART_SCORERS.join(", ")}`;
+  if (among(RESERVED_PART_FIELDS, p.field)) return `${at}'s field ${p.field} is reserved for a later slice`;
+  if (!among(PART_FIELDS, p.field)) return `${at}'s field ${String(p.field)} is not one of ${PART_FIELDS.join(", ")}`;
+  const scorer = p.scorer, field = p.field;
+  if (!FIELD_SCORERS[field].includes(scorer)) {
+    const reads = PART_FIELDS.filter((f) => FIELD_SCORERS[f].includes(scorer));
+    return `${at}: the ${scorer} scorer does not read ${field} (it reads ${reads.join(", ")})`;
+  }
+  const { needs, may } = SCORER_KEYS[scorer];
+  for (const k of Object.keys(p)) if (!needs.includes(k) && !may.includes(k)) return `${at} has an unknown key ${k}`;
+  for (const k of needs) if (!Object.hasOwn(p, k)) return `${at} has no ${k}`;
+  if (scorer !== "forbid" && !within(p.weight, 1, PART_LIMITS.weight)) return `${at}'s weight must be a whole number from 1 to ${PART_LIMITS.weight}`;
+  if (Object.hasOwn(p, "role")) {
+    if (field !== "entities") return `${at}: a role filters entities only`;
+    if (!among(ENTITY_ROLES, p.role)) return `${at}'s role must be one of ${ENTITY_ROLES.join(", ")}`;
+  }
+  switch (scorer) {
+    case "label": {
+      if (!among(VERDICTS, p.truth)) return `${at}'s truth must be one of ${VERDICTS.join(", ")}`;
+      if (Object.hasOwn(p, "credit")) {
+        const c = p.credit;
+        if (!isPlainObject(c) || !Object.entries(c).every(([k, v]) => among(VERDICTS, k) && within(v, 0, 1000))) {
+          return `${at}'s credit must map verdicts to whole numbers from 0 to 1000`;
+        }
+      }
+      return null;
+    }
+    case "set": {
+      if (!Array.isArray(p.truth) || p.truth.length > PART_LIMITS.set) return `${at}'s truth must be a list of at most ${PART_LIMITS.set} items`;
+      const seen = new Set<string>();
+      for (const [j, item] of p.truth.entries()) {
+        const ip = `${at}.truth[${j}]`;
+        if (!isPlainObject(item) || !Object.hasOwn(item, "key") || !Object.keys(item).every((k) => k === "key" || k === "interval")) return `${ip} must be { key, interval? }`;
+        if (!keyText(item.key)) return `${ip}'s key must be text of 1 to ${PART_LIMITS.key} characters`;
+        if (Object.hasOwn(item, "interval") && !isInterval(item.interval)) return `${ip}.interval ${INTERVAL_RULE}`;
+        if (seen.has(item.key)) return `${at}.truth holds the key ${item.key} twice`;
+        seen.add(item.key);
+      }
+      if (Object.hasOwn(p, "beta2") && !among(BETA2, p.beta2)) return `${at}'s beta2 must be ${BETA2.slice(0, -1).join(", ")} or ${BETA2[BETA2.length - 1]}`;
+      if (Object.hasOwn(p, "iou_min") && !within(p.iou_min, 0, 1000)) return `${at}'s iou_min must be a whole number from 0 to 1000`;
+      return null;
+    }
+    case "interval": {
+      if (!isInterval(p.truth)) return `${at}.truth ${INTERVAL_RULE}`;
+      if (Object.hasOwn(p, "slack_ms") && !within(p.slack_ms, 0, Number.MAX_SAFE_INTEGER)) return `${at}'s slack_ms must be a whole number of 0 or more`;
+      return null;
+    }
+    case "metric": {
+      if (!Number.isSafeInteger(p.truth)) return `${at}'s truth must be a whole number`;
+      if (!within(p.tolerance, 0, Number.MAX_SAFE_INTEGER)) return `${at}'s tolerance must be a whole number of 0 or more`;
+      if (field === "items" && !Object.hasOwn(p, "select")) return `${at}: a metric on items names the item it reads with select`;
+      if (field === "coverage" && Object.hasOwn(p, "select")) return `${at}: a metric on coverage has no select`;
+      if (Object.hasOwn(p, "select") && !keyText(p.select)) return `${at}'s select must be text of 1 to ${PART_LIMITS.key} characters`;
+      return null;
+    }
+    case "forbid": {
+      const v = p.values;
+      if (!Array.isArray(v) || v.length === 0 || v.length > PART_LIMITS.forbid || !v.every(keyText)) {
+        return `${at}'s values must be a list of 1 to ${PART_LIMITS.forbid} texts of 1 to ${PART_LIMITS.key} characters`;
+      }
+      if (field === "verdict" && !v.every((x) => among(VERDICTS, x))) return `${at}'s values must be verdicts (${VERDICTS.join(", ")})`;
+      return null;
+    }
+  }
+}
+
+/** What is wrong with a list of parts (each part, how many, ids used twice), as its sentence, or null. */
+export function partsProblem(parts: unknown): string | null {
+  if (!Array.isArray(parts)) return "parts must be a list";
+  if (parts.length > PART_LIMITS.parts) return `there are ${parts.length} parts, more than ${PART_LIMITS.parts}`;
+  const ids = new Set<string>();
+  for (const [i, p] of parts.entries()) {
+    const problem = partProblem(p, i);
+    if (problem !== null) return problem;
+    const id = (p as { id: string }).id;
+    if (ids.has(id)) return `parts[${i}]'s id ${id} is used twice`;
+    ids.add(id);
+  }
+  return null;
 }
 
 function isFinding(x: unknown): x is TruthFinding {
@@ -52,9 +193,18 @@ export function readGroundTruth(bytes: Uint8Array): GroundTruth | null {
   const parsed = parseJson(text);
   if (parsed === null) return null;
   const x = parsed.value as unknown;
-  if (!isPlainObject(x) || !keysAre(x, ["format", "storyline", "title", "malicious", "seed", "task", "summary", "entities", "findings", "events"])) return null;
-  if (x.format !== GROUND_TRUTH_FORMAT || !str(x.storyline) || !str(x.title) || typeof x.malicious !== "boolean") return null;
-  if (!Number.isSafeInteger(x.seed) || (x.seed as number) < 0 || !isTask(x.task) || x.task.storyline !== x.storyline) return null;
+  if (!isPlainObject(x)) return null;
+  const base = ["format", "storyline", "title", "malicious", "seed", "task", "summary", "entities", "findings", "events"];
+  if (x.format === 1) {
+    if (!keysAre(x, base)) return null;
+  } else if (x.format === 2) {
+    if (!keysAre(x, [...base, "kind", "parts", "claims_weight"]) || !among(TRUTH_KINDS, x.kind)) return null;
+    if (partsProblem(x.parts) !== null || !within(x.claims_weight, 0, 100)) return null;
+  } else {
+    return null;
+  }
+  if (!str(x.storyline) || !str(x.title) || typeof x.malicious !== "boolean") return null;
+  if (!Number.isSafeInteger(x.seed) || (x.seed as number) < 0 || !isTask(x.task, x.kind === "source-health") || x.task.storyline !== x.storyline) return null;
   if (!str(x.summary) || x.summary.length === 0 || x.summary.length > TRUTH_LIMITS.summary) return null;
   if (!each(x.entities, entity) || !each(x.findings, isFinding) || x.findings.length === 0 || x.findings.length > TRUTH_LIMITS.findings) return null;
   if (!each(x.events, event)) return null;
