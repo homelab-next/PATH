@@ -2,12 +2,14 @@
 import type { Coverage, Cost } from "../types";
 import type { Json } from "../base/canonical";
 import type { TableManifest } from "../catalogue/manifests";
+import type { Scan } from "./fakeathena-cost";
 import { ConnectorError } from "./types";
 import type { QueryOutcome, QueryRequest } from "./types";
 
 export type LocalSpec =
   | { kind: "sql"; path: string }                                   // resolved and checked to be inside the root by the connector
-  | { kind: "files"; files: { table: TableManifest; path: string; file: string }[] };
+  | { kind: "files"; files: { table: TableManifest; path: string; file: string }[] }
+  | { kind: "fakeathena"; path: string; scan: Scan; cost: Cost };          // a synthetic lake, checked by the connector; scan and cost are this query's
 
 const EMPTY_RESULT = new TextEncoder().encode('{"columns":[],"rows":[]}');
 const CHILD = new URL("./local-child.ts", import.meta.url).pathname;
@@ -25,8 +27,9 @@ export class LocalQueryHost {
 
   constructor(private readonly spec: LocalSpec) {}
 
-  query(req: QueryRequest): Promise<QueryOutcome> {
-    const run = this.tail.then(() => this.perform(req));
+  /** `spec` replaces the host's own for this one query (a fakeathena query carries its own price). */
+  query(req: QueryRequest, spec: LocalSpec = this.spec): Promise<QueryOutcome> {
+    const run = this.tail.then(() => this.perform(req, spec));
     this.tail = run.then(() => undefined, () => undefined);
     return run;
   }
@@ -37,7 +40,7 @@ export class LocalQueryHost {
     this.killCurrent?.();
   }
 
-  private async perform(req: QueryRequest): Promise<QueryOutcome> {
+  private async perform(req: QueryRequest, spec: LocalSpec): Promise<QueryOutcome> {
     this.closed = false;
     const proc = Bun.spawn([process.execPath, CHILD], {
       env: { PATH: process.env.PATH ?? "", LANG: "C.UTF-8" }, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true,
@@ -51,14 +54,17 @@ export class LocalQueryHost {
     const timer = setTimeout(() => { timedOut = true; kill(); }, req.timeout_ms);
     try {
       try {
-        proc.stdin.write(JSON.stringify({ spec: this.spec, req }));
+        proc.stdin.write(JSON.stringify({ spec, req }));
         void Promise.resolve(proc.stdin.end()).catch(() => {});
       } catch { /* a process that is gone is reported below */ }
       const text = await new Response(proc.stdout as ReadableStream<Uint8Array>).text();
       await proc.exited;
       if (timedOut) {
+        // the lake bills what it scanned, whether or not the answer came back
+        const billed = spec.kind === "fakeathena";
         return {
-          columns: [], rows: [], raw: EMPTY_RESULT.slice(), media: "application/json", cost: null,
+          columns: [], rows: [], media: "application/json", cost: billed ? spec.cost : null,
+          raw: billed ? new TextEncoder().encode(JSON.stringify({ columns: [], rows: [], stats: spec.scan })) : EMPTY_RESULT.slice(),
           coverage: { kind: "partial", reason: "timeout", detail: `no complete result within ${req.timeout_ms} ms` },
         };
       }

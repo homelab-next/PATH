@@ -57,3 +57,12 @@ test("bytes that are not what the connector keeps read back as null", () => {
   expect(rowsOfBlob(s.registry.source("flows")!, { connector: "sql", text: "x", bound: {}, window }, new Uint8Array([1, 2, 3]), null)).toBeNull();
   expect(rowsOfBlob(s.registry.source("flows")!, { connector: "nope", text: "x", bound: {}, window }, new Uint8Array(), null)).toBeNull();
 });
+
+test("a fakeathena result's raw bytes read back as a sql result's do: the stats beside the rows are ignored, and the rows are cut at the source's limit", () => {
+  const source = { ...s.registry.source("flows")!, connector: "fakeathena" as const, limits: { max_rows: 2, timeout_ms: 1000 } };
+  const issued = { connector: "fakeathena", text: "select a from t", bound: {}, window };
+  const raw = new TextEncoder().encode(JSON.stringify({ columns: ["a"], rows: [["x"], ["y"], ["z"]], stats: { bytes_scanned: 1, billed_bytes: 10_000_000, partitions: 1, usd: 0.00005 } }));
+  expect(rowsOfBlob(source, issued, raw, null)).toEqual({ columns: ["a"], rows: [["x"], ["y"]] });
+  expect(rowsOfBlob(source, issued, raw, 1)).toEqual({ columns: ["a"], rows: [["x"]] });
+  expect(rowsOfBlob(source, issued, new Uint8Array([1, 2, 3]), null)).toBeNull();
+});

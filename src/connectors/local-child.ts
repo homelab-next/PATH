@@ -9,6 +9,22 @@ import { ConnectorError } from "./types";
 import type { QueryOutcome, QueryRequest } from "./types";
 
 function answer(spec: LocalSpec, req: QueryRequest): QueryOutcome {
+  if (spec.kind === "fakeathena") {
+    let db: Database;
+    try {
+      db = new Database(spec.path, { readonly: true });
+    } catch (err) {
+      throw new ConnectorError(`cannot open lake ${basename(spec.path)}: ${(err as Error).message}`);
+    }
+    try {
+      const out = runOnDatabase(db, req);
+      // the raw bytes carry what the statement scanned beside the rows; rowsOfSqlRaw ignores the stats
+      const raw = new TextEncoder().encode(JSON.stringify({ columns: out.columns, rows: out.rows, stats: spec.scan }));
+      return { ...out, raw, cost: spec.cost };
+    } finally {
+      db.close();
+    }
+  }
   if (spec.kind === "sql") {
     let db: Database;
     try {

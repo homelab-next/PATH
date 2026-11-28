@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SourceManifest } from "../catalogue/manifests";
+import { FakeAthenaConnector } from "./fakeathena";
 import { FilesConnector } from "./files";
 import { HttpConnector } from "./http";
 import { SqliteConnector } from "./sqlite";
@@ -12,6 +13,7 @@ const FACTORIES: Partial<Record<SourceManifest["connector"], (s: SourceManifest,
   files: (s, c) => new FilesConnector(s, c),
   http: (s, c) => new HttpConnector(s, c),
   trino: (s, c) => new TrinoConnector(s, c),
+  fakeathena: (s, c) => new FakeAthenaConnector(s, c),
 };
 
 export function makeConnector(source: SourceManifest, ctx: ConnectorContext): Connector {

@@ -5,9 +5,12 @@ import type { SourceManifest } from "../catalogue/manifests";
 import { assertReadOnly, checkGuardedShape, checkGuardrails, GuardError } from "../guard/sqlguard";
 import type { TableGuard } from "../guard/sqlguard";
 import { effectiveBound, PLACEHOLDER } from "./placeholders";
-import { assertNoEcho, CONTROL, isUtcTimestamp, loadCredential, parseBase, readCapped, refuseOwnServer, scrub, TimedOut, TooBig, UTC_MS } from "./shared";
+import { renderLiteral } from "./literals";
+import { assertNoEcho, CONTROL, loadCredential, parseBase, readCapped, refuseOwnServer, scrub, TimedOut, TooBig } from "./shared";
 import { ConnectorError } from "./types";
 import type { Connector, ConnectorContext, QueryOutcome, QueryRequest } from "./types";
+
+export { renderLiteral } from "./literals";
 
 export const MAX_PAGE_BYTES = 16_777_216;
 export const MAX_TOTAL_BYTES = 67_108_864;
@@ -15,25 +18,6 @@ const CANCEL_TIMEOUT_MS = 2000;
 
 /** The engine reported the query failed: it has already ended, so there is nothing to cancel. */
 class EngineError extends ConnectorError {}
-
-/** One value as a SQL literal. The window ends become zoned timestamps; strings double their quotes. */
-export function renderLiteral(name: string, value: string | number | null): string {
-  if (value !== null && typeof value !== "string" && typeof value !== "number") {
-    throw new ConnectorError(`the value for {${name}} is a ${Array.isArray(value) ? "array" : typeof value}; only strings, numbers and null can be bound`);
-  }
-  if (name === "window.from" || name === "window.to") {
-    const m = isUtcTimestamp(value) ? UTC_MS.exec(value) : null;
-    if (m === null) throw new ConnectorError(`the value for {${name}} is not a UTC timestamp like 2026-11-20T00:00:00.000Z`);
-    return `TIMESTAMP '${m[1]} ${m[2]} UTC'`;
-  }
-  if (value === null) return "NULL";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new ConnectorError(`the value for {${name}} is not a finite number`);
-    return String(value);
-  }
-  if (CONTROL.test(value)) throw new ConnectorError(`the value for {${name}} contains a control character; refused`);
-  return `'${value.replaceAll("'", "''")}'`;
-}
 
 interface Page { columns?: unknown; data?: unknown; nextUri?: unknown; error?: unknown }
 interface Paged { columns: string[]; rows: Json[][]; pages: Uint8Array[]; coverage: QueryOutcome["coverage"] }

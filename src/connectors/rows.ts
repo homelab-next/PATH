@@ -16,7 +16,8 @@ export function rowsOfBlob(source: SourceManifest, issued: IssuedQuery, bytes: U
   const max = Math.min(source.limits.max_rows, recorded ?? source.limits.max_rows);
   switch (issued.connector) {
     case "sql":
-    case "files": {
+    case "files":
+    case "fakeathena": {
       const read = rowsOfSqlRaw(bytes);
       return read === null ? null : { columns: read.columns, rows: read.rows.slice(0, max) };
     }
