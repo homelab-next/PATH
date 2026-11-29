@@ -46,7 +46,7 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
       const q = question.value.trim();
       if (q === "") { note.textContent = "Type a question first."; return; }
       note.textContent = "Asking the model…";
-      api.planGoals({ question: q, starts: typedStarts(state.state) }).then((a) => {
+      api.planGoals({ question: q, starts: typedStarts(state.state), start_types: state.state.startTypes }).then((a) => {
         note.textContent = a.ok ? "" : a.reasons.join("; ");
         if (a.ok) { accepted = new Set(); state.update({ proposal: a.proposal }); }
       }, (err: unknown) => { note.textContent = reasonText(err); });
@@ -83,8 +83,10 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
       h("h3", null, "Proposed by a model"),
       h("ul", null,
         p.goals.map((g) => h("li", { class: "proposed" },
-          h("span", { class: "tag proposed" }, "proposed by a model"), ` ${goalLabel(state, g.goal)}: `, g.why, g.reachable ? "" : " (no route reaches it)", " ",
-          dropped.has(g.key) ? h("span", { class: "tag" }, "dropped") : accept(`goal:${g.key}`, () => toggle(g.goal, true)))),
+          h("span", { class: "tag proposed" }, "proposed by a model"), ` ${goalLabel(state, g.goal)}: `, g.why, " ",
+          // only what the catalogue check refused is dropped; a goal with no route keeps its Accept (the person overrules), its reason beside it
+          dropped.has(g.key) ? h("span", { class: "tag" }, "dropped") : accept(`goal:${g.key}`, () => toggle(g.goal, true)),
+          dropped.has(g.key) || g.reachable || typeof g.reason !== "string" ? null : h("span", { class: "reason muted" }, ` ${g.reason}`))),
         p.starts.map((s) => h("li", { class: "proposed" },
           h("span", { class: "tag proposed" }, "proposed by a model"), ` start ${s.value} as ${state.state.catalogue?.types.find((t) => t.id === s.type)?.title ?? s.type}: `, s.why, " ",
           accept(`start:${s.type}:${s.value}`, () => {

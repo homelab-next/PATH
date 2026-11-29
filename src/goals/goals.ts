@@ -2,12 +2,12 @@
 import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
 import { catalogueOf } from "../catalogue/views";
-import { explore, EXPLORE_CAPS } from "../plan/explore";
+import { aType, explore, EXPLORE_CAPS, reachOf } from "../plan/explore";
 import { planRoutes, SEARCH_CAPS, goalKey } from "../plan/search";
-import type { Start } from "../plan/search";
+import type { Goal, Start } from "../plan/search";
 import type { TimeWindow } from "../types";
 import { checkAnswer, recogniseStarts, takenTypes } from "./check";
-import type { DroppedItem, GoalProposal, ProposedStart } from "./check";
+import type { DroppedItem, GoalProposal, ProposedGoal, ProposedStart } from "./check";
 import { ModelError } from "./model";
 import type { GoalModel } from "./model";
 import { cataloguePrompt, goalSchema, SYSTEM_PROMPT } from "./schema";
@@ -16,12 +16,14 @@ export const MAX_QUESTION = 2000;
 
 /**
  * A question to proposed goals and starts. The model proposes under an enum schema; a deterministic check disposes.
- * Reachability is the route planner's (no source is reached: planning only). The explorer, from the value starts and the kept start
- * types, says which goals no route reaches; those are listed in `dropped` and stay in `goals`.
+ * Reachability is planning only (no source is reached): a goal is reachable when the old planner reaches it from the value starts or the
+ * explorer finds a route from the value starts, the page's start types and the model's kept start types. A goal with no route keeps its
+ * Accept (the person overrules) and carries the explorer's reason. Only a goal the catalogue check refuses (no pivot reaches its type, or
+ * none asks its inventory) is listed in `dropped`; it stays in `goals`.
  */
 export async function proposeGoals(
   deps: { registry: Registry; observables: Observables; model: GoalModel },
-  input: { question: string; starts?: Start[]; window?: TimeWindow },
+  input: { question: string; starts?: Start[]; start_types?: string[]; window?: TimeWindow },
 ): Promise<{ ok: true; proposal: GoalProposal } | { ok: false; reasons: string[] }> {
   const { registry, observables, model } = deps;
   const { question } = input;
@@ -69,19 +71,35 @@ export async function proposeGoals(
   let explored: ReturnType<typeof explore>;
   try {
     plan = planRoutes(registry, observables, { starts: capped.map((s) => ({ type: s.type, value: s.value })), goals: checked.goals.map((g) => g.goal), window });
-    const starts = [...capped.map((s) => ({ type: s.type, value: s.value })), ...start_types.map((t) => ({ type: t.type, value: null }))];
+    // the value starts, then the page's start types, then the model's: each type with no value once
+    const starts: { type: string; value: string | null }[] = capped.map((s) => ({ type: s.type, value: s.value }));
+    const seen = new Set(starts.map((s) => s.type));
+    for (const t of [...(input.start_types ?? []), ...start_types.map((x) => x.type)]) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      starts.push({ type: t, value: null });
+    }
     explored = explore(registry, observables, { starts: starts.slice(0, EXPLORE_CAPS.starts), goals: checked.goals.map((g) => g.goal), window });
   } catch (err) {
     if (err instanceof RangeError) return { ok: false, reasons: [err.message] };
     throw err;
   }
-  const goals = checked.goals.map((g) => {
-    const key = goalKey(g.goal);
-    return { goal: g.goal, key, why: g.why, reachable: (plan.goals.find((p) => p.key === key)?.routes.length ?? 0) > 0 };
-  });
+  const pivots = registry.pivots().filter((p) => p.profile !== true);
+  /** The catalogue check: a goal no pivot can ever arrive at. */
+  const refusedBy = (g: Goal): string | null => {
+    if (g.kind === "type") return pivots.some((p) => reachOf(p).includes(g.type)) ? null : `no pivot reaches ${aType(g.type)}`;
+    return pivots.some((p) => p.inventory === g.inventory) ? null : `no pivot asks ${g.inventory}`;
+  };
   const dropped: DroppedItem[] = [...checked.dropped];
-  for (const g of explored.goals) {
-    if (g.status !== "held" && g.routes.length === 0) dropped.push({ kind: "goal", id: g.key, reason: "no route reaches it from the proposed starts" });
-  }
+  const goals: ProposedGoal[] = checked.goals.map((g) => {
+    const key = goalKey(g.goal);
+    const found = explored.goals.find((x) => x.key === key);
+    const reachable = (plan.goals.find((p) => p.key === key)?.routes.length ?? 0) > 0 || (found?.routes.length ?? 0) > 0;
+    const refused = refusedBy(g.goal);
+    if (refused !== null) dropped.push({ kind: "goal", id: key, reason: refused });
+    // the reason and reachable never disagree: a reachable goal has none
+    const reason = reachable ? null : refused ?? found?.reason ?? "no route reaches it from the proposed starts";
+    return { goal: g.goal, key, why: g.why, reachable, reason };
+  });
   return { ok: true, proposal: { goals, starts: capped, note: checked.note, model: model.id, start_types, dropped } };
 }

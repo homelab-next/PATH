@@ -9,7 +9,7 @@ import { reasonText } from "../api";
 import { clear, keepFocus } from "../dom";
 import type { H } from "../dom";
 import type { S } from "../svg";
-import { exploreStarts, typedStarts } from "../store";
+import { exploreStarts, MAX_EXPLORE_STARTS, startsLeftOut, typedStarts } from "../store";
 import type { State, Store } from "../store";
 import { goalLabel } from "./goals";
 
@@ -65,11 +65,11 @@ export function makeRoutes(h: H, _s: S, state: Store, api: Api, delay: number = 
     const sig = JSON.stringify([exploreStarts(s), s.goals, s.window, s.taken, s.sort]);
     if (sig === signature) return;
     signature = sig;
+    // an answer still on its way is for an older question: dropped, even while the new one waits out its delay
+    asked++;
     if (timer !== null) clearTimeout(timer);
     timer = null;
     if (exploreStarts(s).length === 0 || s.goals.length === 0) {
-      // an answer still on its way is for an older question
-      asked++;
       if (s.explore !== null || s.exploreError !== null) state.update({ explore: null, exploreError: null });
       return;
     }
@@ -165,7 +165,7 @@ export function makeRoutes(h: H, _s: S, state: Store, api: Api, delay: number = 
 
   const paint = (force = false): void => {
     const s = state.state;
-    const reads = [s.explore, s.exploreError, s.chosen, s.taken, s.sort, s.starts, s.values, s.catalogue, s.window];
+    const reads = [s.explore, s.exploreError, s.chosen, s.taken, s.sort, s.starts, s.startTypes, s.values, s.catalogue, s.window];
     if (!force && reads.length === drawn.length && reads.every((r, i) => r === drawn[i])) return;
     drawn = reads;
     if (shown !== null && shown.route !== s.chosen) shown = null;
@@ -173,6 +173,8 @@ export function makeRoutes(h: H, _s: S, state: Store, api: Api, delay: number = 
       clear(body);
       body.append(h("div", { class: "sort", role: "group", name: "Order the routes" }, "Order by ", sortButton("hops", "Fewest hops"), " ", sortButton("cost", "Cheapest")));
       body.append(reachedSet(s.explore));
+      const left = startsLeftOut(s);
+      if (left > 0) body.append(h("p", { class: "left-out muted" }, `${plural(left, "start was", "starts were")} left out: the explorer takes at most ${MAX_EXPLORE_STARTS}.`));
       if (s.exploreError !== null) body.append(h("p", { class: "error" }, s.exploreError));
       const plan = s.explore;
       if (plan === null) return;

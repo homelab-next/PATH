@@ -69,8 +69,21 @@ export class Store {
 /** The starts the service is sent: those with a type. */
 export const typedStarts = (state: State): { type: string; value: string }[] => state.starts.filter((s): s is { value: string; type: string } => s.type !== null).map((s) => ({ type: s.type, value: s.value }));
 
-/** The starts the explorer is sent: the typed values first, then each start type with no value that has none, once, as `value: null`. */
+/** The most starts the explorer takes (EXPLORE_CAPS.starts: the service refuses more; src/web imports only types from the planner). */
+export const MAX_EXPLORE_STARTS = 50;
+
+/** The starts the explorer is sent: the typed values first, then each start type with no value that has none, once, as `value: null`;
+ * at most MAX_EXPLORE_STARTS of them (`startsLeftOut` counts the rest). */
 export function exploreStarts(state: State): ExploreStart[] {
+  return allExploreStarts(state).slice(0, MAX_EXPLORE_STARTS);
+}
+
+/** How many starts `exploreStarts` leaves out for the cap. */
+export function startsLeftOut(state: State): number {
+  return Math.max(0, allExploreStarts(state).length - MAX_EXPLORE_STARTS);
+}
+
+function allExploreStarts(state: State): ExploreStart[] {
   const out: ExploreStart[] = typedStarts(state);
   // a type that already has a value is not sent again with none
   const seen = new Set(out.map((s) => s.type));

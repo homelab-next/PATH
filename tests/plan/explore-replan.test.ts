@@ -99,7 +99,7 @@ test("a goal whose type is a start type is held, and its routes end at a hop rea
 test("a goal with no route says why, the first reason that applies", () => {
   expect(goal(plan({ starts: starts("name"), goals: [type("account")] }), "type:account").reason).toBe("the only routes use unconfirmed sources: names");
   expect(goal(plan({ starts: starts("host"), goals: [type("account")], limits: { max_weight: 2 } }), "type:account").reason).toBe("the only routes are over the weight limit");
-  expect(goal(plan({ starts: starts("email"), goals: [type("address")] }), "type:address").reason).toBe("no pivot reaches a address");
+  expect(goal(plan({ starts: starts("email"), goals: [type("address")] }), "type:address").reason).toBe("no pivot reaches an address");
   expect(goal(plan({ starts: starts("colour"), goals: [type("account")] }), "type:account").reason).toBe("no start is given");
   // unconfirmed only, and over the weight once allowed: the unconfirmed reason comes first
   expect(goal(plan({ starts: starts("name"), goals: [type("account")], limits: { max_weight: 0 } }), "type:account").reason).toBe("the only routes use unconfirmed sources: names");

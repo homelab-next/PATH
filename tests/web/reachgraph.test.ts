@@ -154,3 +154,22 @@ test("the graph view marks only the chosen explore route: the old planner's rout
   store.update({ chosen: plan.routes[0]!.id });
   expect(d.all("g.edge.on-route").length).toBe(2);
 });
+
+test("a type reached only by a row's yields, and not yet a node, gets its node and its also edge, and is on the chosen route", () => {
+  // the catalogue lists no name type: only email_to_user's row yields it
+  const cat = { ...catalogue, types: catalogue.types.filter((t) => t.id !== "name") } as Catalogue;
+  const g = reachGraph(cat, [{ type: "address" }], [name], viaMail, [{ type: "address" }]);
+  const node = g.nodes.find((n) => n.key === "name");
+  expect(node).toMatchObject({ key: "name", type: "name", starting: false, reached: false, pivots: [] });
+  const also = g.edges.find((e) => e.key === edgeKey("email", "name"));
+  expect(also).toMatchObject({ from: "email", to: "name", also: true, pivots: ["email_to_user"] });
+  expect(g.onRoute).toContain(edgeKey("email", "name"));
+  expect(g.goals).toContain("name");
+  expect(new Set(g.nodes.map((n) => n.key)).size).toBe(g.nodes.length);
+  // a route hop that reaches a type no adapter row names still draws it, from the hop's from-type
+  const odd = routeOf([hop("address_to_host", "address", "host", ["account", "host", "widget"], ["account", "host", "widget"])]);
+  const w = reachGraph(catalogue, [{ type: "address" }], [], odd, []);
+  expect(w.nodes.some((n) => n.key === "widget")).toBe(true);
+  expect(w.edges.find((e) => e.key === edgeKey("address", "widget"))).toMatchObject({ also: true });
+  expect(w.onRoute).toContain(edgeKey("address", "widget"));
+});

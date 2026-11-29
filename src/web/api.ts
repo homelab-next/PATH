@@ -27,7 +27,8 @@ export interface Api {
   explore(input: ExploreRequest): Promise<ExplorePlan>;
   render(input: RenderInput): Promise<Rendered>;
   run(input: RunInput): Promise<RunAnswer>;
-  planGoals(input: { question: string; starts: Start[] }): Promise<GoalsAnswer>;
+  /** start_types: the page's start types with no value; the explorer plans the proposal from them too. */
+  planGoals(input: { question: string; starts: Start[]; start_types?: string[] }): Promise<GoalsAnswer>;
   setToken(token: string | null): void;
 }
 

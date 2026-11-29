@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Json } from "../../src/base/canonical";
@@ -114,10 +114,10 @@ test("the prompt asks for start types", async () => {
   await proposeGoals({ registry, observables, model }, { question: Q });
   expect(model.asked[0]!.system).toContain("List in start_types the kinds of value the analyst says they have, even without a value.");
 });
-test("users on a box from an ip and an email address: start types address and email, goal account, nothing dropped", async () => {
+test("users on a box from an ip and an email address: start types address and email, goal account, reachable from them, nothing dropped", async () => {
   const r = await proposeGoals({ registry: fixture, observables: fixtureObs, model: scripted(asked(["account"], ["address", "email"])) }, { question: "users on a box from an ip and an email address" });
   expect(r).toEqual({ ok: true, proposal: {
-    goals: [{ goal: { kind: "type", type: "account" }, key: "type:account", why: "asked", reachable: false }],
+    goals: [{ goal: { kind: "type", type: "account" }, key: "type:account", why: "asked", reachable: true, reason: null }],
     starts: [],
     start_types: [{ type: "address", why: "named", from: "model" }, { type: "email", why: "named", from: "model" }],
     dropped: [], note: "", model: "stand-in",
@@ -127,7 +127,7 @@ test("with the values in the question, the start types merge into the value star
   const q = "users on the box behind 192.0.2.10 and a.person@example.net";
   const r = await proposeGoals({ registry: fixture, observables: fixtureObs, model: scripted(asked(["account"], ["address", "email"])) }, { question: q });
   expect(r).toEqual({ ok: true, proposal: {
-    goals: [{ goal: { kind: "type", type: "account" }, key: "type:account", why: "asked", reachable: true }],
+    goals: [{ goal: { kind: "type", type: "account" }, key: "type:account", why: "asked", reachable: true, reason: null }],
     starts: [
       { type: "address", value: "192.0.2.10", why: "named in the question", from: "question" },
       { type: "email", value: "a.person@example.net", why: "named in the question", from: "question" },
@@ -135,20 +135,57 @@ test("with the values in the question, the start types merge into the value star
     start_types: [], dropped: [], note: "", model: "stand-in",
   } });
 });
-test("a goal no route reaches from the proposed starts is dropped and kept in goals; a held goal is not dropped", async () => {
+test("a goal no route reaches from the proposed starts is kept and acceptable, with the planner's reason; a held goal likewise", async () => {
   const r = await proposeGoals({ registry: fixture, observables: fixtureObs, model: scripted(asked(["host", "account", "email"], ["email"])) }, { question: "who has this mail address" });
-  expect(r.ok && r.proposal.goals.map((g) => g.key)).toEqual(["type:host", "type:account", "type:email"]);
-  expect(r.ok && r.proposal.dropped).toEqual([{ kind: "goal", id: "type:host", reason: "no route reaches it from the proposed starts" }]);
+  expect(r.ok && r.proposal.goals.map((g) => [g.key, g.reachable, g.reason])).toEqual([
+    ["type:host", false, "no route within 6 hops"], ["type:account", true, null], ["type:email", true, null],
+  ]);
+  expect(r.ok && r.proposal.dropped).toEqual([]);
 });
-test("a goal with no start at all is dropped", async () => {
-  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "verdict", why: "w" }], starts: [], start_types: [], note: "" }) }, { question: "what about the host abc-1?" });
-  expect(r.ok && r.proposal.dropped).toEqual([{ kind: "goal", id: "type:verdict", reason: "no route reaches it from the proposed starts" }]);
+test("a goal the catalogue check refuses (no pivot reaches its type) is dropped, kept in goals, and says why", async () => {
+  const r = await proposeGoals({ registry: fixture, observables: fixtureObs, model: scripted(asked(["address", "account"], ["email"])) }, { question: "which address has this mail address" });
+  expect(r.ok && r.proposal.goals.map((g) => [g.key, g.reachable, g.reason])).toEqual([["type:address", false, "no pivot reaches an address"], ["type:account", true, null]]);
+  expect(r.ok && r.proposal.dropped).toEqual([{ kind: "goal", id: "type:address", reason: "no pivot reaches an address" }]);
+});
+test("a goal with no start at all is kept and acceptable: no start is given", async () => {
+  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "verdict", why: "w" }], starts: [], start_types: [], note: "" }) }, { question: "what is the verdict" });
+  expect(r.ok && r.proposal.starts).toEqual([]);
+  expect(r.ok && r.proposal.dropped).toEqual([]);
+  expect(r.ok && r.proposal.goals).toMatchObject([{ key: "type:verdict", reachable: false, reason: "no start is given" }]);
+});
+test("the page's start types are planned from with the value starts and the model's", async () => {
+  const model = (): GoalModel => scripted(asked(["account", "name"], []));
+  const none = await proposeGoals({ registry: fixture, observables: fixtureObs, model: model() }, { question: "users on the box" });
+  expect(none.ok && none.proposal.goals.map((g) => [g.key, g.reachable, g.reason])).toEqual([["type:account", false, "no start is given"], ["type:name", false, "no start is given"]]);
+  const r = await proposeGoals({ registry: fixture, observables: fixtureObs, model: model() }, { question: "users on the box", start_types: ["address"] });
+  expect(r.ok && r.proposal.goals.map((g) => [g.key, g.reachable, g.reason])).toEqual([["type:account", true, null], ["type:name", true, null]]);
+  expect(r.ok && r.proposal.dropped).toEqual([]);
+  // the page's start types are the page's: they are not proposed back
+  expect(r.ok && r.proposal.start_types).toEqual([]);
 });
 test("a start type no pivot takes is dropped and not planned from", async () => {
   const r = await proposeGoals({ registry, observables, model: scripted(asked(["account"], ["host"])) }, { question: "accounts on a host" });
   expect(r.ok && r.proposal.start_types).toEqual([]);
   expect(r.ok && r.proposal.dropped).toEqual([
     { kind: "start", id: "host", reason: "no pivot takes a host" },
-    { kind: "goal", id: "type:account", reason: "no route reaches it from the proposed starts" },
   ]);
+  expect(r.ok && r.proposal.goals).toMatchObject([{ key: "type:account", reachable: false, reason: "no start is given" }]);
+});
+
+test("when the explorer stops at its step cap, a goal's reason says the search stopped, not that no route reaches it", async () => {
+  const root = join(dir, "dense");
+  mkdirSync(join(root, "data"), { recursive: true });
+  writeFileSync(join(root, "s.yaml"), "kind: source\nid: s\ntitle: Source s\nconnector: files\nlocation: data\nmarking: \"TLP:GREEN\"\nwhere: machine\n");
+  const types = ["t0", "t1", "t2", "t3", "w", "z"];
+  writeFileSync(join(root, "types.yaml"), `kind: types\ntypes:\n${types.map((t) => `  - { id: ${t}, title: ${t}, pattern: '${t}|a' }`).join("\n")}\n`);
+  const piv = (id: string, from: string, to: string): string =>
+    `  - { id: ${id}, title: P, from: ${from}, to: ${to}, source: s, query: "select v from t where v = {value}", weight: 0, empty_means: not-seen, yields: { v: ${to} } }`;
+  const pivots: string[] = [piv("w_z", "w", "z")];
+  for (const a of types.slice(0, 4)) for (const b of types.slice(0, 4)) if (a !== b) for (let i = 0; i < 40; i++) pivots.push(piv(`${a}_${b}_${i}`, a, b));
+  writeFileSync(join(root, "pivots.yaml"), `kind: pivots\npivots:\n${pivots.join("\n")}\n`);
+  const dense = Registry.load([{ path: root, trusted: true, credentials: [] }]);
+  expect(dense.problems).toEqual([]);
+  const r = await proposeGoals({ registry: dense, observables: new Observables(dense.types()), model: scripted(asked(["z"], [])) }, { question: "z from t0", start_types: ["t0"] });
+  expect(r.ok && r.proposal.goals).toMatchObject([{ key: "type:z", reachable: false, reason: "no route found before the search stopped" }]);
+  expect(r.ok && r.proposal.dropped).toEqual([]);
 });

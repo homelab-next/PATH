@@ -6,10 +6,13 @@ import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
 import type { Catalogue } from "../catalogue/views";
 import { CONTROL } from "../connectors/shared";
+import { aType } from "../plan/explore";
 import type { Goal } from "../plan/search";
 import { goalSchema } from "./schema";
 
-export interface ProposedGoal { goal: Goal; key: string; why: string; reachable: boolean }
+/** `reachable`: the old planner reaches it from the value starts, or the explorer finds a route from every start. `reason`: why there is
+ * no route (null when reachable); proposeGoals always sets it. A goal with a reason can still be accepted: the person overrules. */
+export interface ProposedGoal { goal: Goal; key: string; why: string; reachable: boolean; reason?: string | null }
 export interface ProposedStart { type: string; value: string; why: string; from: "question" | "model" }
 export interface ProposedStartType { type: string; why: string; from: "model" }
 export interface DroppedItem { kind: "start" | "goal"; id: string; reason: string }
@@ -17,7 +20,7 @@ export interface GoalProposal {
   goals: ProposedGoal[]; starts: ProposedStart[]; note: string; model: string;
   /** Kinds of value the analyst has without a value; never a value start's type (that one is merged into it). */
   start_types: ProposedStartType[];
-  /** What the catalogue check took out, and why. A dropped goal stays in `goals`. */
+  /** What the catalogue check took out, and why: a start type no pivot takes, a goal no pivot reaches. A dropped goal stays in `goals`. */
   dropped: DroppedItem[];
 }
 
@@ -87,7 +90,7 @@ export function checkAnswer(catalogue: Catalogue, observables: Observables, ques
   const dropped: DroppedItem[] = [];
   for (const t of a.start_types) {
     if (starts.some((s) => s.type === t.type) || start_types.some((x) => x.type === t.type) || dropped.some((d) => d.id === t.type)) continue;
-    if (!takers.has(t.type)) dropped.push({ kind: "start", id: t.type, reason: `no pivot takes a ${t.type}` });
+    if (!takers.has(t.type)) dropped.push({ kind: "start", id: t.type, reason: `no pivot takes ${aType(t.type)}` });
     else start_types.push({ type: t.type, why: text(t.why), from: "model" });
   }
   return { goals, starts, start_types, dropped, note: text(a.note) };

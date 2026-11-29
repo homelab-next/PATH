@@ -56,27 +56,44 @@ export interface ReachHop { from: string; to: string; reaches?: readonly string[
  * `yield`, with a type), the reached types marked, and the route's hops walked from each hop's from-type to every type it reaches. */
 export function reachGraph(catalogue: Catalogue, starts: readonly { type: string }[], goals: Goal[], route: { hops: readonly ReachHop[] } | null, reached: readonly { type: string }[]): ReachGraph {
   const base = typeGraph(catalogue, starts.map((s) => ({ type: s.type, value: "" })), goals, null);
-  const known = new Set(base.nodes.map((n) => n.key));
+  const startTypes = new Set(starts.map((s) => s.type));
+  const nodes: (LayoutNode & { pivots: string[] })[] = [...base.nodes];
+  const known = new Set(nodes.map((n) => n.key));
+  // a type only a row yields (no catalogue type names it) is still a node: an also edge, and a route, can reach it
+  const addNode = (type: string): void => {
+    if (known.has(type)) return;
+    known.add(type);
+    nodes.push({ key: type, type, value: type, starting: startTypes.has(type), pivots: [] });
+  };
   const edges = new Map(base.edges.map((e) => [e.key, { ...e, pivots: [...e.pivots], also: false }]));
+  const alsoEdge = (from: string, to: string, pivot: string | null): void => {
+    addNode(to);
+    const key = edgeKey(from, to);
+    const e = edges.get(key) ?? { key, from, to, pivots: [], also: true };
+    if (pivot !== null && !e.pivots.includes(pivot)) e.pivots.push(pivot);
+    e.pivots.sort();
+    edges.set(key, e);
+  };
   const pivots = new Map(catalogue.pivots.map((p) => [p.id, p]));
   for (const a of catalogue.adapters) {
     for (const o of a.out) {
       const p = pivots.get(o.pivot);
-      if (p === undefined || o.role !== "yield" || o.type === null || o.type === p.to || o.type === p.from || !known.has(p.from) || !known.has(o.type)) continue;
-      const key = edgeKey(p.from, o.type);
-      const e = edges.get(key) ?? { key, from: p.from, to: o.type, pivots: [], also: true };
-      if (!e.pivots.includes(p.id)) e.pivots.push(p.id);
-      e.pivots.sort();
-      edges.set(key, e);
+      if (p === undefined || o.role !== "yield" || o.type === null || o.type === p.to || o.type === p.from || !known.has(p.from)) continue;
+      alsoEdge(p.from, o.type, p.id);
     }
   }
   const got = new Set(reached.map((r) => r.type));
   const onRoute: string[] = [];
   for (const h of route?.hops ?? []) {
     for (const t of h.reaches ?? [h.to]) {
+      if (t === h.from || !known.has(h.from)) continue;
       const key = edgeKey(h.from, t);
-      if (t !== h.from && edges.has(key) && !onRoute.includes(key)) onRoute.push(key);
+      // a type the hop reaches that no edge goes to yet is drawn as an also edge, so the chosen route shows every type it reaches
+      if (!edges.has(key)) alsoEdge(h.from, t, null);
+      if (!onRoute.includes(key)) onRoute.push(key);
     }
   }
-  return { ...base, nodes: base.nodes.map((n) => ({ ...n, reached: got.has(n.key) })), edges: [...edges.values()], onRoute };
+  const goalTypes = [...base.goals];
+  for (const g of goals) if (g.kind === "type" && known.has(g.type) && !goalTypes.includes(g.type)) goalTypes.push(g.type);
+  return { ...base, nodes: nodes.map((n) => ({ ...n, reached: got.has(n.key) })), edges: [...edges.values()], goals: goalTypes, onRoute };
 }

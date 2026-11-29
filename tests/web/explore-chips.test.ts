@@ -144,7 +144,7 @@ test("the proposal's start types are accepted one by one as chips; dropped items
     ],
     starts: [], note: "", model: "m",
     start_types: [{ type: "email", why: "the analyst has a mail address", from: "model" }],
-    dropped: [{ kind: "start", id: "account", reason: "no pivot takes a account" }, { kind: "goal", id: "inventory:assets", reason: "no route reaches it from the proposed starts" }],
+    dropped: [{ kind: "start", id: "account", reason: "no pivot takes an account" }, { kind: "goal", id: "inventory:assets", reason: "no pivot asks assets" }],
   };
   const api = fakeApi({ planGoals: async () => ({ ok: true, proposal }) });
   const root = d.h("div", null, makeStarts(d.h, d.s, store, api), makeGoals(d.h, d.s, store, api));
@@ -156,9 +156,9 @@ test("the proposal's start types are accepted one by one as chips; dropped items
   expect(d.all("button[data-action=accept]").length).toBe(2);
   const dropped = d.all(".dropped li").map((l) => l.textContent ?? "");
   expect(dropped.length).toBe(2);
-  expect(dropped[0]).toContain("no pivot takes a account");
+  expect(dropped[0]).toContain("no pivot takes an account");
   expect(dropped[1]).toContain("the inventory Asset list");
-  expect(dropped[1]).toContain("no route reaches it from the proposed starts");
+  expect(dropped[1]).toContain("no pivot asks assets");
   expect(d.q(".dropped").querySelectorAll("button").length).toBe(0);
   const typeItem = d.all(".proposal li.proposed").find((l) => (l.textContent ?? "").includes("the analyst has a mail address"))!;
   d.click(typeItem.querySelector("button[data-action=accept]")!);
@@ -168,6 +168,42 @@ test("the proposal's start types are accepted one by one as chips; dropped items
   d.click("button[data-action=accept]");
   expect(store.state.goals).toEqual([{ kind: "type", type: "account" }]);
   expect(chipTexts(d, "chip-goal")).toEqual([expect.stringContaining("a Account")]);
+});
+
+test("the question is sent with the start types; a goal with no route keeps its Accept with the reason beside it; only a dropped one has none", async () => {
+  const { d, store } = setup(catalogue(), health({ goals_enabled: true }));
+  const proposal: GoalProposal = {
+    goals: [
+      { goal: { kind: "type", type: "account" }, key: "type:account", why: "who is it", reachable: false, reason: "no route found before the search stopped" },
+      { goal: { kind: "type", type: "email" }, key: "type:email", why: "the mail", reachable: true, reason: null },
+      { goal: { kind: "inventory", inventory: "assets" }, key: "inventory:assets", why: "is it ours", reachable: false, reason: "no pivot asks assets" },
+    ],
+    starts: [], note: "", model: "m", start_types: [],
+    dropped: [{ kind: "goal", id: "inventory:assets", reason: "no pivot asks assets" }],
+  };
+  const sent: unknown[] = [];
+  const api = fakeApi({ planGoals: async (input) => { sent.push(input); return { ok: true, proposal }; } });
+  d.root.append(makeStarts(d.h, d.s, store, api), makeGoals(d.h, d.s, store, api));
+  store.update({ starts: [{ value: "192.0.2.10", type: "address" }], startTypes: ["email"] });
+  d.fill("textarea.question", "who is it");
+  d.click("button.ask");
+  await until(() => d.text().includes("is it ours"));
+  expect(sent).toEqual([{ question: "who is it", starts: [{ type: "address", value: "192.0.2.10" }], start_types: ["email"] }]);
+  const item = (why: string): HTMLElement => d.all(".proposal li.proposed").find((l) => (l.textContent ?? "").includes(why))!;
+  // no route: still acceptable, and the reason is beside its Accept; the old "no route reaches it" is not said
+  const open = item("who is it");
+  expect(open.querySelector("button[data-action=accept]")).not.toBeNull();
+  expect(open.querySelector(".reason")!.textContent).toContain("no route found before the search stopped");
+  expect(open.textContent).not.toContain("no route reaches it");
+  expect(open.textContent).not.toContain("dropped");
+  // reachable: Accept and no reason
+  expect(item("the mail").querySelector("button[data-action=accept]")).not.toBeNull();
+  expect(item("the mail").querySelector(".reason")).toBeNull();
+  // the catalogue check refused it: dropped, no Accept
+  expect(item("is it ours").querySelector("button[data-action=accept]")).toBeNull();
+  expect(item("is it ours").textContent).toContain("dropped");
+  d.click(open.querySelector("button[data-action=accept]")!);
+  expect(store.state.goals).toEqual([{ kind: "type", type: "account" }]);
 });
 
 test("with no model the question box is hidden, and chips are still added from the catalogue's types", () => {

@@ -2,7 +2,8 @@
 import { expect, test } from "bun:test";
 import type { ExplorePlan } from "../../src/plan/explore";
 import { makeApi } from "../../src/web/api";
-import { Store, exploreStarts, withStartsChanged } from "../../src/web/store";
+import { EXPLORE_CAPS } from "../../src/plan/explore";
+import { MAX_EXPLORE_STARTS, Store, exploreStarts, startsLeftOut, withStartsChanged } from "../../src/web/store";
 
 test("the store starts with no start type, nothing taken, sorted by hops and no explorer answer", () => {
   const s = new Store().state;
@@ -55,4 +56,21 @@ test("api.explore posts the input to /v1/explore and answers the plan", async ()
   expect(JSON.parse(String(seen[0]!.init.body))).toEqual(input);
   const bad = makeApi(async () => new Response(JSON.stringify({ ok: false, reasons: ["at most 50 starts"] }), { status: 400 }));
   await expect(bad.explore(input)).rejects.toThrow("at most 50 starts");
+});
+
+test("exploreStarts sends at most 50 starts, the typed values first; startsLeftOut counts the rest", () => {
+  expect(MAX_EXPLORE_STARTS).toBe(EXPLORE_CAPS.starts);
+  const st = new Store();
+  const values = Array.from({ length: 48 }, (_, i) => ({ value: `192.0.2.${i + 1}`, type: "address" }));
+  st.update({ starts: values, startTypes: ["email"] });
+  expect(exploreStarts(st.state).length).toBe(49);
+  expect(startsLeftOut(st.state)).toBe(0);
+  st.update({ startTypes: ["email", "host", "account", "name"] });
+  const sent = exploreStarts(st.state);
+  expect(sent.length).toBe(50);
+  expect(sent.slice(48)).toEqual([{ type: "email", value: null }, { type: "host", value: null }]);
+  expect(startsLeftOut(st.state)).toBe(2);
+  st.update({ starts: Array.from({ length: 60 }, (_, i) => ({ value: `198.51.100.${i + 1}`, type: "address" })), startTypes: [] });
+  expect(exploreStarts(st.state).length).toBe(50);
+  expect(startsLeftOut(st.state)).toBe(10);
 });

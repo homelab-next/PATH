@@ -99,7 +99,7 @@ bun run pivot verify
 
 ## Explore routes
 
-The explorer answers "I have an address and an email address: what can I reach, and how, to find the users on a box?" with no value at all. It plans from **types**; a value is optional, never changes the plan, and is only echoed back.
+The explorer answers "I have an address and an email address: what can I reach, and how, to find the users on a box?" with no value at all. It plans from **types**; a value is optional and only echoed back. A value of the right type never changes the plan; a value that does not match its type is refused and its type is not used.
 
 The worked example is a catalogue with three tables, one source each:
 
@@ -129,7 +129,7 @@ Over HTTP the same plan is `POST /v1/explore` (a plan token is enough):
   "taken": ["address_to_host"], "sort": "hops", "limits": { "max_hops": 6, "max_routes": 20 } }
 ```
 
-It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals", "routes", "playbooks", "refused", "caveats", "complete", "steps" }`, or 400 with `{ "ok": false, "reasons": [sentence] }`. `POST /v1/routes` is unchanged. With a model configured, `POST /v1/plan-goals` turns "users on a box from an ip and an email address" into the start types `address` and `email` and the goal `account`. It lists in `dropped`, with the reason, a start type no pivot takes or a goal no route reaches.
+It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals", "routes", "playbooks", "refused", "caveats", "complete", "steps" }`, or 400 with `{ "ok": false, "reasons": [sentence] }`. `POST /v1/routes` is unchanged. With a model configured, `POST /v1/plan-goals` turns "users on a box from an ip and an email address" into the start types `address` and `email` and the goal `account`. It plans from the value starts, the page's start types (`start_types`, optional in the body) and the model's. It lists in `dropped`, with the reason, a start type no pivot takes or a goal no pivot reaches. A goal with no route is not dropped: it keeps its Accept and carries the reason (`reason`), which says when the search stopped at its step cap.
 
 On the page (`pivot serve`), starts and goals are chips: add a start type from the catalogue (a filter narrows the buttons when there are more than twelve types), type a value onto it if you have one, remove a chip, or accept the question box's proposal. Routes are ranked under the chips, with fewest hops or cheapest. **Take first hop** or **Take route** re-plans from the new reached set; **Undo** and **Clear** step back. The type graph shows the reached set and the chosen route.
 

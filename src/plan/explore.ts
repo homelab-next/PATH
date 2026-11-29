@@ -46,6 +46,11 @@ export interface ExplorePlan {
   refused: string[]; caveats: string[]; complete: boolean; steps: number;
 }
 
+/** "a" or "an" before a type id, by its first letter: an before a vowel letter (a e i o u), a otherwise. */
+export const article = (type: string): string => (/^[aeiou]/i.test(type) ? "an" : "a");
+/** The type with its article: "an address", "a host". */
+export const aType = (type: string): string => `${article(type)} ${type}`;
+
 /** Code-unit order, never the locale's. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -194,7 +199,7 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
   input.starts.forEach((s, i) => {
     const value = typeof s.value === "string" && s.value !== "" ? s.value : null;
     if (!known.has(s.type)) refused.push(`start ${i + 1}: unknown type ${s.type}`);
-    else if (value !== null && !observables.matches(s.type, value)) refused.push(`start ${i + 1}: the value is not a ${s.type}`);
+    else if (value !== null && !observables.matches(s.type, value)) refused.push(`start ${i + 1}: the value is not ${aType(s.type)}`);
     else {
       const values = byType.get(s.type) ?? [];
       if (value !== null && !values.includes(value)) values.push(value);
@@ -216,7 +221,7 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     if (blocked.has(id)) throw new RangeError(`taken ${n}: ${id} is blocked`);
     if (!s.confirmed && !limits.allow_unconfirmed) throw new RangeError(`taken ${n}: ${id} uses the unconfirmed source ${s.id}`);
     if (takenEdges.some((e) => e.id === id)) throw new RangeError(`taken ${n}: ${id} is taken twice`);
-    if (!reachedSet.has(p.from)) throw new RangeError(`taken ${n}: ${id} takes a ${p.from}, which is not reached`);
+    if (!reachedSet.has(p.from)) throw new RangeError(`taken ${n}: ${id} takes ${aType(p.from)}, which is not reached`);
     const reach = reachOf(p);
     const added = reach.filter((t) => !reachedSet.has(t));
     for (const t of added) { reachedSet.add(t); reached.push({ type: t, by: id }); }
@@ -259,9 +264,18 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
 
   // reasons 4 and 5: the goals with no route, searched again with unconfirmed sources allowed, then with no weight limit
   const missing = searchable.filter((g) => kept.get(goalKey(g))!.length === 0);
-  const again = (l: ExploreLimits): Map<string, Map<string, Edge[]>> => search(edgesFor(l), have, missing, l, sort, cut).found;
-  const unconfirmed = starts && missing.length > 0 && !limits.allow_unconfirmed ? again({ ...limits, allow_unconfirmed: true }) : null;
-  const heavy = starts && missing.length > 0 && limits.max_weight !== null ? again({ ...limits, max_weight: null }) : null;
+  // not when the main search stopped: its missing goals may only be missing because it stopped. A second search's own stop and steps count.
+  let againSteps = 0;
+  let againStopped = false;
+  const again = (l: ExploreLimits): Map<string, Map<string, Edge[]>> => {
+    const r = search(edgesFor(l), have, missing, l, sort, cut);
+    againSteps += r.steps;
+    if (r.stopped) againStopped = true;
+    return r.found;
+  };
+  const retry = starts && missing.length > 0 && !main.stopped;
+  const unconfirmed = retry && !limits.allow_unconfirmed ? again({ ...limits, allow_unconfirmed: true }) : null;
+  const heavy = retry && limits.max_weight !== null ? again({ ...limits, max_weight: null }) : null;
 
   const routeOf = (route: Edge[]): ExploreRoute => {
     const set = new Set(have);
@@ -286,7 +300,7 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     const why = unknown(g);
     if (why !== null) return why;
     if (!starts) return "no start is given";
-    if (g.kind === "type" && !pivots.some((p) => reachOf(p).includes(g.type))) return `no pivot reaches a ${g.type}`;
+    if (g.kind === "type" && !pivots.some((p) => reachOf(p).includes(g.type))) return `no pivot reaches ${aType(g.type)}`;
     if (g.kind === "inventory" && !pivots.some((p) => p.inventory === g.inventory)) return `no pivot asks ${g.inventory}`;
     const viaUnconfirmed = [...(unconfirmed?.get(goalKey(g))?.values() ?? [])];
     if (viaUnconfirmed.length > 0) {
@@ -294,7 +308,7 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
       return `the only routes use unconfirmed sources: ${[...ids].sort(byCode).join(", ")}`;
     }
     if ((heavy?.get(goalKey(g))?.size ?? 0) > 0) return "the only routes are over the weight limit";
-    if (main.stopped) return "no route found before the search stopped";
+    if (main.stopped || againStopped) return "no route found before the search stopped";
     return `no route within ${limits.max_hops} hops`;
   };
   const outGoals: ExploreGoal[] = goals.map((goal) => {
@@ -325,6 +339,6 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     taken, reached,
     goals: outGoals, routes, playbooks, refused,
     caveats: main.stopped ? [`the search stopped after ${EXPLORE_CAPS.max_steps} steps: some routes may be missing`] : [],
-    complete: !main.stopped, steps: main.steps,
+    complete: !main.stopped, steps: main.steps + againSteps,
   };
 }

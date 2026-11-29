@@ -239,7 +239,7 @@ test("the explorer is asked when starts, goals or the window change, once for a 
   const plan = explorePlan({
     goals: [
       { goal: { kind: "type", type: "asset" }, key: "type:asset", status: "open", by: null, routes: ["address_to_asset"], reason: null },
-      { goal: { kind: "type", type: "account" }, key: "type:account", status: "open", by: null, routes: [], reason: "no pivot reaches a account" },
+      { goal: { kind: "type", type: "account" }, key: "type:account", status: "open", by: null, routes: [], reason: "no pivot reaches an account" },
     ],
     routes: [{ id: "address_to_asset", hops: [hop], hop_count: 1, weight: 1, costs: [{ amount: 2, unit: "rows" }], free: false, needs_window: true, reaches: ["asset"], goals: ["type:asset"], proof, caveats: ["needs a window"] }],
   });
@@ -251,7 +251,7 @@ test("the explorer is asked when starts, goals or the window change, once for a 
   expect(names(api)).toEqual(["explore"]);
   expect(api.calls[0]!.args).toEqual({ starts: [A], goals: [{ kind: "type", type: "asset" }], window: { from: null, to: null }, taken: [], sort: "hops" });
   expect(d.text()).toContain("an empty answer is not a proven negative");
-  expect(d.text()).toContain("no pivot reaches a account");
+  expect(d.text()).toContain("no pivot reaches an account");
   expect(d.text()).toContain("2 rows");
   store.update({ window: { from: "2026-11-16T00:00:00.000Z", to: null } });
   await until(() => names(api).length === 2);

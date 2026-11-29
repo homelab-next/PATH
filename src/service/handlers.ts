@@ -79,7 +79,8 @@ const SCHEMAS = {
   routes: object(PLAN_PROPS, ["starts", "goals"]),
   explore: object(EXPLORE_PROPS, ["starts", "goals"]),
   render: object(RENDER_PROPS, ["pivot", "value"]),
-  goals: object({ question: { type: "string", minLength: 1, maxLength: MAX_QUESTION }, starts: PLAN_PROPS.starts!, window: WINDOW }, ["question"]),
+  // start_types (optional): the page's start types with no value; the explorer plans from them with the value starts
+  goals: object({ question: { type: "string", minLength: 1, maxLength: MAX_QUESTION }, starts: PLAN_PROPS.starts!, start_types: { type: "array", maxItems: EXPLORE_CAPS.starts, items: str }, window: WINDOW }, ["question"]),
   // no field carries query text: a body that names one is refused for its unexpected property
   run: object({ ...RENDER_PROPS, why: { type: "string", minLength: 1, maxLength: MAX_WHY }, pivot_hash: { type: ["string", "null"] }, budget: { type: ["number", "null"], minimum: 0 } }, ["pivot", "value", "why"]),
   follow: object({ ...PLAN_PROPS, why: { type: "string", minLength: 1, maxLength: MAX_WHY } }, ["starts", "goals", "why"]),
@@ -201,7 +202,8 @@ export const ROUTES: Record<string, Route> = {
       if (model === null) return refuse(501, "no model is configured for plan-goals");
       return shaped(SCHEMAS.goals, async (c, b) => {
         const r = await proposeGoals({ registry: c.registry, observables: c.observables, model }, {
-          question: b.question as string, ...(b.starts !== undefined ? { starts: b.starts as unknown as Start[] } : {}), window: windowOf(b.window),
+          question: b.question as string, ...(b.starts !== undefined ? { starts: b.starts as unknown as Start[] } : {}),
+          ...(b.start_types !== undefined ? { start_types: b.start_types as string[] } : {}), window: windowOf(b.window),
         });
         return r.ok ? answer({ proposal: r.proposal }) : { status: 200, body: { ok: false, reasons: r.reasons } };
       })(ctx, body, caller);

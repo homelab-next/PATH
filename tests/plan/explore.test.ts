@@ -344,7 +344,7 @@ test("a goal with no route says why: unknown, no start, no pivot reaches it, no 
   expect(p.goals.map((g) => [g.status, g.routes, g.reason])).toEqual([
     ["open", [], "unknown type: colour"],
     ["open", [], "unknown inventory: assets"],
-    ["open", [], "no pivot reaches a address"],
+    ["open", [], "no pivot reaches an address"],
     ["open", [], "no route within 6 hops"],
   ]);
   const none = plan({ starts: [{ type: "colour" }], goals: [type("host"), type("colour")] });

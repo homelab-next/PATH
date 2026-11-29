@@ -94,6 +94,12 @@ test("a start type no pivot takes is dropped with the sentence", () => {
     dropped: [{ kind: "start", id: "host", reason: "no pivot takes a host" }, { kind: "start", id: "verdict", reason: "no pivot takes a verdict" }],
   });
 });
+test("the dropped sentence says an before a type that starts with a vowel", () => {
+  expect(checkAnswer(c, observables, Q, typed([{ type: "asset", why: "w" }, { type: "account", why: "w" }]), new Set(["address"]))).toMatchObject({
+    start_types: [],
+    dropped: [{ kind: "start", id: "asset", reason: "no pivot takes an asset" }, { kind: "start", id: "account", reason: "no pivot takes an account" }],
+  });
+});
 test("a start type that is already a value start's type is merged, not listed", () => {
   expect(checkAnswer(c, observables, Q, typed([{ type: "address", why: "w" }], [{ type: "address", value: "192.0.2.10", why: "given" }]))).toMatchObject({
     starts: [{ type: "address", value: "192.0.2.10" }], start_types: [], dropped: [],

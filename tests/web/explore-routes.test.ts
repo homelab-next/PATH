@@ -351,6 +351,36 @@ test("an answer to an older question is ignored", async () => {
   expect(store.state.explore!.goals.length).toBe(2);
 });
 
+test("an answer for an older question that lands while the new one waits out its delay is dropped", async () => {
+  const waiting: { input: ExploreRequest; resolve: (p: ExplorePlan) => void }[] = [];
+  const api = fakeApi({ explore: (input) => new Promise<ExplorePlan>((resolve) => { waiting.push({ input, resolve }); }) });
+  const { d, store } = setup(api, 60);
+  store.update({ startTypes: ["address"], goals: [account] });
+  await until(() => waiting.length === 1);
+  // a new question: its request is not sent yet when the old answer comes back
+  store.update({ goals: [account, name], startTypes: ["address", "email"] });
+  waiting[0]!.resolve(planOf(waiting[0]!.input));
+  await pause(10);
+  expect(waiting.length).toBe(1);
+  expect(store.state.explore).toBeNull();
+  expect(items(d)).toEqual([]);
+  await until(() => waiting.length === 2);
+  waiting[1]!.resolve(planOf(waiting[1]!.input));
+  await until(() => store.state.explore !== null);
+  expect(store.state.explore!.goals.length).toBe(2);
+});
+
+test("more than 50 starts: the first 50 are sent and the page says how many were left out", async () => {
+  const api = fakeApi();
+  const { d, store } = setup(api);
+  store.update({ starts: Array.from({ length: 52 }, (_, i) => ({ value: `192.0.2.${i + 1}`, type: "address" })), startTypes: ["email"], goals: [account] });
+  await until(() => items(d).length > 0);
+  expect(asked(api)[0]!.starts.length).toBe(50);
+  expect(d.q("p.left-out").textContent).toBe("3 starts were left out: the explorer takes at most 50.");
+  store.update({ starts: [{ value: "192.0.2.1", type: "address" }], startTypes: [] });
+  await until(() => d.all("p.left-out").length === 0);
+});
+
 test("a refusal's reason is shown, and the next answer clears it", async () => {
   const api = fakeApi();
   const { d, store } = setup(api);

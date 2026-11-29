@@ -94,7 +94,7 @@ test.each([
 });
 test("a taken hop that does not apply is 400 with the planner's sentence", async () => {
   const r = await post(fx, { starts: [{ type: "address" }], goals: [{ kind: "type", type: "name" }], taken: ["email_to_user"] });
-  expect(r).toEqual({ status: 400, body: { ok: false, reasons: ["taken 1: email_to_user takes a email, which is not reached"] } });
+  expect(r).toEqual({ status: 400, body: { ok: false, reasons: ["taken 1: email_to_user takes an email, which is not reached"] } });
   expect(await post(fx, { starts: [{ type: "address" }], goals: [], taken: ["nothing_here"] })).toEqual({ status: 400, body: { ok: false, reasons: ["taken 1: there is no pivot nothing_here"] } });
   expect(await post(fx, { starts: [{ type: "address" }], goals: [], window: { from: W.to, to: W.from } })).toMatchObject({ status: 400, body: { ok: false, reasons: [expect.any(String)] } });
 });
@@ -112,7 +112,7 @@ test("a plan token suffices, with run disabled", async () => {
     await t.stop();
   }
 });
-test("plan-goals answers the model's start types and the goal it dropped, which stays in goals", async () => {
+test("plan-goals answers the model's start types; a goal with no route stays acceptable with its reason, not dropped", async () => {
   const answer: Json = {
     goals: [{ kind: "type", id: "host", why: "the box" }, { kind: "type", id: "account", why: "who" }],
     starts: [], start_types: [{ type: "email", why: "the analyst has a mail address" }], note: "",
@@ -123,8 +123,30 @@ test("plan-goals answers the model's start types and the goal it dropped, which 
     const r = await g.post("/v1/plan-goals", { question: "who has this mail address, and on which box?" });
     expect(r).toMatchObject({ ok: true, proposal: { model: "scripted", note: "" } });
     expect(r.proposal.start_types).toEqual([{ type: "email", why: "the analyst has a mail address", from: "model" }]);
-    expect(r.proposal.dropped).toEqual([{ kind: "goal", id: "type:host", reason: "no route reaches it from the proposed starts" }]);
-    expect(r.proposal.goals.map((x: { key: string }) => x.key)).toEqual(["type:host", "type:account"]);
+    expect(r.proposal.dropped).toEqual([]);
+    expect(r.proposal.goals.map((x: { key: string; reachable: boolean; reason: string | null }) => [x.key, x.reachable, x.reason])).toEqual([
+      ["type:host", false, "no route within 6 hops"], ["type:account", true, null],
+    ]);
+  } finally {
+    await g.stop();
+  }
+});
+test("plan-goals takes the page's start types (optional) and plans from them too; a bad one is the schema's 400", async () => {
+  const answer: Json = { goals: [{ kind: "type", id: "host", why: "the box" }], starts: [], start_types: [], note: "" };
+  const model: GoalModel = { id: "scripted", ask: async () => answer };
+  const g = served({ edit: toFixture, goalModel: model });
+  try {
+    const q = "which box is it on?";
+    const without = await g.post("/v1/plan-goals", { question: q });
+    expect(without.proposal.goals).toMatchObject([{ key: "type:host", reachable: false, reason: "no start is given" }]);
+    const typed = await g.post("/v1/plan-goals", { question: q, start_types: ["address"] });
+    expect(typed.proposal.goals).toMatchObject([{ key: "type:host", reachable: true, reason: null }]);
+    expect(typed.proposal.dropped).toEqual([]);
+    for (const bad of [{ question: q, start_types: [1] }, { question: q, start_types: Array.from({ length: 51 }, () => "address") }]) {
+      const res = await g.request("/v1/plan-goals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bad) });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { reasons: string[] }).reasons.join(" ")).toContain("start_types");
+    }
   } finally {
     await g.stop();
   }
