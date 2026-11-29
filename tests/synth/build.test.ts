@@ -252,6 +252,15 @@ test("a stack build's mess notes are appended to the stack's sources, and the st
     "wazuh-archive:sensor-site-coverage", "wazuh-archive:unifi-clock-skew",
   ]);
   for (const n of mess.notes) expect(stRegistry.source(n.source)!.quality_notes.map((q) => q.id)).toContain(n.id);
+  // the gap notes in the root carry the drawn window's amount, which is the health truth's gap-hours
+  const health = files(st.truth).filter((f) => f.startsWith("source-health-")).map((f) => f.slice(0, -5));
+  const gapHours = health.flatMap((id) => (truthOf(st, id).parts ?? []).filter((p) => p.id === "gap-hours").map((p) => (p as { truth: number }).truth));
+  expect(gapHours.length).toBeGreaterThan(0);
+  for (const [source, id] of [["wazuh-archive", "sensor-gap"], ["ocsf", "ocsf-sensor-gap"]] as const) {
+    const q = stRegistry.source(source)!.quality_notes.find((x) => x.id === id)!;
+    expect({ amount: q.amount, unit: q.unit }).toEqual({ amount: Math.round((Date.parse(q.to!) - Date.parse(q.from!)) / 3_600_000), unit: "hours" });
+    expect(gapHours).toContain(q.amount!);
+  }
   expect(readFileSync(join(SYNTH_CATALOGUE_STACK, "sources", "wazuh-archive.yaml"), "utf8")).not.toContain("quality_notes");
 });
 

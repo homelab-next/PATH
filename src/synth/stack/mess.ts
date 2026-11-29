@@ -20,6 +20,10 @@ const HOUR = 60 * MINUTE;
 const SKEW_MS = 7 * MINUTE;
 const RESEND_MS = 20 * MINUTE;
 const GUEST_DROP = 0.6;
+/** A length of time as a note's amount: whole hours when it is a whole number of them, else minutes (rounded). */
+const lengthOf = (ms: number): { amount: number; unit: "hours" | "minutes" } =>
+  ms % HOUR === 0 ? { amount: ms / HOUR, unit: "hours" } : { amount: Math.round(ms / MINUTE), unit: "minutes" };
+
 /** How many times the gap's window is drawn before the first clear one in order is taken. */
 const GAP_DRAWS = 64;
 const ARCHIVE = "wazuh_events";
@@ -112,10 +116,12 @@ export function makeStackMess(company: Company, opts: MessOptions = {}): Mess {
       day = any.d;
       fromMs = any.ms;
     }
-    const from = iso(fromMs), to = iso(fromMs + 6 * HOUR);
+    const toMs = fromMs + 6 * HOUR;
+    const from = iso(fromMs), to = iso(toMs);
+    const size = lengthOf(toMs - fromMs);
     notes.push(
-      { source: "wazuh-archive", id: "sensor-gap", text: "No sensor sent a Zeek or Suricata row between the two times: an empty network answer there is a gap, not an absence.", from, to, kind: "gap" },
-      { source: "ocsf", id: "ocsf-sensor-gap", text: "No network or DNS activity was mapped between the two times, as the sensors sent nothing: an empty answer there is a gap.", from, to, kind: "gap" },
+      { source: "wazuh-archive", id: "sensor-gap", text: "No sensor sent a Zeek or Suricata row between the two times: an empty network answer there is a gap, not an absence.", from, to, kind: "gap", ...size },
+      { source: "ocsf", id: "ocsf-sensor-gap", text: "No network or DNS activity was mapped between the two times, as the sensors sent nothing: an empty answer there is a gap.", from, to, kind: "gap", ...size },
     );
     const detail: Record<string, Json> = { layout: "stack", sources: ["ocsf", "wazuh-archive"], note: "sensor-gap", notes: ["ocsf-sensor-gap", "sensor-gap"], from, to, decoders: ["json", "zeek-conn", "zeek-dns"] };
     const count = counter(detail, "removed");

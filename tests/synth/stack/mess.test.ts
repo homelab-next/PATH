@@ -104,6 +104,13 @@ test("the notes are on the archive and OCSF, with their kinds; the skew's amount
   ]);
   expect(note("unifi-clock-skew")).toMatchObject({ amount: 7, unit: "minutes", from: null, to: null });
   expect(note("ocsf-sensor-gap")).toMatchObject({ from: note("sensor-gap").from, to: note("sensor-gap").to });
+  // the gap's amount is its drawn window, in hours when whole (else minutes), on both notes
+  for (const id of ["sensor-gap", "ocsf-sensor-gap"]) {
+    const g = note(id);
+    const ms = Date.parse(g.to!) - Date.parse(g.from!);
+    expect(g).toMatchObject(ms % HOUR === 0 ? { amount: ms / HOUR, unit: "hours" } : { amount: Math.round(ms / MINUTE), unit: "minutes" });
+    expect(g).toMatchObject({ amount: 6, unit: "hours" });
+  }
   expect(note("sensor-resend-duplicates").text).toContain("ingested_at");
   for (const n of mess.notes) {
     expect(n.text.length).toBeLessThanOrEqual(200);
