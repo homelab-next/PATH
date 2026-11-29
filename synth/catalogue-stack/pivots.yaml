@@ -935,15 +935,55 @@ pivots:
     empty_means: not-seen
     yields: { agent_name: host, agent_ip: address, mac: mac }
   - id: wazuh_events_decoder_hourly
-    title: "Archive rows per hour and decoder"
+    title: "Archive rows per hour, a column per decoder"
     answers: "how many archive rows does each decoder write in each hour of the window"
     profile: true
     from: source
     to: source
     source: wazuh-archive
-    query: "select substr(event_timestamp, 1, 13) as hour, decoder_name, count(*) as row_count from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} group by hour, decoder_name order by hour, decoder_name limit 500"
+    query: "select substr(event_timestamp, 1, 13) as hour, count(*) as row_count, sum(decoder_name = 'windows_eventchannel') as windows_eventchannel, sum(decoder_name = 'auditd') as auditd, sum(decoder_name = 'sshd') as sshd, sum(decoder_name = 'pam') as pam, sum(decoder_name = 'sudo') as sudo, sum(decoder_name like 'syscheck%') as syscheck, sum(decoder_name = 'json') as json, sum(decoder_name = 'zeek-conn') as zeek_conn, sum(decoder_name = 'zeek-dns') as zeek_dns, sum(decoder_name = 'unifi-cef') as unifi_cef, sum(decoder_name not in ('windows_eventchannel', 'auditd', 'sshd', 'pam', 'sudo', 'json', 'zeek-conn', 'zeek-dns', 'unifi-cef') and decoder_name not like 'syscheck%') as other_decoders from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} group by hour order by hour limit 500"
     needs_window: true
     empty_means: not-seen
+    columns:
+      hour:
+        means: "The UTC hour (YYYY-MM-DDTHH) of the rows."
+        reveals: "One row an hour, so a week is 168 rows, well inside the limit; an hour missing from the answer had no archive row at all."
+      row_count:
+        means: "Every archive row of the hour, of every decoder."
+        reveals: "The sum of the decoder columns and other_decoders."
+      windows_eventchannel:
+        means: "Rows of the hour from the windows_eventchannel decoder: Windows Security and Sysmon events."
+        reveals: "Sysmon and Security share the decoder; win.system.channel in data_json tells them apart."
+      auditd:
+        means: "Rows of the hour from the auditd decoder: Linux audit records."
+        reveals: "A Linux host that stops writing them has lost its agent or its audit rules."
+      sshd:
+        means: "Rows of the hour from the sshd decoder: SSH sign-ins accepted and failed."
+        reveals: "A burst is many sign-ins in one hour, a spray or a busy deploy."
+      pam:
+        means: "Rows of the hour from the pam decoder."
+        reveals: "PAM rows may be none in a synthetic company; the column is there so no decoder falls into other_decoders."
+      sudo:
+        means: "Rows of the hour from the sudo decoder: commands run with sudo."
+        reveals: "Few a day; a run of them is an administrator at work."
+      syscheck:
+        means: "Rows of the hour from the integrity decoders (syscheck_integrity_changed, syscheck_new_entry)."
+        reveals: "File integrity scans run in bursts; an hour with none is ordinary."
+      json:
+        means: "Rows of the hour from the json decoder: Suricata EVE from the sensors and Caddy's access log from the web front."
+        reveals: "location says which: the EVE file of a sensor or the web proxy's log."
+      zeek_conn:
+        means: "Rows of the hour from the zeek-conn decoder: Zeek connections."
+        reveals: "An hour with none while the other decoders write is a sensor outage."
+      zeek_dns:
+        means: "Rows of the hour from the zeek-dns decoder: Zeek DNS queries."
+        reveals: "Guest DNS is only partly kept; the inventories say which networks are complete."
+      unifi_cef:
+        means: "Rows of the hour from the unifi-cef decoder: the UniFi gateways' CEF lines."
+        reveals: "UniFi's own times inside the line can run ahead of event_timestamp; the source's notes say by how much."
+      other_decoders:
+        means: "Rows of the hour from a decoder that has no column of its own."
+        reveals: "Zero in the synthetic company; a decoder that appears here is new and has no column yet."
   - id: wazuh_events_duplicate_keys
     title: "Archive rows written more than once, per hour"
     answers: "in which hours are archive rows there more than once, ingested_at aside"

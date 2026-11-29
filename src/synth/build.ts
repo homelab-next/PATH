@@ -8,8 +8,8 @@ import { makeCompany } from "./company";
 import { sourceHealthTruths } from "./health";
 import { buildLake } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
-import { checkParams, MAX_LAKE_BYTES, type SynthParams } from "./params";
-import { SYNTH_CATALOGUE, SYNTH_STORYLINES } from "./paths";
+import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
@@ -26,8 +26,16 @@ export class SynthRefused extends Error {
   constructor(message: string) { super(message); this.name = "SynthRefused"; }
 }
 
-/** The note or inventory that declares each drop rule: a storyline that leaves its rows to the rule must name it in its truth. */
-const DECLARED_BY: Record<DropRule, string> = { gap: "proxy-gap", coverage: "flows-site-coverage", dns_guest: "dns-guest" };
+/** The note or inventory that declares each drop rule, by layout: a storyline that leaves its rows to the rule must name it in its truth. */
+const DECLARED_BY: Record<Layout, Record<DropRule, string>> = {
+  generic: { gap: "proxy-gap", coverage: "flows-site-coverage", dns_guest: "dns-guest" },
+  stack: { gap: "sensor-gap", coverage: "sensor-site-coverage", dns_guest: "zeek-dns-guest" },
+};
+/** The catalogue and the storylines a build of each layout reads unless its options name others. */
+const FOLDERS: Record<Layout, { catalogue: string; storylines: string }> = {
+  generic: { catalogue: SYNTH_CATALOGUE, storylines: SYNTH_STORYLINES },
+  stack: { catalogue: SYNTH_CATALOGUE_STACK, storylines: SYNTH_STORYLINES_STACK },
+};
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -65,11 +73,12 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
 }
 
 /**
- * Builds a synthetic company in `dir`: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
+ * Builds a synthetic company of the parameters' layout (generic unless `layout: "stack"`) in `dir`, from that layout's catalogue and
+ * storylines unless `opts` name others: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
  * <dir>/truth/<storyline>.json, <dir>/truth/source-health-<k>.json (one per week, from the mess's record) and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
  * MAX_LAKE_BYTES, or a folder that exists and is not empty. What it made is removed if it fails part-way.
  */
-export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts: { storylines?: string; catalogue?: string; only?: string[] } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout } = {}, opts: { storylines?: string; catalogue?: string; only?: string[] } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const projected = projectedBytes(p);
@@ -80,10 +89,11 @@ export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts:
     if (readdirSync(dir).length > 0) throw new SynthRefused(`${dir} is not empty; a synthetic company is built only in an empty or new folder`);
   }
 
-  const catalogue = opts.catalogue ?? SYNTH_CATALOGUE;
+  const layout = layoutOf(p);
+  const catalogue = opts.catalogue ?? FOLDERS[layout].catalogue;
   const copies = catalogueFiles(catalogue);
   let stories: Storyline[];
-  try { stories = loadStorylines(opts.storylines ?? SYNTH_STORYLINES); } catch (e) {
+  try { stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout); } catch (e) {
     if (e instanceof StorylineError) throw new SynthRefused(e.message);
     throw e;
   }
@@ -96,7 +106,7 @@ export function buildSynth(dir: string, params: Partial<SynthParams> = {}, opts:
   }
   for (const s of stories) {
     for (const rule of s.mess) {
-      const note = DECLARED_BY[rule];
+      const note = DECLARED_BY[layout][rule];
       const said = [s.truth.summary, ...s.truth.findings.map((f) => f.claim)].some((t) => t.includes(note));
       if (!said) throw new SynthRefused(`storyline ${s.id} leaves its rows to the mess's ${rule} rule, so its truth must name ${note}, and it does not`);
     }

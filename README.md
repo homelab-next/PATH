@@ -146,7 +146,7 @@ bun run synth <synth> --days 4 --users 12 --hosts 16 --sites 2 --volume 0.05   #
 
 `<synth>` must be empty or new. The build writes three things into it and nowhere else:
 
-- `<synth>/lake.sqlite`: the lake, one SQLite file whose `_lake_meta` says `kind = pivot-synthetic-lake`, `format = 1`, the parameters and a content digest. The same parameters give the same bytes. A build projected over 2 GB is refused before a file is made.
+- `<synth>/lake.sqlite`: the lake, one SQLite file whose `_lake_meta` says `kind = pivot-synthetic-lake`, `format = 1` (`2` for the stack layout, below), the parameters and a content digest. The same parameters give the same bytes. A build projected over 2 GB is refused before a file is made.
 - `<synth>/root/`: a root over the lake: thirteen sources on the `fakeathena` connector, the pivots between them, field notes on every column, four inventories, and the mess's declared quality notes. Load it as a trusted root (a `fakeathena` source is accepted only from one).
 - `<synth>/truth/`: one ground-truth file per storyline placed (`<storyline>.json`: the task an analyst is given, the summary, the entities, the expected findings and the scored parts), one per week of the period for the sources' health (`source-health-<k>.json`, at most five), and `mess.json` (everything the mess did, declared or not). **The ground truth is never in the lake or the root**; nothing a query can reach holds it.
 
@@ -163,6 +163,45 @@ run:
   enabled: true
   budgets: { USD: 5 }
 ```
+
+### Two layouts: generic and stack
+
+A build has a `layout`: `generic` (the default, everything above) or `stack`. The generic layout builds exactly what v0.5.0 built for the same parameters, byte for byte; `layout: "generic"` is dropped from the checked parameters, so nothing it writes changes. The stack layout is a second, separate shape of the same invented company: its tables, catalogue (`synth/catalogue-stack`, `SYNTH_CATALOGUE_STACK`), storylines (`synth/storylines-stack`, `SYNTH_STORYLINES_STACK`) and mess are its own, and `layout: "stack"` is kept in the parameters the lake records. It mirrors a security stack of Wazuh (manager, archive and OpenSearch alert index), Windows Event Log and Sysmon, auditd, Zeek and Suricata sensors, a Caddy web front behind a SafeLine-style WAF, a honeypot, UniFi gateways sending CEF, and an OCSF copy of it all.
+
+```sh
+bun run synth <synth> --layout stack                                                         # the default company, stack-shaped
+bun run synth <synth> --layout stack --days 4 --users 12 --hosts 16 --sites 2 --volume 0.05  # a tiny one, as the tests build
+```
+
+The stack's six sources and thirteen tables. SQLite has no schemas, so Trino's `<schema>.<table>` is written `<schema>_<table>`; each table's field notes name what it mirrors.
+
+| source (lookup weight) | table | mirrors |
+|---|---|---|
+| `wazuh-archive` (0.002) | `wazuh_events` | The manager's archive: every event, `decoder_name` saying which tool wrote it, the tool's own fields in `data_json`, the original line in `full_log`. The archive table is `wazuh_events`. |
+| `wazuh-alerts` (0.001) | `wazuh_alerts` | The OpenSearch alert index (`rule.level` flattened to `rule_level`): the archive's rows at level 3 or more, with `id`, `rule_groups` and `manager_name`. |
+| `ocsf` (0.001) | `ocsf_authentication`, `ocsf_network_activity`, `ocsf_dns_activity`, `ocsf_http_activity`, `ocsf_file_activity`, `ocsf_detection_finding`, `ocsf_vulnerability_finding` | `ocsf.authentication` and the rest: six computed from the archive's rows (Linux PAM, SSH and sudo; Zeek connections and Suricata flows; Zeek DNS; Caddy access; auditd watches and FIM; FIM and custom-rule findings), and a weekly vulnerability scan of its own. |
+| `honeypot` (0) | `honeypot_events` | `honeypot.events`: hits on the trap from outside, with credentials and requests as markers only. |
+| `safeline` (0) | `safeline_attack_events`, `waf_requests` | SafeLine's attack events with its API's field names and types (`start_at`, `end_at` in epoch seconds) plus `event_time`, the lake's copy of `start_at`; and a per-request log joined by `event_id`, which is modelled, not SafeLine's own. |
+| `wazuh-agents` (0) | `wazuh_agents` | Wazuh's agent list, modelled: every host with an agent, its address, MAC, OS, group, site and status. The complete host inventory. |
+
+The firewall is not a table of its own: it is the archive's `unifi-cef` decoder, the CEF extensions (`src`, `dst`, `UNIFIsrcClientMac`, `UNIFIsrcClientHostname`, `UNIFIdstDomain`, ...) in `full_log`, so one Blocked by Firewall row ties a MAC, an address, a hostname and a destination. Every stack table has its tool's own time column (`event_timestamp`, `timestamp`, `time`, `event_time`) and no `dt`; the lake still partitions by the UTC day of it. JSON columns hold canonical JSON of at most 4000 characters; pivots read them with SQLite's `json_extract(data_json, '$.win.eventdata.targetUserName')`, whose Trino spelling is `json_extract_scalar`. `json_each` and every table-valued function are refused by the plan check. The field reference for `data_json` and `full_log`, decoder by decoder, is the stack catalogue's own README.
+
+**Modelled, not taken from any real deployment:** the agent list, the per-request WAF log, UniFi's client-event extensions (`UNIFIclientMac`, `UNIFIaccessPointName`, ...), and the ruleset: rule ids 100100 to 100909 in Wazuh's custom range, levels on Wazuh's scale, alerts from level 3. Every host, account, address, domain, path, signature (`SYNTH ...`), payload (`<synthetic-payload-NNN>`) and CVE (`CVE-2099-NNNN`) is invented. **Not modelled:** `ocsf.compliance_finding`, Zeek HTTP (`ocsf_http_activity` carries Caddy only), syscollector, rootcheck, clamd, email and cloud audit, and a real OpenSearch connector. Windows logons are not mapped into `ocsf_authentication`, which holds Linux PAM, SSH and sudo only, so a Windows sign-in is found in the archive: a lesson in where to look.
+
+**Derived tables and their price.** The alert index and the six derived OCSF tables are computed from the archive's final rows of each day, after the storylines and the mess, so one event is in three places and an archive defect (a sensor outage) shows in OCSF too. A stack lake's catalog is format 2: `_lake_tables` gains each column's simulated width, and a statement pays the share of a partition its named columns weigh, so one that reads `data_json` pays most of a day of the archive and one that names `event_timestamp, agent_name, rule_id` a few per cent. Under `sort: "cost"` the explorer therefore prefers the alert index and OCSF to the raw archive where both answer.
+
+**Storylines and mess.** Eleven storylines, seven malicious and four benign: `crypto-miner`, `insider-exfil`, `password-spray`, `phish-chain`, `ssh-key`, `web-attack`, `firewall-beacon` (malicious; `web-attack` and `firewall-beacon` have the new case types `web-attack` and `blocked-connection`), and `backup-job`, `it-admin`, `smart-tv`, `travel-ssh` (benign). Nine are the generic storylines ported, seven keeping their ids, with `ssh-key` and `travel-ssh` in the places of `cloud-key` and `vpn-travel`, as the stack has no cloud audit and no VPN log; `web-attack` and `firewall-beacon` are new. A stack storyline names an event kind (`sysmon.process_create`, `sensor.connection`, `unifi.blocked`, ...) and its fields, rendered by the same code the background noise uses, so its rows have the noise's shape. The mess keeps the generic rule names with the stack's effects: a sensor outage (`sensor-gap`), the last site's sensor never connected (`sensor-site-coverage`), UniFi's own clock seven minutes ahead (`unifi-clock-skew`), a renamed workstation, a randomising wireless client, partial guest DNS (inventories `zeek-dns-corp` and `zeek-dns-guest`), and a re-sent sensor buffer whose copies differ only in `ingested_at` (`sensor-resend-duplicates`). The profile pivots give a source-health check one row an hour (the archive's has a column per decoder, so a week is 168 rows, inside its limit of 500).
+
+**Pivoting through it.** Some worked chains, each hop a pivot of the stack catalogue (the values are the synthetic company's):
+
+- *Address to the machine behind it:* `address_to_unifi_client` (the UniFi client events of the address name its MAC, hostname and access point) → `mac_to_agent` (the agent list: the host and its agent id).
+- *A process on one host, and where else it ran:* `host_to_processes` (Sysmon 1 on `ws-1234`: the SHA256, the account, the process GUID) → `hash_to_processes` (every host where that SHA256 ran).
+- *Sysmon process to Zeek connection by Community ID:* `host_to_processes` → `process_guid_to_network` (Sysmon 3 of that GUID: where it connected) → `address_conns_in` (OCSF network activity towards that address, with each flow's Community ID) → `community_id_to_flows` (the Zeek `conn` row and the Suricata `flow` row of that one connection, and the Zeek uid).
+- *Suricata alert to Zeek DNS to host:* `signature_to_alerts` (the alert index: who tripped `SYNTH ...` and towards where) → `address_to_dns_queries` (the internal end's Zeek DNS lookups) → `domain_to_dns_clients` (who else asked for that name) → `address_to_agent` (which hosts those are).
+- *Windows logon to account to Linux sudo:* `host_to_logons` (4624 on a Windows server: `a.ashford`, logon type 10, from which address) → `account_to_linux_commands` (what `a.ashford` ran with sudo, on which Linux host) → `host_to_linux_commands` (what auditd saw on that host, by uid).
+- *WAF event to its requests to Caddy to the client to UniFi:* `address_to_waf_events` (SafeLine's attack events from `203.0.113.x`) → `waf_event_to_requests` (the requests, attack types and actions of one event) → `url_to_web_requests` (Caddy's access log through OCSF HTTP: who asked for that URL and what it answered) → `address_blocked_from` (what UniFi blocked that client address from reaching).
+
+**The explorer on the stack catalogue.** The explorer is not changed in v0.6.0. Over the stack's 53 route pivots and seventeen types, every single-goal plan between two distinct types completes at five hops, and so does each storyline's start with its truth's entity types as goals. At the default six hops every pair still returns routes, but 5 of the 272 single-goal plans stop at the 100,000-step cap; such a plan says it is incomplete. A faster search is a later change of its own.
 
 ## Configuration
 
@@ -302,7 +341,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.5.0"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.6.0"`.
 
 ## Licence
 

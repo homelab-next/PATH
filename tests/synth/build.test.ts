@@ -9,22 +9,28 @@ import { join, relative } from "node:path";
 import { Registry } from "../../src/catalogue/registry";
 import { buildSynth, SynthRefused, type SynthBuild } from "../../src/synth/build";
 import { DEFAULT_PARAMS, TINY_PARAMS } from "../../src/synth/params";
-import { SYNTH_CATALOGUE, SYNTH_STORYLINES } from "../../src/synth/paths";
-import { TABLES } from "../../src/synth/tables";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "../../src/synth/paths";
+import { TABLES, tablesOf } from "../../src/synth/tables";
 import { readGroundTruth, type GroundTruth } from "../../src/synth/truth";
 
+const STACK = { ...TINY_PARAMS, layout: "stack" as const };
+const ELEVEN = ["backup-job", "crypto-miner", "firewall-beacon", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "ssh-key", "travel-ssh", "web-attack"];
 const NINE = ["backup-job", "cloud-key", "crypto-miner", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "vpn-travel"];
 
 let base: string;
 let a: SynthBuild;
 let b: SynthBuild;
 let registry: Registry;
+let st: SynthBuild;
+let stRegistry: Registry;
 
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "pivot-synth-build-"));
   a = buildSynth(join(base, "a"), TINY_PARAMS);
   b = buildSynth(join(base, "b"), TINY_PARAMS);
   registry = Registry.load([{ path: a.root, trusted: true, credentials: [] }]);
+  st = buildSynth(join(base, "stack"), STACK);
+  stRegistry = Registry.load([{ path: st.root, trusted: true, credentials: [] }]);
 });
 afterAll(() => { rmSync(base, { recursive: true, force: true }); });
 
@@ -214,4 +220,59 @@ test("the lake holds no ground truth: no table holds a truth's summary or a clai
     const text = bytes.toString("utf8");
     for (const id of NINE) expect({ f, id, has: text.includes(truthOf(a, id).summary) }).toEqual({ f, id, has: false });
   }
+});
+
+// ---- the stack layout (v0.6.0, Task 7) ------------------------------------------------------------------------------
+
+test("a stack build copies the stack catalogue, places the eleven stack storylines and writes their truths and the health weeks", () => {
+  expect(st.params).toEqual(STACK);
+  expect(readdirSync(st.dir).sort()).toEqual(["lake.sqlite", "root", "truth"]);
+  expect(st.tables.map((t) => t.name)).toEqual(tablesOf("stack").map((t) => t.name));
+  for (const t of st.tables) expect({ t: t.name, rows: t.rows > 0 }).toEqual({ t: t.name, rows: true });
+  expect(files(st.root)).toEqual(files(SYNTH_CATALOGUE_STACK));
+  expect(stRegistry.problems).toEqual([]);
+  expect(stRegistry.sources().map((x) => x.id).sort()).toEqual(["honeypot", "ocsf", "safeline", "wazuh-agents", "wazuh-alerts", "wazuh-archive"]);
+  expect(st.storylines.map((s) => s.id)).toEqual(ELEVEN);
+  expect(st.left_out).toEqual([]);
+  const health = files(st.truth).filter((f) => f.startsWith("source-health-")).map((f) => f.slice(0, -5));
+  expect(health.length).toBeGreaterThan(0);
+  expect(files(st.truth)).toEqual([...ELEVEN.map((id) => `${id}.json`), "mess.json", ...health.map((h) => `${h}.json`)].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+  expect(st.tasks.map((t) => t.storyline)).toEqual([...ELEVEN, ...health]);
+  for (const t of st.tasks) expect(t).toEqual(truthOf(st, t.storyline).task);
+  const db = new Database(st.lake, { readonly: true });
+  try {
+    expect(JSON.parse((db.query("SELECT value FROM _lake_meta WHERE key = 'params'").get() as { value: string }).value)).toMatchObject({ layout: "stack" });
+  } finally { db.close(); }
+});
+
+test("a stack build's mess notes are appended to the stack's sources, and the stack catalogue itself is untouched", () => {
+  const mess = JSON.parse(readFileSync(join(st.truth, "mess.json"), "utf8")) as { notes: { source: string; id: string }[] };
+  expect(mess.notes.map((n) => `${n.source}:${n.id}`).sort()).toEqual([
+    "ocsf:ocsf-sensor-gap", "ocsf:ocsf-sensor-site-coverage", "wazuh-archive:sensor-gap", "wazuh-archive:sensor-resend-duplicates",
+    "wazuh-archive:sensor-site-coverage", "wazuh-archive:unifi-clock-skew",
+  ]);
+  for (const n of mess.notes) expect(stRegistry.source(n.source)!.quality_notes.map((q) => q.id)).toContain(n.id);
+  expect(readFileSync(join(SYNTH_CATALOGUE_STACK, "sources", "wazuh-archive.yaml"), "utf8")).not.toContain("quality_notes");
+});
+
+test("a stack build takes other storylines when opts name them, and a stack storyline's drop rule must be declared by the stack's note", () => {
+  const stories = join(base, "stack-stories");
+  mkdirSync(stories);
+  cpSync(join(SYNTH_STORYLINES_STACK, "smart-tv.yaml"), join(stories, "smart-tv.yaml"));
+  const one = buildSynth(join(base, "stack-one"), STACK, { storylines: stories });
+  try { expect(one.storylines.map((s) => s.id)).toEqual(["smart-tv"]); } finally { rmSync(one.dir, { recursive: true, force: true }); }
+
+  const optIn = join(base, "stack-opt-in");
+  mkdirSync(optIn);
+  writeFileSync(join(optIn, "smart-tv.yaml"), readFileSync(join(SYNTH_STORYLINES_STACK, "smart-tv.yaml"), "utf8").replace(/^span_days: (\d+)$/m, "span_days: $1\nmess: [dns_guest]"));
+  const out = join(base, "stack-opt-in-out");
+  expect(() => buildSynth(out, STACK, { storylines: optIn })).toThrow(/smart-tv.*dns_guest.*zeek-dns-guest/);
+  expect(existsSync(out)).toBe(false);
+  for (const [rule, note] of [["gap", "sensor-gap"], ["coverage", "sensor-site-coverage"]] as const) {
+    writeFileSync(join(optIn, "smart-tv.yaml"), readFileSync(join(SYNTH_STORYLINES_STACK, "smart-tv.yaml"), "utf8").replace(/^span_days: (\d+)$/m, `span_days: $1\nmess: [${rule}]`));
+    expect(() => buildSynth(out, STACK, { storylines: optIn })).toThrow(new RegExp(`${rule}.*${note}`));
+  }
+  // the generic storylines are not stack storylines: a stack build of them is refused, naming the storyline
+  expect(() => buildSynth(out, STACK, { storylines: SYNTH_STORYLINES })).toThrow(SynthRefused);
+  expect(existsSync(out)).toBe(false);
 });

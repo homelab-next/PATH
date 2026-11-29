@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Builds a synthetic company: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N]
-// [--volume X] [--scale N] [--only id,id]. Writes nowhere but <dir>. Everything it makes is synthetic.
+// [--volume X] [--scale N] [--layout generic|stack] [--only id,id]. Writes nowhere but <dir>. Everything it makes is synthetic.
 import { resolve } from "node:path";
 import { buildSynth, SynthRefused } from "../src/synth/build";
-import type { SynthParams } from "../src/synth/params";
+import { LAYOUTS, layoutOf, type Layout, type SynthParams } from "../src/synth/params";
 
-const USAGE = "usage: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N] [--volume X] [--scale N] [--only id,id]";
+const USAGE = "usage: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N] [--volume X] [--scale N] [--layout generic|stack] [--only id,id]";
 const NUMBERS = ["seed", "days", "users", "hosts", "sites", "volume", "scale"] as const;
 
-type Parsed = { dir: string; params: Partial<SynthParams>; only: string[] | undefined };
+type Parsed = { dir: string; params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout }; only: string[] | undefined };
 
 function parse(argv: string[]): Parsed | null {
   let dir: string | null = null;
-  const params: Partial<SynthParams> = {};
+  const params: Parsed["params"] = {};
   let only: string[] | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -29,7 +29,10 @@ function parse(argv: string[]): Parsed | null {
       if (!/^-?\d+(?:\.\d+)?$/.test(v)) return null;
       (params as Record<string, number>)[key] = Number(v);
     } else if (key === "start") params.start = v;
-    else if (key === "only") only = v.split(",").filter((x) => x !== "");
+    else if (key === "layout") {
+      if (!(LAYOUTS as readonly string[]).includes(v)) return null;
+      params.layout = v as Layout;
+    } else if (key === "only") only = v.split(",").filter((x) => x !== "");
     else return null;
   }
   return dir === null ? null : { dir, params, only };
@@ -43,9 +46,9 @@ function main(argv: string[]): number {
   try {
     const b = buildSynth(resolve(got.dir), got.params, got.only === undefined ? {} : { only: got.only });
     const lines = [
-      `built a synthetic company (seed ${b.params.seed}, ${b.params.days} days from ${b.params.start})`,
+      `built a synthetic company (${layoutOf(b.params) === "stack" ? "layout stack, " : ""}seed ${b.params.seed}, ${b.params.days} days from ${b.params.start})`,
       `lake  ${b.lake}`, `root  ${b.root}`, `truth ${b.truth}`, "tables:",
-      ...b.tables.map((t) => `  ${t.name.padEnd(16)} ${t.rows} rows, ${mb(t.bytes)} simulated`),
+      ...b.tables.map((t) => `  ${t.name.padEnd(Math.max(16, ...b.tables.map((x) => x.name.length)))} ${t.rows} rows, ${mb(t.bytes)} simulated`),
       "storylines placed:",
       ...(b.storylines.length === 0 ? ["  none"] : b.storylines.map((s) => `  ${s.id} (${s.malicious ? "malicious" : "benign"}, ${s.case_type})`)),
       b.left_out.length === 0 ? "left out: none" : `left out:\n${b.left_out.map((x) => `  ${x.id}: ${x.why}`).join("\n")}`,
