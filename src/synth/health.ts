@@ -19,20 +19,63 @@ const HOUR = 3_600_000;
  * An item the mess left: its key, its interval (it is in the weeks it overlaps, clipped), or the day from which it is in
  * the weeks (rename), or neither (every week); its finding in words; and a metric part it gives, if any.
  */
-interface Defect { key: string; interval?: Interval; from_ms?: number; claim: (iv: Interval | undefined) => string; skew?: number }
+interface Defect { key: string; interval?: Interval; from_ms?: number; claim: (iv: Interval | undefined) => string; skew?: number; gap?: true }
 
 const str = (x: Json | undefined): string => (typeof x === "string" ? x : "");
 const num = (x: Json | undefined): number => (typeof x === "number" ? x : 0);
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * What each rule of a stack mess's record left in the stack's sources, one item for every source it reaches (an archive
+ * defect is also one of the OCSF tables mapped from it). Each claim names the source and the decoder.
+ */
+function stackDefectsOf(r: MessRecord): Defect[] {
+  const d = r.detail;
+  const window = { from: str(d.from), to: str(d.to) };
+  switch (r.rule) {
+    case "gap":
+      return [
+        { key: "wazuh-archive|gap", interval: window, gap: true, claim: (iv) => `wazuh-archive holds no zeek-conn, zeek-dns or Suricata (json) row from any sensor between ${iv!.from} and ${iv!.to}` },
+        { key: "ocsf|gap", interval: window, claim: (iv) => `ocsf holds no network or DNS activity mapped from zeek-conn, zeek-dns or Suricata between ${iv!.from} and ${iv!.to}` },
+      ];
+    case "coverage":
+      return [
+        { key: "wazuh-archive|coverage", claim: () => `wazuh-archive holds no zeek-conn, zeek-dns or Suricata (json) row from ${str(d.sensor)}, the sensor of ${str(d.site)}, which never connected` },
+        { key: "ocsf|coverage", claim: () => `ocsf holds no network or DNS activity mapped from zeek-conn, zeek-dns or Suricata for ${str(d.site)}, whose sensor never connected` },
+      ];
+    case "skew":
+      return [{ key: "wazuh-archive|skew", skew: num(d.minutes), claim: () => `wazuh-archive's unifi-cef rows carry UniFi's own times ${num(d.minutes)} minutes ahead of event_timestamp` }];
+    case "rename":
+      return [{
+        key: "wazuh-agents|rename", from_ms: Date.parse(`${str(d.from)}T00:00:00.000Z`),
+        claim: () => `from ${str(d.from)} on, wazuh-agents lists the host ${str(d.old_name)} as ${str(d.new_name)} in wazuh_agents, and the archive's rows follow it`,
+      }];
+    case "random_mac":
+      return [{ key: "wazuh-archive|random-mac", claim: () => `wazuh-archive's unifi-cef rows show ${str(d.host)} with a new locally administered MAC each day` }];
+    case "dns_guest":
+      return [
+        { key: "wazuh-archive|partial", claim: () => `wazuh-archive's zeek-dns rows are partial on the guest networks: about ${Math.round(num(d.dropped_share) * 100)} in 100 are not kept` },
+        { key: "ocsf|partial", claim: () => `ocsf's DNS activity, mapped from zeek-dns, is partial on the guest networks: about ${Math.round(num(d.dropped_share) * 100)} in 100 are not kept` },
+      ];
+    case "duplicate":
+      return [
+        { key: "wazuh-archive|duplicate", interval: window, claim: (iv) => `wazuh-archive holds every row of ${str(d.sensor)} between ${iv!.from} and ${iv!.to} twice, the copy differing only in ingested_at` },
+        { key: "ocsf|duplicate", interval: window, claim: (iv) => `ocsf holds the activity mapped from ${str(d.sensor)}'s archive rows between ${iv!.from} and ${iv!.to} twice, differing only in ingested_at` },
+      ];
+    default:
+      throw new Error(`the mess's record has a rule ${r.rule} the source-health truths do not know`);
+  }
+}
 
 /** What each rule of the mess's record left in the sources, sorted by key. A rule this code does not know is an error. */
 function defectsOf(record: MessRecord[]): Defect[] {
   const out: Defect[] = [];
   for (const r of record) {
     const d = r.detail;
+    if (d.layout === "stack") { out.push(...stackDefectsOf(r)); continue; }
     switch (r.rule) {
       case "gap":
-        out.push({ key: "proxy|gap", interval: { from: str(d.from), to: str(d.to) }, claim: (iv) => `proxy holds no row between ${iv!.from} and ${iv!.to}` });
+        out.push({ key: "proxy|gap", interval: { from: str(d.from), to: str(d.to) }, gap: true, claim: (iv) => `proxy holds no row between ${iv!.from} and ${iv!.to}` });
         break;
       case "duplicate":
         out.push({ key: "dns|duplicate", interval: { from: str(d.from), to: str(d.to) }, claim: (iv) => `dns holds every row between ${iv!.from} and ${iv!.to} twice` });
@@ -94,7 +137,7 @@ export function sourceHealthTruths(company: Company, record: MessRecord[]): Grou
       if (d.from_ms !== undefined && Date.parse(window.to) <= d.from_ms) continue;
       items.push(interval === undefined ? { key: d.key } : { key: d.key, interval });
       findings.push({ claim: d.claim(interval), likelihood: "almost certain", confidence: "high" });
-      if (d.key === "proxy|gap" && interval !== undefined) {
+      if (d.gap === true && interval !== undefined) {
         const hours = Math.round((Date.parse(interval.to) - Date.parse(interval.from)) / HOUR);
         metrics.push({ id: "gap-hours", scorer: "metric", field: "items", weight: WEIGHTS.gap_hours, truth: hours, tolerance: 1, select: d.key });
       }

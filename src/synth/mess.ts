@@ -7,8 +7,9 @@ import { canonical, type Json } from "../base/canonical";
 import type { QualityKind } from "../catalogue/manifests";
 import type { Company, Host } from "./company";
 import type { DayTransform } from "./lake";
-import { dayStart, iso } from "./params";
+import { dayStart, iso, layoutOf } from "./params";
 import { stream } from "./rng";
+import { makeStackMess } from "./stack/mess";
 import type { Row, TableSpec } from "./tables";
 
 /** A quality note the mess declares on a source: its kind of defect, and for the skew how much (the build writes them into the root). */
@@ -51,8 +52,10 @@ function localMac(r: ReturnType<typeof stream>, taken: Set<string>): string {
   }
 }
 
-/** The seven rules for this company. A pure function of it. */
+/** The seven rules for this company. A pure function of it. A stack company's are the stack's. */
 export function makeMess(company: Company, opts: MessOptions = {}): Mess {
+  // the stack layout's rules have the same names and the stack's effects (src/synth/stack/mess.ts)
+  if (layoutOf(company.params) === "stack") return makeStackMess(company, opts);
   const keep: KeepRow = opts.keep ?? (() => false);
   const p = company.params;
   const seed = p.seed;

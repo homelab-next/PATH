@@ -193,3 +193,93 @@ test("mess.json is unchanged in shape: notes without kinds, and the record", () 
   expect(Object.keys(mess)).toEqual(["notes", "record"]);
   for (const n of mess.notes) expect(Object.keys(n)).toEqual(["source", "id", "text", "from", "to"]);
 });
+
+// ---- the stack layout: the same weeks, the stack's sources (v0.6.0, Task 5).
+
+const STACK_TINY: SynthParams = { ...TINY_PARAMS, layout: "stack" };
+const STACK_FULL: SynthParams = { ...DEFAULT_PARAMS, layout: "stack" };
+const stackTiny = truthsOf(STACK_TINY);
+const stackFull = truthsOf(STACK_FULL);
+
+test("stack: TINY gives one truth and DEFAULT five, over the same weeks as the generic layout", () => {
+  expect(stackTiny.truths.map((t) => t.task.window)).toEqual(tiny.truths.map((t) => t.task.window));
+  expect(stackFull.truths.map((t) => t.task.window)).toEqual(full.truths.map((t) => t.task.window));
+  for (const t of [...stackTiny.truths, ...stackFull.truths]) {
+    expect([t.format, t.kind, t.task.case_type]).toEqual([2, "source-health", "source-gap"]);
+    t.parts!.forEach((p, i) => expect(partProblem(p, i)).toBeNull());
+    expect(readGroundTruth(new TextEncoder().encode(`${JSON.stringify(t, null, 2)}\n`))).toEqual(t);
+  }
+});
+
+test("stack: the gap is wazuh-archive|gap and ocsf|gap in its week only, with its interval, and gap-hours of 6 on the archive's", () => {
+  const gap = detailOf(stackFull.record, "gap") as { from: string; to: string };
+  const holding = stackFull.truths.filter((t) => overlaps(t, gap.from, gap.to));
+  expect(holding.length).toBe(1);
+  for (const t of stackFull.truths) {
+    for (const key of ["wazuh-archive|gap", "ocsf|gap"]) {
+      const item = itemsOf(t).find((i) => i.key === key);
+      if (t === holding[0]) expect(item).toEqual({ key, interval: { from: gap.from, to: gap.to } });
+      else expect(item).toBeUndefined();
+    }
+    if (t === holding[0]) {
+      expect(t.parts!.filter((p) => p.id === "gap-hours")).toEqual([{ id: "gap-hours", scorer: "metric", field: "items", weight: 10, truth: 6, tolerance: 1, select: "wazuh-archive|gap" }]);
+    } else expect(partIds(t)).not.toContain("gap-hours");
+  }
+  expect(keysOf(stackTiny.truths[0]!)).toEqual(expect.arrayContaining(["wazuh-archive|gap", "ocsf|gap"]));
+});
+
+test("stack: the duplicate is wazuh-archive|duplicate and ocsf|duplicate in its week only, with its interval", () => {
+  const dup = detailOf(stackFull.record, "duplicate") as { from: string; to: string };
+  for (const t of stackFull.truths) {
+    for (const key of ["wazuh-archive|duplicate", "ocsf|duplicate"]) {
+      const item = itemsOf(t).find((i) => i.key === key);
+      if (overlaps(t, dup.from, dup.to)) expect(item).toEqual({ key, interval: { from: dup.from, to: dup.to } });
+      else expect(item).toBeUndefined();
+    }
+  }
+});
+
+test("stack: coverage, skew, random-mac and partial are in every week with no interval, and skew-minutes of 7 selects wazuh-archive|skew", () => {
+  for (const t of [...stackTiny.truths, ...stackFull.truths]) {
+    for (const key of ["wazuh-archive|coverage", "ocsf|coverage", "wazuh-archive|skew", "wazuh-archive|random-mac", "wazuh-archive|partial", "ocsf|partial"]) expect(itemsOf(t)).toContainEqual({ key });
+    expect(t.parts!.filter((p) => p.id === "skew-minutes")).toEqual([{ id: "skew-minutes", scorer: "metric", field: "items", weight: 10, truth: 7, tolerance: 1, select: "wazuh-archive|skew" }]);
+  }
+});
+
+test("stack: wazuh-agents|rename is in the weeks from its day on, and not before", () => {
+  const fromMs = Date.parse(`${(detailOf(stackFull.record, "rename") as { from: string }).from}T00:00:00.000Z`);
+  let some = 0;
+  for (const t of stackFull.truths) {
+    const has = keysOf(t).includes("wazuh-agents|rename");
+    expect({ week: t.storyline, has }).toEqual({ week: t.storyline, has: Date.parse(t.task.window.to!) > fromMs });
+    if (has) some++;
+  }
+  expect(some).toBeGreaterThan(0);
+  expect(some).toBeLessThan(stackFull.truths.length);
+});
+
+test("stack: items are keyed by the stack's sources, sorted; each claim names its source and the decoder; the question names no cause", () => {
+  const decoders: Record<string, string> = { gap: "zeek", duplicate: "ingested_at", coverage: "zeek", skew: "unifi-cef", "random-mac": "unifi-cef", partial: "zeek-dns", rename: "wazuh_agents" };
+  for (const t of [...stackTiny.truths, ...stackFull.truths]) {
+    const keys = keysOf(t);
+    expect(keys).toEqual([...keys].sort());
+    expect(t.findings.length).toBe(keys.length);
+    keys.forEach((k, i) => {
+      expect(k).toMatch(/^(wazuh-archive|ocsf|wazuh-agents)\|(gap|duplicate|coverage|skew|rename|random-mac|partial)$/);
+      const [source, cause] = k.split("|") as [string, string];
+      expect(t.findings[i]!.claim).toContain(source);
+      expect({ k, claim: t.findings[i]!.claim.toLowerCase().includes(decoders[cause]!) }).toEqual({ k, claim: true });
+    });
+    expect(t.entities.map((e) => e.value)).toEqual([...new Set(keys.map((k) => k.split("|")[0]!))].sort());
+    const q = t.task.question;
+    expect(q).toBe(`Are the sources complete, unique and on time between ${t.task.window.from} and ${t.task.window.to}, and where are they not?`);
+    for (const text of [q, t.task.title]) {
+      for (const word of ["gap", "duplicat", "rename", "skew", "coverage", "partial", "mac", "sensor", "zeek", "suricata", "unifi", "wazuh", "ocsf", "agent"]) expect(text.toLowerCase()).not.toContain(word);
+    }
+  }
+});
+
+test("stack: the truths are a pure function of the company, and the generic truths are unchanged by the stack's", () => {
+  expect(JSON.stringify(truthsOf(STACK_FULL).truths)).toBe(JSON.stringify(stackFull.truths));
+  for (const t of full.truths) for (const k of keysOf(t)) expect(k).toMatch(/^(proxy|dns|flows|wifi|assets|dhcp)\|/);
+});
