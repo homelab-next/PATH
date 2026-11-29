@@ -7,6 +7,7 @@ import type { SynthParams } from "../params";
 import type { ColumnSpec, TableSpec } from "../tables";
 import { deriveAlert, deriveOcsf } from "./derive";
 import { LINES, lineLevel, noisePlan, SCAN_EVERY, worldOf } from "./noise";
+import { QUEUE_LINES, queueQuota } from "./queue-noise";
 
 const T = (name: string, width: number): ColumnSpec => ({ name, sql: "TEXT", width });
 const I = (name: string, width: number): ColumnSpec => ({ name, sql: "INTEGER", width });
@@ -62,6 +63,27 @@ export function stackRowsADay(p: SynthParams): Record<string, number> {
   // the false positives are Sysmon 1 rows that carry a custom rule: alerts and findings
   out.wazuh_alerts! += false_positives;
   out.ocsf_detection_finding! += false_positives;
+  return out;
+}
+
+/** The rows each event of a queue line writes to each table: its archive rows and their images. */
+const QUEUE_ROWS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  "q.tmp_exec": { wazuh_events: 1, wazuh_alerts: 1, ocsf_detection_finding: 1 },
+  "q.ssh_burst": { wazuh_events: 9, wazuh_alerts: 9, ocsf_authentication: 9, ocsf_detection_finding: 1 },
+  "q.group_add": { wazuh_events: 1, wazuh_alerts: 1 },
+  "q.encoded": { wazuh_events: 1, wazuh_alerts: 1 },
+  "q.ssh_outside": { wazuh_events: 1, wazuh_alerts: 1, ocsf_authentication: 1 },
+  "q.big_upload": { wazuh_events: 2, wazuh_alerts: 1, ocsf_network_activity: 2 },
+};
+
+/** The queue lines' rows of each stack table over the whole period (the top-up's few rows, at most eight, are left out). */
+export function stackQueueRows(p: SynthParams): Record<string, number> {
+  const c = companyOf(p);
+  const out: Record<string, number> = {};
+  for (const l of QUEUE_LINES) {
+    const n = queueQuota(c, l);
+    for (const [t, k] of Object.entries(QUEUE_ROWS[l.name]!)) out[t] = (out[t] ?? 0) + n * k;
+  }
   return out;
 }
 
@@ -139,14 +161,15 @@ export const STACK_TABLES: readonly TableSpec[] = Object.freeze([...ALL].sort((a
 
 const width = (t: TableSpec): number => t.columns.reduce((s, c) => s + c.width, 0);
 
-/** What a stack lake file is projected to weigh: every table, base and derived, its rows a day for each day (the scan's on scan days, the agent list once), at its width, with the overhead. */
+/** What a stack lake file is projected to weigh: every table, base and derived, its rows a day for each day (the scan's on scan days, the agent list once) and the queue lines' rows, at its width, with the overhead. */
 export function stackProjectedBytes(p: SynthParams): number {
   const rows = stackRowsADay(p);
+  const queue = stackQueueRows(p);
   const scanDays = Array.from({ length: p.days }, (_, n) => n).filter((n) => n % SCAN_EVERY === 0).length;
   let total = 0;
   for (const t of STACK_TABLES) {
     const days = !t.partitioned ? 1 : t.name === "ocsf_vulnerability_finding" ? scanDays : p.days;
-    total += rows[t.name]! * days * width(t) * STACK_FILE_OVERHEAD;
+    total += (rows[t.name]! * days + (queue[t.name] ?? 0)) * width(t) * STACK_FILE_OVERHEAD;
   }
   return Math.ceil(total);
 }

@@ -11,6 +11,7 @@ import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
 import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
+import { leaveOutQueue } from "./stack/queue-noise";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
 
@@ -77,8 +78,9 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * storylines unless `opts` name others: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
  * <dir>/truth/<storyline>.json, <dir>/truth/source-health-<k>.json (one per week, from the mess's record) and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
  * MAX_LAKE_BYTES, or a folder that exists and is not empty. What it made is removed if it fails part-way.
+ * `queue: false` is a test seam only: a stack lake built without the queue's background lines and top-up (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout } = {}, opts: { storylines?: string; catalogue?: string; only?: string[] } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const projected = projectedBytes(p);
@@ -116,6 +118,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   mkdirSync(dir, { recursive: true });
   try {
     const company = makeCompany(p);
+    if (opts.queue === false) leaveOutQueue(company);
     const placed = placeStorylines(stories, company);
     const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
     const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...mess.transforms] });

@@ -117,7 +117,7 @@ test("kind events render through the kinds' renderers into wazuh_events; plain e
     expect(Object.keys(r)).toEqual(["event_timestamp", "agent_id", "agent_name", "agent_ip", "rule_id", "rule_level", "rule_description", "decoder_name", "location", "full_log", "data_json", "ingested_at", "rule_mitre_ids", "rule_mitre_tactics"]);
     expect(r.agent_name).toBe(server);
   }
-  expect(archive.map((r) => `${r.decoder_name}:${r.rule_id}`)).toEqual([...Array(4).fill("sshd:100401"), "sshd:100402", "sshd:100400", "auditd:100310"]);
+  expect(archive.map((r) => `${r.decoder_name}:${r.rule_id}`)).toEqual([...Array(4).fill("sshd:100401"), "sshd:100402", "sshd:100404", "auditd:100310"]);
   const accepted = archive[5]!;
   expect(JSON.parse(String(accepted.data_json))).toEqual({ srcip: attacker, srcport: expect.any(String), dstuser: victim });
   expect(String(accepted.full_log)).toContain(`Accepted password for ${victim} from ${attacker} port `);

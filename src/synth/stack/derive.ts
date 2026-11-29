@@ -28,6 +28,8 @@ const CLASSES: Record<string, [number, number]> = {
   ocsf_authentication: [3002, 3], ocsf_network_activity: [4001, 4], ocsf_dns_activity: [4003, 4], ocsf_http_activity: [4002, 4],
   ocsf_file_activity: [1001, 1], ocsf_detection_finding: [2004, 2],
 };
+/** sshd's success rules: from inside (100400) and from an outside address (100404). */
+const SSH_SUCCESS = new Set(["100400", "100404"]);
 const CUSTOM_FINDINGS = new Set(["100210", "100211", "100212", "100310", "100402"]);
 const LOG_PROVIDER = "wazuh";
 const HTTP_ACTIVITY: Record<string, number> = { CONNECT: 1, DELETE: 2, GET: 3, HEAD: 4, OPTIONS: 5, POST: 6, PUT: 7, TRACE: 8 };
@@ -89,7 +91,7 @@ function authentication(row: Row): Row[] {
   if (d !== "sshd" && d !== "pam" && d !== "sudo") return [];
   const j = parse(row.data_json);
   const sudo = d === "sudo";
-  const status = sudo ? "Success" : row.rule_id === "100400" ? "Success" : "Failure";
+  const status = sudo || SSH_SUCCESS.has(String(row.rule_id)) ? "Success" : "Failure";
   const proto = sudo ? "sudo" : (/(?:Accepted|Failed) (\S+) for/.exec(String(row.full_log))?.[1] ?? null);
   const user = text(sudo ? j.srcuser : j.dstuser);
   const h = head("ocsf_authentication", row, sudo ? 99 : 1);

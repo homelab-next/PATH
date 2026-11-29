@@ -11,8 +11,9 @@ import { makeCompany, type Company } from "../../../src/synth/company";
 import { buildLake, type LakeBuild } from "../../../src/synth/lake";
 import { noiseRows } from "../../../src/synth/noise";
 import { dayStart, iso, TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
-import { projectedBytes, tablesOf, type Row } from "../../../src/synth/tables";
+import { projectedBytes, tablesOf, type Row, type TableSpec } from "../../../src/synth/tables";
 import { deriveAlert, deriveOcsf, OCSF_DERIVED } from "../../../src/synth/stack/derive";
+import { queueLineRows } from "../../../src/synth/stack/queue-noise";
 import { stackWorld, type StackWorld } from "../../../src/synth/stack/world";
 
 const P: SynthParams = { ...TINY_PARAMS, layout: "stack" };
@@ -39,6 +40,12 @@ const all = (sql: string, ...args: (string | number)[]): Record<string, unknown>
 const days = Array.from({ length: P.days }, (_, n) => iso(dayStart(P, n)).slice(0, 10));
 const archiveDay = (dt: string): Row[] => all("SELECT * FROM wazuh_events WHERE substr(event_timestamp, 1, 10) = ? ORDER BY rowid", dt) as Row[];
 const sortRows = (rows: Row[]): string[] => rows.map((r) => canonical(r as Record<string, Json>)).sort();
+/** The queue's rows of a day (queue-noise.ts, held by its own tests): left out where a test counts the v0.6.2 lines. */
+const queueRows = (n: number): Row[] => queueLineRows(company, n).map((x) => x.row);
+const withoutQueue = (rows: Row[], n: number): Row[] => {
+  const q = new Set(queueRows(n).map((r) => canonical(r as Record<string, Json>)));
+  return rows.filter((r) => !q.has(canonical(r as Record<string, Json>)));
+};
 
 // every rule the background renders on TINY (no Windows server in TINY: its kinds share the rules of the workstations')
 const NOISE_RULES = [
@@ -55,8 +62,8 @@ test("the lake holds the thirteen stack tables and nothing of the generic layout
 });
 
 test("every noise kind has at least one row every day, and a detection false positive of the Sysmon custom rules", () => {
-  for (const dt of days) {
-    const rows = archiveDay(dt);
+  for (const [n, dt] of days.entries()) {
+    const rows = withoutQueue(archiveDay(dt), n);
     const rules = new Set(rows.map((r) => String(r.rule_id)));
     for (const id of NOISE_RULES) expect({ dt, id, has: rules.has(id) }).toEqual({ dt, id, has: true });
     const sysmon1 = rows.filter((r) => ["100200", "100210", "100211", "100212"].includes(String(r.rule_id))).length;
@@ -187,13 +194,17 @@ test("Caddy's requests come from outside addresses to the company's web apps", (
   }
 });
 
-test("the projection's rows a day are the background's rows a day, table by table (the requests at their average)", async () => {
+test("the projection's rows a day are the background's rows a day, table by table (the requests at their average; the queue's rows apart)", async () => {
   const { stackRowsADay } = await import("../../../src/synth/stack/tables");
   const want = stackRowsADay(P);
+  const queued = (t: TableSpec, n: number): number =>
+    t.name === "wazuh_events" ? queueRows(n).length
+      : t.name === "wazuh_alerts" ? queueRows(n).filter((r) => Number(r.rule_level) >= 3).length
+        : t.derive !== undefined ? queueRows(n).flatMap((r) => deriveOcsf(t.name, r)).length : 0;
   for (const t of tablesOf("stack")) {
     if (t.name === "waf_requests") continue;
     const per = t.partitioned
-      ? days.map((dt, n) => (t.name === "ocsf_vulnerability_finding" && n % 7 !== 0 ? null : all(`SELECT count(*) AS n FROM ${t.name} WHERE substr(${t.time}, 1, 10) = ?`, dt)[0]!.n)).filter((x) => x !== null)
+      ? days.map((dt, n) => (t.name === "ocsf_vulnerability_finding" && n % 7 !== 0 ? null : (all(`SELECT count(*) AS n FROM ${t.name} WHERE substr(${t.time}, 1, 10) = ?`, dt)[0]!.n as number) - queued(t, n))).filter((x) => x !== null)
       : [all(`SELECT count(*) AS n FROM ${t.name}`)[0]!.n];
     expect({ t: t.name, per }).toEqual({ t: t.name, per: per.map(() => want[t.name]) });
   }

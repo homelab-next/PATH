@@ -12,6 +12,7 @@ import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row, TableSpec } from "../tables";
 import { renderKind, RULES, type Fields, type KindContext } from "./kinds";
+import { queueLineRows } from "./queue-noise";
 import { isWindowsHost, stackWorld, type Agent, type StackWorld } from "./world";
 
 const HOUR = 3_600_000;
@@ -141,7 +142,7 @@ const SRV_BINARIES: WinBinary[] = [
   { image: "C:\\Programs\\Example\\updater.exe", command_line: "\"C:\\Programs\\Example\\updater.exe\" --check", parent_image: "C:\\System\\services.exe" },
 ];
 /** Ordinary-looking commands that the custom rules still flag: an admin script, a temp-folder installer, a backup tool's --dump flag. */
-const FALSE_POSITIVES: { rule: number; bin: (user: string) => WinBinary }[] = [
+export const FALSE_POSITIVES: { rule: number; bin: (user: string) => WinBinary }[] = [
   { rule: 100210, bin: () => ({ image: "C:\\System\\scripthost.exe", command_line: "scripthost.exe C:\\Programs\\ExampleOffice\\macros\\format-report.vbs", parent_image: "C:\\Programs\\ExampleOffice\\writer.exe" }) },
   { rule: 100211, bin: (u) => ({ image: `C:\\Users\\${u}\\AppData\\Local\\Temp\\example-setup.exe`, command_line: `"C:\\Users\\${u}\\AppData\\Local\\Temp\\example-setup.exe" /quiet`, parent_image: "C:\\Programs\\Example\\updater.exe" }) },
   { rule: 100212, bin: () => ({ image: "C:\\Programs\\ExampleBackup\\backuptool.exe", command_line: "backuptool.exe --dump C:\\Backups\\daily", parent_image: "C:\\System\\services.exe" }) },
@@ -160,7 +161,7 @@ const FIM_FILES = ["/etc/example/app.conf", "/opt/example/bin/healthcheck", "/et
 const SUDO = ["/usr/bin/systemctl restart sampled", "/usr/bin/journalctl -u sampled", "/usr/bin/apt-get update", "/usr/bin/id"];
 const DOCS = ["report", "minutes", "budget", "slides", "invoice"];
 const REG = ["HKLM\\SOFTWARE\\Example\\Updater\\LastCheck", "HKU\\S-1-5-21-1111111111-2222222222-3333333333\\Software\\ExampleOffice\\Recent", "HKLM\\SOFTWARE\\Example\\Browser\\Version"];
-const FALSE_ALERTS: { signature: string; category: string; severity: number }[] = [
+export const FALSE_ALERTS: { signature: string; category: string; severity: number }[] = [
   { signature: "SYNTH POLICY outdated browser version string", category: "Potential Corporate Privacy Violation", severity: 3 },
   { signature: "SYNTH INFO dynamic dns name looked up", category: "Misc activity", severity: 3 },
   { signature: "SYNTH SCAN generic port sweep", category: "Attempted Information Leak", severity: 2 },
@@ -194,7 +195,8 @@ const times = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n
 
 // ---- the archive ---------------------------------------------------------------------------------------------------------
 
-function archive(c: Company, day: number): Row[] {
+/** The archive's day as v0.6.2 wrote it: every line of LINES, before the queue's (queue-noise.ts). */
+export function baseArchive(c: Company, day: number): Row[] {
   const w = worldOf(c);
   const g = groupsOf(c, w);
   const { counts, false_positives } = noisePlan(c);
@@ -500,7 +502,8 @@ function agents(c: Company): Row[] {
 export function stackNoise(table: TableSpec, day: number, company: Company): Row[] {
   if (table.derive !== undefined) throw new Error(`${table.name} is derived from ${table.derive.from}; a derived table is never given noise`);
   switch (table.name) {
-    case "wazuh_events": return archive(company, day);
+    // the v0.6.2 lines' rows, then the queue's rows of the day (the lake sorts them)
+    case "wazuh_events": return [...baseArchive(company, day), ...queueLineRows(company, day).map((x) => x.row)];
     case "honeypot_events": return honeypot(company, day);
     case "safeline_attack_events": return safeline(company, day).map((a) => a.event);
     case "waf_requests": return safeline(company, day).flatMap((a) => a.requests);

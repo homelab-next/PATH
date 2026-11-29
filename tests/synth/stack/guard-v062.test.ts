@@ -32,10 +32,10 @@ interface Digests { tables: Record<string, string>; archive: string }
 interface ByOrigin { background: string; storylines: Record<string, string> }
 /** A storyline row in the lake by what the mess never changes: its time, its agent's id and its decoder. */
 const keyOf = (r: Record<string, Json>): string => `${String(r.event_timestamp)}|${String(r.agent_id)}|${String(r.decoder_name)}`;
-function digests(params: SynthParams, origin?: (o: ByOrigin) => void): Digests {
+function digests(params: SynthParams, origin?: (o: ByOrigin) => void, opts: Parameters<typeof buildSynth>[2] = OPTS): Digests {
   const dir = mkdtempSync(join(tmpdir(), "pivot-guard-v062-"));
   try {
-    const b = buildSynth(join(dir, "synth"), params, OPTS);
+    const b = buildSynth(join(dir, "synth"), params, opts);
     const db = new Database(b.lake, { readonly: true });
     try {
       const rows = (sql: string): Record<string, Json>[] => db.query(sql).all() as Record<string, Json>[];
@@ -67,7 +67,8 @@ function digests(params: SynthParams, origin?: (o: ByOrigin) => void): Digests {
 let tiny: Digests;
 let six: Digests;
 let origins: ByOrigin;
-beforeAll(() => { tiny = digests(TINY, (o) => { origins = o; }); six = digests(SIX); });
+let withQueue: Digests;
+beforeAll(() => { tiny = digests(TINY, (o) => { origins = o; }); six = digests(SIX); withQueue = digests(TINY, undefined, {}); });
 
 // TINY's wazuh_alerts at rule_level >= 8 on v0.6.2, by rule (every storyline placed): recorded for the report.
 // 100104@8: 1, 100210@12: 2, 100211@10: 4, 100212@10: 3, 100310@10: 2, 100402@10: 1, 100610@9: 2 (storyline and background together).
@@ -84,10 +85,15 @@ test("TINY: the archive's background rows, rule columns and all, are v0.6.2's; a
   expect(origins.background).toBe(TINY_BY_ORIGIN.background);
   expect(Object.keys(origins.storylines)).toEqual(Object.keys(TINY_BY_ORIGIN.storylines));
   const moved = Object.keys(origins.storylines).filter((id) => origins.storylines[id] !== TINY_BY_ORIGIN.storylines[id]);
-  expect(moved.filter((id) => !CONTENT_RULED.includes(id))).toEqual([]);
+  expect(moved).toEqual(CONTENT_RULED);
 });
 
-/** The storylines a content rule may re-rule (an encoded command line, an SSH success from outside, a large outbound transfer). */
+test("TINY with the queue: the tables it leaves alone are still v0.6.2's; the archive grows", () => {
+  expect(withQueue.tables).toEqual(TINY_DIGESTS.tables);
+  expect(withQueue.archive).not.toBe(TINY_DIGESTS.archive);
+});
+
+/** The storylines a content rule re-rules (an encoded command line, an SSH success from outside, a large outbound transfer). */
 const CONTENT_RULED = ["backup-job", "insider-exfil", "it-admin", "password-spray", "ssh-key", "travel-ssh"];
 const TINY_BY_ORIGIN: ByOrigin = {
   background: "10536136a367d55e5dfe7f222cc5a9eb6efde3753c88a56d19f0ec18adde533b",

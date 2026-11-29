@@ -322,7 +322,8 @@ test("crypto-miner: the open finding is before the miner, which runs from /tmp, 
   const pool = entity("crypto-miner", "pool-address");
   const finding = all("SELECT time FROM ocsf_vulnerability_finding WHERE resource_name = ? AND vuln_cve = 'CVE-2099-0451'", server);
   expect(finding.length).toBe(1);
-  const ran = archive("agent_name = ? AND rule_id = '100310'", server);
+  // the background's package builds run from /tmp too (the queue's q.tmp_exec): the miner is the run that names the pool
+  const ran = archive("agent_name = ? AND rule_id = '100310' AND instr(full_log, ?) > 0", server, entity("crypto-miner", "pool"));
   expect(ran.length).toBe(1);
   expect(ms(finding[0]!.time)).toBeLessThan(ms(ran[0]!.event_timestamp));
   expect(String(ran[0]!.full_log)).toContain(entity("crypto-miner", "pool"));
@@ -333,7 +334,7 @@ test("crypto-miner: the open finding is before the miner, which runs from /tmp, 
   for (let i = 1; i < calls.length; i++) expect(Math.abs(ms(calls[i]!.event_timestamp) - ms(calls[i - 1]!.event_timestamp) - 600_000)).toBeLessThan(60_000);
   const alerts = all("SELECT 1 FROM wazuh_alerts WHERE rule_id = '100610' AND json_extract(data_json, '$.alert.signature') = 'SYNTH POLICY coin mining pool login' AND json_extract(data_json, '$.src_ip') = ?", ip);
   expect(alerts.length).toBe(1);
-  expect(all("SELECT 1 FROM ocsf_detection_finding WHERE rule_id = '100310' AND agent_name = ?", server).length).toBe(1);
+  expect(all("SELECT 1 FROM ocsf_detection_finding WHERE rule_id = '100310' AND agent_name = ? AND time = ?", server, String(ran[0]!.event_timestamp)).length).toBe(1);
 });
 
 test("insider-exfil: the insider added its own account to the share group the day before fourteen large uploads after hours", () => {

@@ -24,17 +24,20 @@ export const ARCHIVE_COLUMNS = ["event_timestamp", "agent_id", "agent_name", "ag
 const TACTICS: Record<string, string[]> = {
   T1110: ["Credential Access"], "T1110.003": ["Credential Access"], T1078: ["Defense Evasion", "Initial Access", "Persistence", "Privilege Escalation"],
   T1098: ["Persistence"], "T1204.002": ["Execution"], T1036: ["Defense Evasion"], T1003: ["Credential Access"], T1565: ["Impact"], "T1059.004": ["Execution"],
+  T1027: ["Defense Evasion"], T1048: ["Exfiltration"],
 };
 const RULE_TABLE: [number, number, string, string?][] = [
   [100100, 2, "Windows: successful logon"], [100101, 5, "Windows: logon failure", "T1110"], [100102, 0, "Windows: logoff"],
   [100103, 3, "Windows: special privileges assigned to new logon", "T1078"], [100104, 8, "Windows: member added to a security-enabled local group", "T1098"],
   [100200, 2, "Sysmon: process created"], [100201, 0, "Sysmon: network connection"], [100202, 0, "Sysmon: file created"], [100203, 0, "Sysmon: registry value set"], [100204, 0, "Sysmon: DNS query"],
   [100210, 12, "Sysmon: an office application started a script host", "T1204.002"], [100211, 10, "Sysmon: a process started from a temporary folder", "T1036"], [100212, 10, "Sysmon: a credential tool name or flags", "T1003"],
+  [100213, 10, "Sysmon: an encoded command line", "T1027"],
   [100300, 0, "Audit: command executed"], [100301, 7, "Audit: watched file written", "T1565"], [100310, 10, "Audit: command run from /tmp", "T1059.004"],
   [100400, 3, "sshd: authentication success"], [100401, 5, "sshd: authentication failure", "T1110"], [100402, 10, "sshd: many authentication failures from one address", "T1110.003"], [100403, 3, "sudo: command run"],
+  [100404, 10, "sshd: authentication success from an outside address", "T1078"],
   [100500, 7, "Integrity: file modified", "T1565"], [100501, 5, "Integrity: file added"],
   [100600, 0, "Suricata: flow"], [100601, 0, "Suricata: dns"], [100602, 0, "Suricata: tls"], [100603, 0, "Suricata: http"], [100610, 6, "Suricata: alert"],
-  [100700, 0, "Zeek: connection"], [100701, 0, "Zeek: dns query"], [100800, 0, "Caddy: access"], [100801, 3, "Caddy: server error"],
+  [100700, 0, "Zeek: connection"], [100701, 0, "Zeek: dns query"], [100702, 10, "Zeek: a large outbound transfer", "T1048"], [100800, 0, "Caddy: access"], [100801, 3, "Caddy: server error"],
   [100900, 3, "UniFi Network: Blocked by Firewall"], [100901, 2, "UniFi Network: WiFi Client Connected"], [100902, 2, "UniFi Network: WiFi Client Disconnected"], [100903, 2, "UniFi Network: WiFi Client Roamed"],
   [100904, 2, "UniFi Network: Wired Client Connected"], [100905, 2, "UniFi Network: Wired Client Disconnected"], [100906, 5, "UniFi Network: Internet Down"], [100907, 3, "UniFi Network: Internet Restored"],
   [100908, 3, "UniFi admin login: Network Accessed"], [100909, 5, "UniFi CONFIG CHANGE: Config Modified Firewall Policy"],
@@ -44,6 +47,15 @@ export const RULES: Readonly<Record<string, Rule>> = Object.freeze(Object.fromEn
   [String(id), { id: String(id), level, description, mitre: t === undefined ? [] : [t], tactics: t === undefined ? [] : TACTICS[t]! }])));
 /** Suricata's alert severity (1 the worst) to the rule level of 100610. */
 export const SURICATA_LEVELS: Readonly<Record<number, number>> = { 1: 12, 2: 9, 3: 6 };
+/**
+ * The content rules' threshold: a Zeek connection that sends this many bytes or more out to an outside address is a large
+ * outbound transfer (100702). 100 MB: the least round figure under insider-exfil's 180 MB uploads (backup-job's are 48 GB),
+ * and far above the background's connections, which send at most 20,000 bytes.
+ */
+export const LARGE_TRANSFER_BYTES = 100_000_000;
+/** An encoded PowerShell-style command line: -EncodedCommand or one of its accepted short forms (-e, -ec, -enc), any case. */
+const ENCODED = / -(e|ec|enc|encodedcommand) /i;
+
 /** The alert index's rule_groups: one fixed list a decoder. */
 export const DECODER_GROUPS: Readonly<Record<string, string[]>> = {
   windows_eventchannel: ["windows", "windows_eventchannel"], auditd: ["audit", "audit_command"], sshd: ["syslog", "sshd", "authentication"],
@@ -241,12 +253,16 @@ const SYSMON_NAMES: Record<number, string> = { 1: "Process Create", 3: "Network 
 function sysmon(id: 1 | 3 | 11 | 13 | 22, own: number) {
   return (ev: Ev, agentName: string): Row[] => {
     const agent = onPlatform(ev, agentName, "windows");
-    const rule = ruleOf(ev, own, SYSMON_RULES);
+    // the content rule: an encoded command line, when the caller names no rule
+    // (Wazuh's, on the decoded row: Sysmon's own ruleName stays that of the rule the event was tagged with)
+    const tagged = ruleOf(ev, own, SYSMON_RULES);
+    const encoded = id === 1 && !ev.has("rule") && ENCODED.test(`${ev.str("command_line", () => "")} `);
+    const rule = encoded ? RULES["100213"]! : tagged;
     const image = ev.req("image");
     const owner = indexOf(ev.ctx).host.get(agent.name)?.owner;
     const user = ev.str("user", () => owner ?? "SYSTEM");
     const head: Record<string, Json> = {
-      ruleName: rule.mitre.length > 0 ? `technique_id=${rule.mitre[0]}` : "-", utcTime: sysmonTime(ev.at),
+      ruleName: tagged.mitre.length > 0 ? `technique_id=${tagged.mitre[0]}` : "-", utcTime: sysmonTime(ev.at),
       processGuid: ev.str("guid", () => guid(ev.r)), processId: String(ev.num("pid", () => ev.r.int(1000, 30000))), image,
       user: user === "SYSTEM" ? "NT AUTHORITY\\SYSTEM" : `${NETBIOS}\\${user}`,
     };
@@ -327,8 +343,9 @@ function auditd(write: boolean) {
 function sshd(accepted: boolean) {
   return (ev: Ev, agentName: string): Row[] => {
     const agent = onPlatform(ev, agentName, "linux");
-    const rule = accepted ? RULES["100400"]! : ruleOf(ev, 100401, [100402]);
     const user = ev.req("user"), ip = ev.req("ip");
+    // the content rule: a success from an address that is not the company's own
+    const rule = accepted ? RULES[isInternal(ip) ? "100400" : "100404"]! : ruleOf(ev, 100401, [100402]);
     const port = ev.num("port", () => ephemeral(ev.r));
     const method = ev.str("method", () => (accepted ? "publickey" : "password"));
     const invalid = !accepted && !indexOf(ev.ctx).known.has(user) ? "invalid user " : "";
@@ -400,8 +417,10 @@ function sensorConnection(ev: Ev): Row[] {
     ...(app !== "" ? { app_proto: app } : {}),
     flow: { pkts_toserver: po, pkts_toclient: pi, bytes_toserver: out, bytes_toclient: inn, start: suricataTime(ev.at), end: suricataTime(ev.at + durMs), age: Math.round(dur), state: flowState, reason: "timeout", alerted: false },
   });
+  // the content rule: a large transfer out to an outside address (Zeek's row only; Suricata's flow row keeps its own rule)
+  const large = out >= LARGE_TRANSFER_BYTES && !isInternal(fl.dst);
   return [
-    row(ev, fl.sensor, RULES["100700"]!, "zeek-conn", LOC.conn, canonical(zeekLog), zeekData),
+    row(ev, fl.sensor, RULES[large ? "100702" : "100700"]!, "zeek-conn", LOC.conn, canonical(zeekLog), zeekData),
     eveRow(ev, fl, RULES["100600"]!, obj),
   ];
 }

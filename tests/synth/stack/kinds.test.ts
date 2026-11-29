@@ -5,7 +5,7 @@ import { makeCompany } from "../../../src/synth/company";
 import { TINY_PARAMS } from "../../../src/synth/params";
 import { stream } from "../../../src/synth/rng";
 import { communityId } from "../../../src/synth/stack/community-id";
-import { EVENT_KINDS, RULES, renderKind, type KindContext } from "../../../src/synth/stack/kinds";
+import { EVENT_KINDS, LARGE_TRANSFER_BYTES, RULES, renderKind, type KindContext } from "../../../src/synth/stack/kinds";
 import { stackWorld } from "../../../src/synth/stack/world";
 
 const ARCHIVE_COLUMNS = ["event_timestamp", "agent_id", "agent_name", "agent_ip", "rule_id", "rule_level", "rule_description", "decoder_name", "location", "full_log", "data_json", "ingested_at", "rule_mitre_ids", "rule_mitre_tactics"];
@@ -122,7 +122,7 @@ test("EVENT_KINDS is the list of global-constraints, and every kind has a sample
 });
 
 test("RULES is the synthetic ruleset: ids, levels, descriptions and ATT&CK", () => {
-  expect(Object.keys(RULES).length).toBe(41);
+  expect(Object.keys(RULES).length).toBe(44);
   expect(RULES["100101"]).toMatchObject({ level: 5, description: "Windows: logon failure", mitre: ["T1110"], tactics: ["Credential Access"] });
   expect(RULES["100210"]).toMatchObject({ level: 12, description: "Sysmon: an office application started a script host", mitre: ["T1204.002"] });
   expect(RULES["100402"]).toMatchObject({ level: 10, mitre: ["T1110.003"] });
@@ -278,4 +278,56 @@ test("unifi.blocked writes the CEF line with every extension; its agent is the m
   expect(data.id).toBe("203");
   expect(data.srcip).toBe(ws.ip);
   expect(String(data.data)).toContain("UNIFIutcTime=");
+});
+
+test("the queue's three content rules: an encoded command line, an SSH success from outside, a large outbound transfer (level 10, ATT&CK)", () => {
+  expect(RULES["100213"]).toEqual({ id: "100213", level: 10, description: "Sysmon: an encoded command line", mitre: ["T1027"], tactics: ["Defense Evasion"] });
+  expect(RULES["100404"]).toEqual({ id: "100404", level: 10, description: "sshd: authentication success from an outside address", mitre: ["T1078"], tactics: ["Defense Evasion", "Initial Access", "Persistence", "Privilege Escalation"] });
+  expect(RULES["100702"]).toEqual({ id: "100702", level: 10, description: "Zeek: a large outbound transfer", mitre: ["T1048"], tactics: ["Exfiltration"] });
+});
+
+test("content rules fire from the row when the caller names no rule: an encoded command line is 100213, a plain one 100200, a named rule wins", () => {
+  const run = (command_line: string, extra: Record<string, string | number> = {}) =>
+    renderKind("sysmon.process_create", T0, ws.name, { image: "C:\\Programs\\ExampleDeploy\\deployagent.exe", command_line, ...extra }, ctx())[0]!;
+  const enc = run("deployagent.exe -enc ZXhhbXBsZQ== --from https://deploy.corp.example");
+  expect([enc.rule_id, enc.rule_level, enc.rule_description, enc.rule_mitre_ids, enc.rule_mitre_tactics]).toEqual(["100213", 10, "Sysmon: an encoded command line", '["T1027"]', '["Defense Evasion"]']);
+  // Sysmon's own tag is its configuration's, not Wazuh's rule: the event was not tagged
+  expect(JSON.parse(String(enc.data_json)).win.eventdata.ruleName).toBe("-");
+  expect(run("deployagent.exe -EncodedCommand ZXhhbXBsZQ==").rule_id).toBe("100213");
+  expect(run("DEPLOYAGENT.EXE -ENC ZXhhbXBsZQ==").rule_id).toBe("100213");
+  // PowerShell's shortest spelling of -EncodedCommand, as the it-admin storyline writes it
+  expect(run("scriptrun.exe -nop -e ZXhhbXBsZQ== --from https://deploy.corp.example").rule_id).toBe("100213");
+  expect(run("deployagent.exe --encoding utf8 -enabled").rule_id).toBe("100200");
+  expect(run("deployagent.exe --check").rule_id).toBe("100200");
+  expect(run("deployagent.exe -enc ZXhhbXBsZQ==", { rule: 100211 }).rule_id).toBe("100211");
+});
+
+test("sshd: a success from an outside address is 100404, from the company's own address 100400", () => {
+  const out = renderKind("sshd.accepted", T0, lin.name, { user, ip: "203.0.113.9", method: "publickey" }, ctx())[0]!;
+  expect([out.rule_id, out.rule_level, out.rule_mitre_ids]).toEqual(["100404", 10, '["T1078"]']);
+  expect(renderKind("sshd.accepted", T0, lin.name, { user, ip: "198.51.100.40", method: "password" }, ctx())[0]!.rule_id).toBe("100404");
+  const inside = renderKind("sshd.accepted", T0, lin.name, { user, ip: ws.ip, method: "publickey" }, ctx())[0]!;
+  expect([inside.rule_id, inside.rule_level]).toEqual(["100400", 3]);
+  // a failure stays a failure whatever its address
+  expect(renderKind("sshd.failed", T0, lin.name, { user, ip: "203.0.113.9" }, ctx())[0]!.rule_id).toBe("100401");
+});
+
+test("Zeek: a connection of LARGE_TRANSFER_BYTES or more out to an outside address is 100702 on its zeek-conn row; its Suricata flow row stays 100600", () => {
+  const conn = (bytes_out: number, dst_ip = "198.51.100.20") =>
+    renderKind("sensor.connection", T0, ws.name, { src_ip: ws.ip, dst_ip, dst_port: 443, bytes_out, bytes_in: 9000, pkts_out: 1000, pkts_in: 80, duration_s: 300 }, ctx());
+  const [zeek, flow] = conn(LARGE_TRANSFER_BYTES);
+  expect([zeek!.decoder_name, zeek!.rule_id, zeek!.rule_level, zeek!.rule_mitre_tactics]).toEqual(["zeek-conn", "100702", 10, '["Exfiltration"]']);
+  expect([flow!.decoder_name, flow!.rule_id]).toEqual(["json", "100600"]);
+  expect(conn(LARGE_TRANSFER_BYTES - 1).map((r) => r.rule_id)).toEqual(["100700", "100600"]);
+  // inside the company it is not outbound
+  expect(conn(LARGE_TRANSFER_BYTES, ws2.ip).map((r) => r.rule_id)).toEqual(["100700", "100600"]);
+  // a large download is not an upload
+  const down = renderKind("sensor.connection", T0, ws.name, { src_ip: ws.ip, dst_ip: "198.51.100.20", bytes_out: 2000, bytes_in: LARGE_TRANSFER_BYTES * 2 }, ctx());
+  expect(down.map((r) => r.rule_id)).toEqual(["100700", "100600"]);
+});
+
+test("LARGE_TRANSFER_BYTES fires on both large-transfer storylines' uploads and on no background connection", () => {
+  // insider-exfil uploads 180 MB at a time, backup-job 48 GB; ssh-key's 850 MB leaves to the attacker; the background's are at most 20,000 bytes
+  expect(LARGE_TRANSFER_BYTES).toBeLessThanOrEqual(180_000_000);
+  expect(LARGE_TRANSFER_BYTES).toBeGreaterThan(20_000);
 });
