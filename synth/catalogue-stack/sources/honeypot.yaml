@@ -1,0 +1,49 @@
+kind: source
+id: honeypot
+title: Honeypot
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Every hit on the DMZ honeypot (dmz-hp01) from outside: connections, sign-in attempts with the credentials tried, web requests and alerts, as markers only."
+answers:
+  - "has this outside address touched the honeypot, and when"
+  - "which credentials or paths did it try"
+  - "which addresses are scanning the public edge"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. raw is canonical JSON read with json_extract (on Trino json_extract_scalar). Nothing legitimate talks to a honeypot, so every row is hostile or a mistake; payloads and passwords are markers, never working strings."
+tables:
+  - name: honeypot_events
+    about: "One row per honeypot event (honeypot.events in the lake)."
+    time_column: event_time
+    guarded: true
+    large_columns: [raw, http_user_agent, http_url]
+    columns:
+      - { name: event_time, meaning: "When the honeypot saw the event, in UTC.", reveals: "The lake partitions on its UTC day; a hit the day before an intrusion is reconnaissance." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Seconds after event_time." }
+      - { name: source, meaning: "Which trap logged it: ssh-trap, web-trap, ...", reveals: "Says which service the visitor tried." }
+      - { name: honeypot_host, type: host, meaning: "The honeypot host, dmz-hp01.", reveals: "The same in every row." }
+      - { name: peer_ip, type: address, meaning: "The visitor's address as the trap's peer.", reveals: "The same as src_ip unless a proxy sits between." }
+      - { name: event_type, meaning: "connect, login, http, alert, dns, ...", reveals: "A login with credentials is further than a connect." }
+      - { name: src_ip, type: address, meaning: "The visitor's address.", reveals: "An outside address here and again in sign-ins or the WAF is the same actor at work." }
+      - { name: dest_ip, type: address, meaning: "The public edge address the visitor reached.", reveals: "The honeypot's edge address; every visitor there went looking." }
+      - { name: src_port, meaning: "The visitor's port.", reveals: "Ephemeral; no use as a key." }
+      - { name: dest_port, meaning: "The port tried: 22, 80, 443, ...", reveals: "Many ports from one address is a scan." }
+      - { name: proto, meaning: "tcp or udp.", reveals: "As the trap saw it." }
+      - { name: alert_signature, type: signature, meaning: "The trap's signature for the event, when it raised one (SYNTH ...).", reveals: "The same signature from many addresses is a campaign." }
+      - { name: alert_category, meaning: "The signature's category.", reveals: "What kind of probe the trap thinks it was." }
+      - { name: alert_severity, meaning: "The signature's severity, 1 high to 3 low.", reveals: "Set by the trap's author." }
+      - { name: http_hostname, meaning: "The Host header of a web request.", reveals: "A visitor asking for a company site by name knows what it is looking for." }
+      - { name: http_url, meaning: "The path of a web request.", reveals: "From a fixed invented list; an admin path is a probe." }
+      - { name: http_method, meaning: "The method of a web request.", reveals: "POST to a trap is an exploit attempt's shape." }
+      - { name: http_status, meaning: "What the trap answered.", reveals: "The trap answers what its script says, not what a real server would." }
+      - { name: http_user_agent, meaning: "The visitor's User-Agent.", reveals: "Scanners often name themselves or send nothing." }
+      - { name: dns_query, meaning: "A name asked of the trap's resolver.", reveals: "Rare; an open resolver probe." }
+      - { name: raw, meaning: "The trap's own record as canonical JSON (eventid, src_ip, dest_port, ...).", reveals: "Holds nothing the columns lack in this lake." }
+      - { name: http_content_type, meaning: "The Content-Type of a web request's body.", reveals: "A body sent to a trap is a payload." }
+      - { name: payload, meaning: "The body sent, as a marker <synthetic-payload-NNN>.", reveals: "Never a working string; the marker's number ties repeats together." }
+      - { name: payload_len, meaning: "The body's length in bytes.", reveals: "The same length from many addresses is one tool." }
+      - { name: cred_username, meaning: "The user name tried at a sign-in trap.", reveals: "A company account's name tried from outside means the attacker knows it." }
+      - { name: cred_password, meaning: "The password tried, a marker synthpw-<4 hex>.", reveals: "Never a real password." }

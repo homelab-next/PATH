@@ -1,0 +1,86 @@
+kind: source
+id: wazuh-archive
+title: Wazuh archive
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.002, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Every event the Wazuh manager archived from every agent and syslog sender: Windows Security and Sysmon, auditd, sshd and sudo, file integrity, Zeek and Suricata from the sensors, Caddy from the web front and the UniFi gateways' CEF lines."
+answers:
+  - "what did this host, account or address do, by the tool that saw it"
+  - "what did the firewall block, and for which device"
+  - "which raw lines lie behind an alert or an OCSF row"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. JSON fields are read with json_extract(data_json, '$.path'); on Trino the same is json_extract_scalar. The big table: a lookup that names data_json or full_log pays for most of each day it reads, so the alert index and OCSF are cheaper where they answer."
+tables:
+  - name: wazuh_events
+    about: "One row per event the manager archived, alert or not; decoder_name says which tool wrote it. The lake's own table of that name."
+    time_column: event_timestamp
+    guarded: true
+    large_columns: [full_log, data_json]
+    columns:
+      - name: event_timestamp
+        meaning: "When the event happened by the manager's clock, in UTC (YYYY-MM-DDTHH:MM:SS.mmmZ)."
+        reveals: "The lake partitions on its UTC day; a device's own clock (UNIFIutcTime in a CEF line) may disagree with it."
+      - name: agent_id
+        type: agent
+        meaning: "The Wazuh agent id that sent the event; 000 is the manager itself."
+        reveals: "Every UniFi line arrives through the manager (000), so its agent is not the device that saw the event."
+      - name: agent_name
+        type: host
+        meaning: "The name of the agent that sent the event."
+        reveals: "The host the event is about for endpoint logs; the sensor for Zeek and Suricata; sec-mgr01 for UniFi syslog."
+      - name: agent_ip
+        type: address
+        meaning: "The agent's own address."
+        reveals: "Not the address the event is about: for network logs read data_json's srcip, src_ip or dest_ip instead."
+      - name: rule_id
+        type: rule
+        meaning: "The rule the event matched (a synthetic ruleset, 100100 to 100909)."
+        reveals: "One rule a kind of event; the custom rules 100210 to 100212, 100310 and 100402 are the detections."
+      - name: rule_level
+        meaning: "The rule's level, 0 to 15; 3 and above is an alert and is copied to the alert index."
+        reveals: "A level-0 or level-2 event is kept only here, never in wazuh_alerts."
+      - name: rule_description
+        meaning: "The rule's one-line description."
+        reveals: "Names the tool and the kind of event (UniFi Network: Blocked by Firewall); the same text for every event of a rule."
+      - name: decoder_name
+        meaning: "Which decoder parsed the event: windows_eventchannel, auditd, sshd, sudo, syscheck_*, zeek-conn, zeek-dns, json or unifi-cef."
+        reveals: "json is both Suricata EVE (location eve.json) and Caddy (location access.log); filter on it before reading data_json."
+      - name: location
+        meaning: "Where the agent read the event: EventChannel, a log file's path, syscheck, or the sending gateway's address."
+        reveals: "Tells Suricata from Caddy under decoder json; for UniFi it is the gateway that sent the line."
+      - name: full_log
+        meaning: "The original line: JSON for windows_eventchannel, Suricata, Zeek and Caddy; the audit, sshd or sudo line; the CEF line for unifi-cef. See the README."
+        reveals: "Holds the UniFi CEF extensions (src=, dst=, UNIFIsrcClientMac=, UNIFIdstDomain=) that data_json does not split out; long, so costly to read."
+        extract:
+          - { id: src, type: address, pattern: ' src=((?:\d{1,3}\.){3}\d{1,3}) ' }
+          - { id: dst, type: address, pattern: ' dst=((?:\d{1,3}\.){3}\d{1,3}) ' }
+          - { id: client_mac, type: mac, pattern: 'UNIFIsrcClientMac=((?:[0-9a-f]{2}:){5}[0-9a-f]{2})' }
+          - { id: client_host, type: host, pattern: 'UNIFIsrcClientHostname=([a-z]{2,6}-[a-z0-9]{2,12}) ' }
+          - { id: dst_domain, type: domain, pattern: 'UNIFIdstDomain=([a-z0-9.-]{4,253}) ' }
+          - { id: ssh_from, type: address, pattern: ' from ((?:\d{1,3}\.){3}\d{1,3}) port ' }
+          - { id: ssh_for, type: account, pattern: ' for ([a-z]\.[a-z]{2,20}) from ' }
+      - name: data_json
+        meaning: "The decoder's fields as canonical JSON under the tools' own names (win.*, audit.*, EVE's src_ip and alert, Zeek's uid, srcip). See the README per decoder."
+        reveals: "windows_eventchannel, auditd, sshd, sudo, syscheck_*, zeek-*, json and unifi-cef each write different paths; numbers are JSON strings, so compare eventID = '4624'."
+        extract:
+          - { id: srcip, type: address, pattern: '"srcip":"((?:\d{1,3}\.){3}\d{1,3})"' }
+          - { id: dest_ip, type: address, pattern: '"dest_ip":"((?:\d{1,3}\.){3}\d{1,3})"' }
+          - { id: destinationIp, type: address, pattern: '"destinationIp":"((?:\d{1,3}\.){3}\d{1,3})"' }
+          - { id: targetUserName, type: account, pattern: '"targetUserName":"([a-z]\.[a-z]{2,20})"' }
+          - { id: queryName, type: domain, pattern: '"queryName":"([a-z0-9.-]{4,253})"' }
+          - { id: sha256, type: hash, pattern: 'SHA256=([0-9A-Fa-f]{64})' }
+          - { id: community_id, type: community_id, pattern: '"community_id":"(1:[A-Za-z0-9+/]{27}=)"' }
+          - { id: sni, type: domain, pattern: '"sni":"([a-z0-9.-]{4,253})"' }
+      - name: ingested_at
+        meaning: "When the lake took the row in, in UTC; a few seconds after event_timestamp."
+        reveals: "A re-sent buffer writes the same event again with a later ingested_at and nothing else changed."
+      - name: rule_mitre_ids
+        meaning: "The ATT&CK technique ids the rule names, a JSON array (on Trino an array)."
+        reveals: "Match one with rule_mitre_ids like '%\"T1110\"%'; empty ([]) for most rules."
+      - name: rule_mitre_tactics
+        meaning: "The ATT&CK tactics of those techniques, a JSON array."
+        reveals: "A rule's tactic is its author's guess at intent, not a finding."

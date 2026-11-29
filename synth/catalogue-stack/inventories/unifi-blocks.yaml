@@ -1,0 +1,8 @@
+kind: inventory
+id: unifi-blocks
+title: UniFi firewall blocks
+holds: address
+scope: connections the sites' UniFi gateways blocked
+complete: true
+basis: Every site's gateway sends each Blocked by Firewall event to the manager over syslog, so a block the archive does not hold did not happen.
+derived: false

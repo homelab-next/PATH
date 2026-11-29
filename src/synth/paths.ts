@@ -6,3 +6,7 @@ import { join } from "node:path";
 export const SYNTH_CATALOGUE: string = join(import.meta.dir, "..", "..", "synth", "catalogue");
 /** <package>/synth/storylines: the storylines a build places, one YAML manifest each. */
 export const SYNTH_STORYLINES: string = join(import.meta.dir, "..", "..", "synth", "storylines");
+/** <package>/synth/catalogue-stack: the stack layout's root, which a stack build copies in place of the generic one. */
+export const SYNTH_CATALOGUE_STACK: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack");
+/** <package>/synth/storylines-stack: the stack layout's storylines, one YAML manifest each. */
+export const SYNTH_STORYLINES_STACK: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack");

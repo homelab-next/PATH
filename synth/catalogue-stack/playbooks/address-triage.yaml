@@ -1,0 +1,11 @@
+kind: playbook
+id: address-triage
+title: Triage an address
+about: Is the address a host with an agent; if the agent list does not hold it, which device the gateway saw at it; and what the firewall blocked it from.
+inputs:
+  - { name: address, type: address }
+steps:
+  - { id: agent,   pivot: address_to_agent,        from: input.address }
+  - { id: client,  pivot: address_to_unifi_client, from: input.address, when: agent.empty }
+  - { id: blocked, pivot: address_blocked_from,    from: input.address }
+end: [agent, client, blocked]

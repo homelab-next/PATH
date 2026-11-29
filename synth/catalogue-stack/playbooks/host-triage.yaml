@@ -1,0 +1,12 @@
+kind: playbook
+id: host-triage
+title: Triage a host
+about: The host's agent, the programs that ran on it, who logged on to it and which rules fired on it.
+inputs:
+  - { name: host, type: host }
+steps:
+  - { id: agent,     pivot: host_to_agent,     from: input.host }
+  - { id: processes, pivot: host_to_processes, from: input.host }
+  - { id: logons,    pivot: host_to_logons,    from: input.host }
+  - { id: alerts,    pivot: host_to_alerts,    from: input.host }
+end: [agent, processes, logons, alerts]

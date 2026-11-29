@@ -1,0 +1,30 @@
+kind: source
+id: wazuh-agents
+title: Wazuh agent list
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Every host with a Wazuh agent: its id, name, address, MAC, operating system, group, site and status. Every corporate host runs an agent, so it is the complete host inventory."
+answers:
+  - "is this address, host or MAC one of ours"
+  - "which host is this agent id"
+  - "which sensors and agents are not reporting"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Modelled on Wazuh's agent list, which is not a lake table in the owner's stack; it holds the hosts as they stand at the end of the period, with no owner column and no history of earlier names. No JSON columns here (json_extract_scalar on Trino is not needed)."
+tables:
+  - name: wazuh_agents
+    about: "One row per agent; modelled on Wazuh's agent list, not a lake table of the owner's stack."
+    time_column: null
+    columns:
+      - { name: agent_id, type: agent, meaning: "The agent's id; 000 is the manager, sec-mgr01.", reveals: "The archive's agent_id; an event from an id not listed here came from outside the list." }
+      - { name: agent_name, type: host, meaning: "The agent's name, which is the host's name now.", reveals: "A renamed host is listed under its new name only; the archive keeps the old one for earlier days." }
+      - { name: agent_ip, type: address, meaning: "The host's address.", reveals: "An internal address not listed here is not a corporate host: a guest or personal device." }
+      - { name: mac, type: mac, meaning: "The host's MAC address.", reveals: "The hardware's address; a device may present a randomised one on WiFi." }
+      - { name: os_name, meaning: "The operating system (invented names).", reveals: "As the agent reports it." }
+      - { name: os_platform, meaning: "windows or linux.", reveals: "Says which logs to read: Security and Sysmon, or auditd and sshd." }
+      - { name: agent_group, meaning: "The agent's group: workstations, windows-servers, linux-servers, sensors, managers, dmz.", reveals: "A group sets which rules and logs apply." }
+      - { name: site, meaning: "The site the host is at (site-a, site-b, ...).", reveals: "Each site has its own gateway and sensor." }
+      - { name: status, meaning: "active or never_connected.", reveals: "A sensor that never connected means its site's network is unseen by Zeek and Suricata." }

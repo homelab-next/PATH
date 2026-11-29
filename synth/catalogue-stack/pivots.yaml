@@ -1,0 +1,1103 @@
+kind: pivots
+# The pivots of the stack layout's catalogue. A pivot on a free source says weight: 0; one on a costly source states none and takes its
+# source's. Every query on an event table begins its where clause with the window on its table's time column, as the guard requires.
+# JSON is read with json_extract (on Trino: json_extract_scalar); json_each and every table-valued function are refused by the plan check.
+# A CEF extension is cut out of full_log between ' <key>=' and the next space; nullif makes an absent or empty one null.
+pivots:
+  - id: address_to_agent
+    title: "Agent with the address, by the agent list"
+    answers: "which host with a Wazuh agent holds this address"
+    from: address
+    to: agent
+    source: wazuh-agents
+    query: "select agent_id, agent_name, agent_ip, mac, os_name, site, status from wazuh_agents where agent_ip = {value}"
+    weight: 0
+    inventory: wazuh-agents
+    empty_means: proven-negative
+    yields: { agent_name: host, agent_id: agent, mac: mac }
+  - id: address_to_unifi_client
+    title: "UniFi client events of the address"
+    answers: "which device did the gateway see at this address, on which access point"
+    from: address
+    to: mac
+    source: wazuh-archive
+    query: "select nullif(case when instr(full_log, ' UNIFIclientMac=') > 0 then substr(full_log, instr(full_log, ' UNIFIclientMac=') + 16, instr(substr(full_log || ' ', instr(full_log, ' UNIFIclientMac=') + 16), ' ') - 1) end, '') as client_mac, nullif(case when instr(full_log, ' UNIFIclientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIclientHostname=') + 21, instr(substr(full_log || ' ', instr(full_log, ' UNIFIclientHostname=') + 21), ' ') - 1) end, '') as client_host, nullif(case when instr(full_log, ' UNIFIaccessPointName=') > 0 then substr(full_log, instr(full_log, ' UNIFIaccessPointName=') + 22, instr(substr(full_log || ' ', instr(full_log, ' UNIFIaccessPointName=') + 22), ' ') - 1) end, '') as access_point, rule_description, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id in ('100901', '100902', '100903', '100904', '100905') and json_extract(data_json, '$.srcip') = {value} group by client_mac, client_host, access_point, rule_description order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_mac: mac, client_host: host, access_point: access_point }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      client_mac:
+        means: "The client's MAC address as UniFi saw it (UNIFIsrcClientMac or UNIFIclientMac)."
+        reveals: "A locally administered MAC (second digit 2, 6, a or e) may change every day on a randomising device."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+      access_point:
+        means: "The access point the client joined (UNIFIaccessPointName); empty for a wired client."
+        reveals: "Says where in the building a device was; a device roaming between sites is unusual."
+  - id: address_blocked_from
+    title: "Firewall blocks from the address"
+    answers: "what did the UniFi firewall block this address from reaching"
+    from: address
+    to: address
+    source: wazuh-archive
+    query: "select nullif(case when instr(full_log, ' dst=') > 0 then substr(full_log, instr(full_log, ' dst=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dst=') + 5), ' ') - 1) end, '') as dst_ip, nullif(case when instr(full_log, ' dpt=') > 0 then substr(full_log, instr(full_log, ' dpt=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dpt=') + 5), ' ') - 1) end, '') as dst_port, nullif(case when instr(full_log, ' UNIFIdstDomain=') > 0 then substr(full_log, instr(full_log, ' UNIFIdstDomain=') + 16, instr(substr(full_log || ' ', instr(full_log, ' UNIFIdstDomain=') + 16), ' ') - 1) end, '') as dst_domain, nullif(case when instr(full_log, ' UNIFIsrcClientMac=') > 0 then substr(full_log, instr(full_log, ' UNIFIsrcClientMac=') + 19, instr(substr(full_log || ' ', instr(full_log, ' UNIFIsrcClientMac=') + 19), ' ') - 1) end, '') as client_mac, nullif(case when instr(full_log, ' UNIFIsrcClientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIsrcClientHostname=') + 24, instr(substr(full_log || ' ', instr(full_log, ' UNIFIsrcClientHostname=') + 24), ' ') - 1) end, '') as client_host, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as blocks from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id = '100900' and json_extract(data_json, '$.srcip') = {value} group by dst_ip, dst_port, dst_domain, client_mac, client_host order by first_seen limit 500"
+    needs_window: true
+    inventory: unifi-blocks
+    empty_means: proven-negative
+    yields: { dst_ip: address, dst_domain: domain, client_mac: mac, client_host: host }
+    times: { first: first_seen, last: last_seen, count: blocks }
+    columns:
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      dst_port:
+        means: "The destination port."
+        reveals: "A service on an unusual port, or many ports on one host, is a scan or a tunnel."
+      dst_domain:
+        means: "The destination's domain UniFi saw (UNIFIdstDomain in the CEF line)."
+        reveals: "Present when the gateway saw the name; a blocked domain is a policy hit, not proof of intent."
+      client_mac:
+        means: "The client's MAC address as UniFi saw it (UNIFIsrcClientMac or UNIFIclientMac)."
+        reveals: "A locally administered MAC (second digit 2, 6, a or e) may change every day on a randomising device."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+  - id: address_blocked_to
+    title: "Firewall blocks towards the address"
+    answers: "who did the UniFi firewall stop from reaching this address"
+    from: address
+    to: address
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.srcip') as src_ip, nullif(case when instr(full_log, ' UNIFIsrcClientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIsrcClientHostname=') + 24, instr(substr(full_log || ' ', instr(full_log, ' UNIFIsrcClientHostname=') + 24), ' ') - 1) end, '') as client_host, nullif(case when instr(full_log, ' dpt=') > 0 then substr(full_log, instr(full_log, ' dpt=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dpt=') + 5), ' ') - 1) end, '') as dst_port, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as blocks from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id = '100900' and full_log like '% dst=' || {value} || ' %' group by src_ip, client_host, dst_port order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address, client_host: host }
+    times: { first: first_seen, last: last_seen, count: blocks }
+    columns:
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+      dst_port:
+        means: "The destination port."
+        reveals: "A service on an unusual port, or many ports on one host, is a scan or a tunnel."
+  - id: address_conns_out
+    title: "Connections from the address, by OCSF network activity"
+    answers: "where did this address connect to, and how much did it send"
+    from: address
+    to: address
+    source: ocsf
+    query: "select dst_endpoint_ip, dst_endpoint_port, connection_info_protocol_name, metadata_product_name, json_extract(unmapped_json, '$.community_id') as community_id, sum(traffic_bytes_out) as bytes_out, sum(traffic_bytes_in) as bytes_in, min(time) as first_seen, max(time) as last_seen, count(*) as flows from ocsf_network_activity where time >= {window.from} and time < {window.to} and src_endpoint_ip = {value} group by dst_endpoint_ip, dst_endpoint_port, connection_info_protocol_name, metadata_product_name, community_id order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_endpoint_ip: address, community_id: community_id }
+    times: { first: first_seen, last: last_seen, count: flows }
+    columns:
+      community_id:
+        means: "The Community ID of the connection (Community ID v1 of the 5-tuple)."
+        reveals: "The same value in Zeek and Suricata rows is the same connection; follow it with community_id_to_flows."
+      bytes_out:
+        means: "Bytes sent by the source over the flows in the row."
+        reveals: "A large upload to an outside address is the shape of exfiltration, or of a backup."
+      bytes_in:
+        means: "Bytes received by the source over the flows in the row."
+        reveals: "A small request and a large answer is a download."
+  - id: address_conns_in
+    title: "Connections to the address, by OCSF network activity"
+    answers: "who connected to this address, and how much did they send"
+    from: address
+    to: address
+    source: ocsf
+    query: "select src_endpoint_ip, dst_endpoint_port, connection_info_protocol_name, metadata_product_name, json_extract(unmapped_json, '$.community_id') as community_id, sum(traffic_bytes_out) as bytes_out, sum(traffic_bytes_in) as bytes_in, min(time) as first_seen, max(time) as last_seen, count(*) as flows from ocsf_network_activity where time >= {window.from} and time < {window.to} and dst_endpoint_ip = {value} group by src_endpoint_ip, dst_endpoint_port, connection_info_protocol_name, metadata_product_name, community_id order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_endpoint_ip: address, community_id: community_id }
+    times: { first: first_seen, last: last_seen, count: flows }
+    columns:
+      community_id:
+        means: "The Community ID of the connection (Community ID v1 of the 5-tuple)."
+        reveals: "The same value in Zeek and Suricata rows is the same connection; follow it with community_id_to_flows."
+      bytes_out:
+        means: "Bytes sent by the source over the flows in the row."
+        reveals: "A large upload to an outside address is the shape of exfiltration, or of a backup."
+      bytes_in:
+        means: "Bytes received by the source over the flows in the row."
+        reveals: "A small request and a large answer is a download."
+  - id: address_to_dns_queries
+    title: "Names the address looked up, by Zeek"
+    answers: "which names did this address look up"
+    from: address
+    to: domain
+    source: ocsf
+    query: "select query_hostname, query_type, connection_uid, dst_endpoint_ip, min(time) as first_seen, max(time) as last_seen, count(*) as queries from ocsf_dns_activity where time >= {window.from} and time < {window.to} and src_endpoint_ip = {value} group by query_hostname, query_type, connection_uid, dst_endpoint_ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { query_hostname: domain, connection_uid: zeek_uid }
+    times: { first: first_seen, last: last_seen, count: queries }
+  - id: address_to_suricata_alerts
+    title: "Suricata alerts on the address, by the alert index"
+    answers: "which Suricata signatures fired on traffic to or from this address"
+    from: address
+    to: signature
+    source: wazuh-alerts
+    query: "select json_extract(data_json, '$.alert.signature') as signature, json_extract(data_json, '$.alert.signature_id') as signature_id, json_extract(data_json, '$.alert.category') as category, json_extract(data_json, '$.alert.severity') as severity, case when json_extract(data_json, '$.src_ip') = {value} then json_extract(data_json, '$.dest_ip') else json_extract(data_json, '$.src_ip') end as peer_ip, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and rule_id = '100610' and {value} in (json_extract(data_json, '$.src_ip'), json_extract(data_json, '$.dest_ip')) group by signature, signature_id, category, severity, peer_ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { signature: signature, peer_ip: address }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      signature:
+        means: "The Suricata signature text (alert.signature)."
+        reveals: "Signatures here start with SYNTH; a signature on one host only is rarer than one on many."
+      signature_id:
+        means: "The Suricata signature id (alert.signature_id)."
+        reveals: "The same id across hosts is the same detection."
+      category:
+        means: "The signature's classtype text (alert.category)."
+        reveals: "Says what kind of traffic the signature describes, not that it succeeded."
+      severity:
+        means: "Suricata's severity (alert.severity): 1 high, 2 medium, 3 low."
+        reveals: "Wazuh's rule level follows it: 12, 9 and 6."
+      peer_ip:
+        means: "The other end of the alerted connection."
+        reveals: "An outside peer of an internal address is the next address to look up."
+  - id: address_to_honeypot
+    title: "Honeypot hits from the address"
+    answers: "did this address hit the honeypot, with what"
+    from: address
+    to: signature
+    source: honeypot
+    query: "select event_type, dest_port, alert_signature, http_url, cred_username, cred_password, min(event_time) as first_seen, max(event_time) as last_seen, count(*) as events from honeypot_events where event_time >= {window.from} and event_time < {window.to} and src_ip = {value} group by event_type, dest_port, alert_signature, http_url, cred_username, cred_password order by first_seen limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { alert_signature: signature }
+    times: { first: first_seen, last: last_seen, count: events }
+  - id: address_to_waf_events
+    title: "WAF attack events from the address"
+    answers: "did the WAF see attacks from this address, and how many requests it denied"
+    from: address
+    to: waf_event
+    source: safeline
+    query: "select id, host, dst_port, deny_count, pass_count, finished, country, start_at, end_at, event_time from safeline_attack_events where event_time >= {window.from} and event_time < {window.to} and ip = {value} order by event_time limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { id: waf_event, host: domain }
+    times: { at: event_time }
+  - id: address_to_waf_requests
+    title: "WAF requests from the address"
+    answers: "which requests did this address send through the WAF, and what was done with each"
+    from: address
+    to: url
+    source: safeline
+    query: "select event_id, 'https://' || host || uri as url, method, rule_id, attack_type, risk_level, action, payload, event_time from waf_requests where event_time >= {window.from} and event_time < {window.to} and client_ip = {value} order by event_time limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { event_id: waf_event, url: url }
+    times: { at: event_time }
+    columns:
+      url:
+        means: "The request's URL, rebuilt from its host and path with the https scheme."
+        reveals: "The scheme is assumed; the host and path are as the log wrote them."
+  - id: address_to_web_requests
+    title: "Web requests from the address, by OCSF HTTP activity"
+    answers: "what did this address ask the web front for, and what did it answer"
+    from: address
+    to: url
+    source: ocsf
+    query: "select http_request_host, 'https://' || http_request_host || http_request_uri as url, http_request_method, http_response_code, http_request_user_agent, min(time) as first_seen, max(time) as last_seen, count(*) as requests from ocsf_http_activity where time >= {window.from} and time < {window.to} and src_endpoint_ip = {value} group by http_request_host, url, http_request_method, http_response_code, http_request_user_agent order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { url: url, http_request_host: domain }
+    times: { first: first_seen, last: last_seen, count: requests }
+    columns:
+      url:
+        means: "The request's URL, rebuilt from its host and path with the https scheme."
+        reveals: "The scheme is assumed; the host and path are as the log wrote them."
+  - id: address_to_ssh_logins
+    title: "SSH and PAM sign-ins from the address, by OCSF authentication"
+    answers: "which accounts signed in from this address, where, and did they succeed"
+    from: address
+    to: account
+    source: ocsf
+    query: "select user_name, agent_name, status, auth_protocol, source_decoder, min(time) as first_seen, max(time) as last_seen, count(*) as attempts from ocsf_authentication where time >= {window.from} and time < {window.to} and src_endpoint_ip = {value} group by user_name, agent_name, status, auth_protocol, source_decoder order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { user_name: account, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: attempts }
+  - id: address_to_windows_logons
+    title: "Windows logons from the address"
+    answers: "which accounts logged on to Windows hosts from this address"
+    from: address
+    to: account
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.win.eventdata.targetUserName') as target_user, json_extract(data_json, '$.win.system.eventID') as event_id, json_extract(data_json, '$.win.eventdata.logonType') as logon_type, agent_name, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as logons from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') in ('4624', '4625') and json_extract(data_json, '$.win.eventdata.ipAddress') = {value} group by target_user, event_id, logon_type, agent_name order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { target_user: account, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: logons }
+    columns:
+      target_user:
+        means: "The account that logged on or failed to (win.eventdata.targetUserName)."
+        reveals: "A machine account ends in $; a person's account on many hosts in a short time is lateral movement or an administrator."
+      event_id:
+        means: "The Windows event id (win.system.eventID): 4624 logon, 4625 failed logon."
+        reveals: "A run of 4625 before a 4624 is a guessed password that worked."
+      logon_type:
+        means: "Windows logon type (win.eventdata.logonType): 2 interactive, 3 network, 10 remote interactive."
+        reveals: "Type 3 from a workstation to many hosts is lateral movement; type 10 is a remote desktop session."
+  - id: address_to_vulns
+    title: "Vulnerability findings on the address"
+    answers: "which vulnerabilities did the scanner find at this address"
+    from: address
+    to: cve
+    source: ocsf
+    query: "select vuln_cve, vuln_severity, vuln_cvss, affected_package, affected_package_version, resource_name, resource_port, min(time) as first_seen, max(time) as last_seen, count(*) as findings from ocsf_vulnerability_finding where time >= {window.from} and time < {window.to} and resource_ip = {value} group by vuln_cve, vuln_severity, vuln_cvss, affected_package, affected_package_version, resource_name, resource_port order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { vuln_cve: cve, resource_name: host }
+    times: { first: first_seen, last: last_seen, count: findings }
+  - id: address_to_alerts
+    title: "Alerts of the agent at the address"
+    answers: "which rules, naming which ATT&CK techniques, fired on the agent at this address"
+    from: address
+    to: technique
+    source: wazuh-alerts
+    query: "select rule_id, rule_level, rule_description, json_extract(rule_mitre_id, '$[0]') as technique, agent_name, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and agent_ip = {value} group by rule_id, rule_level, rule_description, technique, agent_name order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { rule_id: rule, technique: technique, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      technique:
+        means: "The first ATT&CK technique the rule names (rule_mitre_id, a JSON array)."
+        reveals: "A rule's technique is its author's guess at intent, not a finding."
+  - id: host_to_agent
+    title: "The host's entry in the agent list"
+    answers: "does this host run an agent, and what is it"
+    from: host
+    to: agent
+    source: wazuh-agents
+    query: "select agent_id, agent_name, agent_ip, mac, os_name, os_platform, agent_group, site, status from wazuh_agents where agent_name = {value}"
+    weight: 0
+    inventory: wazuh-agents
+    empty_means: proven-negative
+    yields: { agent_name: host, agent_id: agent, agent_ip: address, mac: mac }
+  - id: host_to_processes
+    title: "Programs that ran on the host, by Sysmon"
+    answers: "what ran on this host, as whom"
+    from: host
+    to: hash
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.win.eventdata.image') as image, lower(substr(json_extract(data_json, '$.win.eventdata.hashes'), instr(json_extract(data_json, '$.win.eventdata.hashes'), 'SHA256=') + 7, 64)) as sha256, substr(json_extract(data_json, '$.win.eventdata.user'), 6) as user, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and agent_name = {value} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '1' group by image, sha256, user, process_guid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { sha256: hash, user: account, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      sha256:
+        means: "The SHA-256 of the program, read from Sysmon's hashes (SHA256=...) and lower-cased."
+        reveals: "Sysmon writes it in upper case; compare in lower case. The same program has the same hash on every host."
+      user:
+        means: "The account the process ran as, without the CORP\\ domain Sysmon writes before it."
+        reveals: "A person's account running a server tool, or a service account on a workstation, is out of place."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+  - id: host_to_logons
+    title: "Windows logons on the host"
+    answers: "who logged on to this host, how and from where"
+    from: host
+    to: account
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.win.eventdata.targetUserName') as target_user, json_extract(data_json, '$.win.system.eventID') as event_id, json_extract(data_json, '$.win.eventdata.logonType') as logon_type, json_extract(data_json, '$.win.eventdata.ipAddress') as ip, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as logons from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and agent_name = {value} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') in ('4624', '4625') group by target_user, event_id, logon_type, ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { target_user: account, ip: address }
+    times: { first: first_seen, last: last_seen, count: logons }
+    columns:
+      target_user:
+        means: "The account that logged on or failed to (win.eventdata.targetUserName)."
+        reveals: "A machine account ends in $; a person's account on many hosts in a short time is lateral movement or an administrator."
+      event_id:
+        means: "The Windows event id (win.system.eventID): 4624 logon, 4625 failed logon."
+        reveals: "A run of 4625 before a 4624 is a guessed password that worked."
+      logon_type:
+        means: "Windows logon type (win.eventdata.logonType): 2 interactive, 3 network, 10 remote interactive."
+        reveals: "Type 3 from a workstation to many hosts is lateral movement; type 10 is a remote desktop session."
+      ip:
+        means: "The address the logon came from (win.eventdata.ipAddress); 127.0.0.1 for a local logon."
+        reveals: "An outside or unexpected internal address is the place to look next."
+  - id: host_to_sysmon_network
+    title: "Network connections the host's programs made, by Sysmon"
+    answers: "which program on this host connected where"
+    from: host
+    to: address
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.win.eventdata.image') as image, json_extract(data_json, '$.win.eventdata.destinationIp') as dst_ip, json_extract(data_json, '$.win.eventdata.destinationPort') as dst_port, json_extract(data_json, '$.win.eventdata.destinationHostname') as dst_hostname, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and agent_name = {value} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '3' group by image, dst_ip, dst_port, dst_hostname, process_guid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_ip: address, dst_hostname: domain, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      dst_port:
+        means: "The destination port."
+        reveals: "A service on an unusual port, or many ports on one host, is a scan or a tunnel."
+      dst_hostname:
+        means: "The destination's name as Sysmon resolved it (win.eventdata.destinationHostname)."
+        reveals: "Often empty or a CDN name; the address is the firmer key."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+  - id: host_to_sysmon_dns
+    title: "Names the host's programs looked up, by Sysmon"
+    answers: "which program on this host looked up which name"
+    from: host
+    to: domain
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.win.eventdata.queryName') as query_name, json_extract(data_json, '$.win.eventdata.queryResults') as query_results, json_extract(data_json, '$.win.eventdata.image') as image, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as queries from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and agent_name = {value} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '22' group by query_name, query_results, image, process_guid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { query_name: domain, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: queries }
+    columns:
+      query_name:
+        means: "The name looked up (Sysmon win.eventdata.queryName)."
+        reveals: "Ties a DNS name to the process that asked for it, which the network log cannot."
+      query_results:
+        means: "What the lookup returned (win.eventdata.queryResults), addresses separated by semicolons."
+        reveals: "The address the process then connected to is usually one of these."
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+  - id: host_to_linux_commands
+    title: "Commands auditd saw run on the host"
+    answers: "what was run on this Linux host, by which uid, and which rule it raised"
+    from: host
+    to: rule
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.audit.exe') as exe, json_extract(data_json, '$.audit.command') as command, json_extract(data_json, '$.audit.cwd') as cwd, json_extract(data_json, '$.audit.uid') as uid, rule_id, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and agent_name = {value} and decoder_name = 'auditd' and json_extract(data_json, '$.audit.syscall') = '59' group by exe, command, cwd, uid, rule_id order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { rule_id: rule }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      exe:
+        means: "The program auditd saw run (audit.exe)."
+        reveals: "A program run from /tmp or a home folder is out of place on a server."
+      command:
+        means: "The command auditd recorded (audit.command), or sudo's COMMAND."
+        reveals: "Arguments are in the archive's audit.execve.a0, a1 and so on."
+      cwd:
+        means: "The working folder of the command (audit.cwd)."
+        reveals: "/tmp or a hidden folder is a place malware runs from."
+      uid:
+        means: "The numeric user id the command ran as (audit.uid)."
+        reveals: "auditd names ids, not accounts: a uid is 1000 + the account's place in the company's list; sudo names the account."
+  - id: host_to_file_changes
+    title: "File changes on the host, by OCSF file activity"
+    answers: "which watched files changed on this host, and their hashes"
+    from: host
+    to: hash
+    source: ocsf
+    query: "select file_path, file_type, actor_process_name, source_decoder, file_hash_sha256, min(time) as first_seen, max(time) as last_seen, count(*) as changes from ocsf_file_activity where time >= {window.from} and time < {window.to} and agent_name = {value} group by file_path, file_type, actor_process_name, source_decoder, file_hash_sha256 order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { file_hash_sha256: hash }
+    times: { first: first_seen, last: last_seen, count: changes }
+  - id: host_to_vulns
+    title: "Vulnerability findings on the host"
+    answers: "which vulnerabilities did the scanner find on this host"
+    from: host
+    to: cve
+    source: ocsf
+    query: "select vuln_cve, vuln_severity, vuln_cvss, affected_package, affected_package_version, resource_ip, resource_port, min(time) as first_seen, max(time) as last_seen, count(*) as findings from ocsf_vulnerability_finding where time >= {window.from} and time < {window.to} and resource_name = {value} group by vuln_cve, vuln_severity, vuln_cvss, affected_package, affected_package_version, resource_ip, resource_port order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { vuln_cve: cve, resource_ip: address }
+    times: { first: first_seen, last: last_seen, count: findings }
+  - id: host_to_alerts
+    title: "Alerts of the host's agent"
+    answers: "which rules fired on this host"
+    from: host
+    to: rule
+    source: wazuh-alerts
+    query: "select rule_id, rule_level, rule_description, json_extract(rule_mitre_id, '$[0]') as technique, decoder_name, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and agent_name = {value} group by rule_id, rule_level, rule_description, technique, decoder_name order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { rule_id: rule, technique: technique }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      technique:
+        means: "The first ATT&CK technique the rule names (rule_mitre_id, a JSON array)."
+        reveals: "A rule's technique is its author's guess at intent, not a finding."
+  - id: host_to_firewall_blocks
+    title: "Firewall blocks of the host, by its UniFi hostname"
+    answers: "what did the UniFi firewall stop this host from reaching"
+    from: host
+    to: address
+    source: wazuh-archive
+    query: "select nullif(case when instr(full_log, ' dst=') > 0 then substr(full_log, instr(full_log, ' dst=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dst=') + 5), ' ') - 1) end, '') as dst_ip, nullif(case when instr(full_log, ' dpt=') > 0 then substr(full_log, instr(full_log, ' dpt=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dpt=') + 5), ' ') - 1) end, '') as dst_port, nullif(case when instr(full_log, ' UNIFIdstDomain=') > 0 then substr(full_log, instr(full_log, ' UNIFIdstDomain=') + 16, instr(substr(full_log || ' ', instr(full_log, ' UNIFIdstDomain=') + 16), ' ') - 1) end, '') as dst_domain, nullif(case when instr(full_log, ' UNIFIsrcClientMac=') > 0 then substr(full_log, instr(full_log, ' UNIFIsrcClientMac=') + 19, instr(substr(full_log || ' ', instr(full_log, ' UNIFIsrcClientMac=') + 19), ' ') - 1) end, '') as client_mac, json_extract(data_json, '$.srcip') as src_ip, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as blocks from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id = '100900' and full_log like '% UNIFIsrcClientHostname=' || {value} || ' %' group by dst_ip, dst_port, dst_domain, client_mac, src_ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_ip: address, dst_domain: domain, client_mac: mac }
+    times: { first: first_seen, last: last_seen, count: blocks }
+    columns:
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      dst_port:
+        means: "The destination port."
+        reveals: "A service on an unusual port, or many ports on one host, is a scan or a tunnel."
+      dst_domain:
+        means: "The destination's domain UniFi saw (UNIFIdstDomain in the CEF line)."
+        reveals: "Present when the gateway saw the name; a blocked domain is a policy hit, not proof of intent."
+      client_mac:
+        means: "The client's MAC address as UniFi saw it (UNIFIsrcClientMac or UNIFIclientMac)."
+        reveals: "A locally administered MAC (second digit 2, 6, a or e) may change every day on a randomising device."
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+  - id: account_to_windows_logons
+    title: "Windows logons of the account"
+    answers: "where did this account log on to Windows, how and from where"
+    from: account
+    to: host
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.system.eventID') as event_id, json_extract(data_json, '$.win.eventdata.logonType') as logon_type, json_extract(data_json, '$.win.eventdata.ipAddress') as ip, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as logons from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') in ('4624', '4625') and json_extract(data_json, '$.win.eventdata.targetUserName') = {value} group by agent_name, event_id, logon_type, ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host, ip: address }
+    times: { first: first_seen, last: last_seen, count: logons }
+    columns:
+      event_id:
+        means: "The Windows event id (win.system.eventID): 4624 logon, 4625 failed logon."
+        reveals: "A run of 4625 before a 4624 is a guessed password that worked."
+      logon_type:
+        means: "Windows logon type (win.eventdata.logonType): 2 interactive, 3 network, 10 remote interactive."
+        reveals: "Type 3 from a workstation to many hosts is lateral movement; type 10 is a remote desktop session."
+      ip:
+        means: "The address the logon came from (win.eventdata.ipAddress); 127.0.0.1 for a local logon."
+        reveals: "An outside or unexpected internal address is the place to look next."
+  - id: account_to_ssh_logins
+    title: "SSH sign-ins of the account, by OCSF authentication"
+    answers: "where did this account sign in over SSH, from where, and did it succeed"
+    from: account
+    to: address
+    source: ocsf
+    query: "select src_endpoint_ip, agent_name, status, auth_protocol, min(time) as first_seen, max(time) as last_seen, count(*) as attempts from ocsf_authentication where time >= {window.from} and time < {window.to} and user_name = {value} and source_decoder = 'sshd' group by src_endpoint_ip, agent_name, status, auth_protocol order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_endpoint_ip: address, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: attempts }
+  - id: account_to_processes
+    title: "Programs the account ran, by Sysmon"
+    answers: "what did this account run on Windows hosts, and where"
+    from: account
+    to: hash
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.image') as image, lower(substr(json_extract(data_json, '$.win.eventdata.hashes'), instr(json_extract(data_json, '$.win.eventdata.hashes'), 'SHA256=') + 7, 64)) as sha256, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '1' and json_extract(data_json, '$.win.eventdata.user') = 'CORP\\' || {value} group by agent_name, image, sha256, process_guid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { sha256: hash, agent_name: host, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      sha256:
+        means: "The SHA-256 of the program, read from Sysmon's hashes (SHA256=...) and lower-cased."
+        reveals: "Sysmon writes it in upper case; compare in lower case. The same program has the same hash on every host."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+  - id: account_to_group_changes
+    title: "Group memberships the account granted"
+    answers: "which members did this account add to which groups, on which host"
+    from: account
+    to: host
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.targetUserName') as group_name, json_extract(data_json, '$.win.eventdata.memberName') as member_name, json_extract(data_json, '$.win.eventdata.memberSid') as member_sid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as changes from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '4732' and json_extract(data_json, '$.win.eventdata.subjectUserName') = {value} group by agent_name, group_name, member_name, member_sid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host }
+    times: { first: first_seen, last: last_seen, count: changes }
+    columns:
+      group_name:
+        means: "The group a member was added to (win.eventdata.targetUserName of event 4732)."
+        reveals: "A share or administrators group gained by a person outside IT is worth a question."
+      member_name:
+        means: "The member added (win.eventdata.memberName), as a directory name CN=<display name>,..."
+        reveals: "Windows names the member by display name and SID, not by account; find the account from the SID or the person's name."
+      member_sid:
+        means: "The member's SID (win.eventdata.memberSid)."
+        reveals: "Unique to the account; the same SID in a logon's targetUserSid is the same person."
+  - id: account_to_linux_commands
+    title: "Commands the account ran with sudo"
+    answers: "what did this account run with sudo, as whom, on which Linux host"
+    from: account
+    to: host
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.command') as command, json_extract(data_json, '$.dstuser') as run_as, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'sudo' and json_extract(data_json, '$.srcuser') = {value} group by agent_name, command, run_as order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      command:
+        means: "The command auditd recorded (audit.command), or sudo's COMMAND."
+        reveals: "Arguments are in the archive's audit.execve.a0, a1 and so on."
+      run_as:
+        means: "The account sudo ran the command as (dstuser)."
+        reveals: "root is the usual target; another account is unusual."
+  - id: hash_to_processes
+    title: "Hosts that ran the binary, by Sysmon"
+    answers: "which hosts ran this binary, as whom"
+    from: hash
+    to: host
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.image') as image, substr(json_extract(data_json, '$.win.eventdata.user'), 6) as user, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '1' and lower(json_extract(data_json, '$.win.eventdata.hashes')) like '%sha256=' || lower({value}) || '%' group by agent_name, image, user, process_guid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host, user: account, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      user:
+        means: "The account the process ran as, without the CORP\\ domain Sysmon writes before it."
+        reveals: "A person's account running a server tool, or a service account on a workstation, is out of place."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+  - id: hash_to_file_events
+    title: "Hosts where a file with the hash changed, by OCSF file activity"
+    answers: "on which hosts did a file with this hash appear or change"
+    from: hash
+    to: host
+    source: ocsf
+    query: "select agent_name, file_path, source_decoder, min(time) as first_seen, max(time) as last_seen, count(*) as changes from ocsf_file_activity where time >= {window.from} and time < {window.to} and file_hash_sha256 = lower({value}) group by agent_name, file_path, source_decoder order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host }
+    times: { first: first_seen, last: last_seen, count: changes }
+  - id: domain_to_dns_clients
+    title: "Clients that looked the name up, by Zeek"
+    answers: "which addresses looked up this name"
+    from: domain
+    to: address
+    source: ocsf
+    query: "select src_endpoint_ip, query_type, connection_uid, min(time) as first_seen, max(time) as last_seen, count(*) as queries from ocsf_dns_activity where time >= {window.from} and time < {window.to} and query_hostname = {value} group by src_endpoint_ip, query_type, connection_uid order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_endpoint_ip: address, connection_uid: zeek_uid }
+    times: { first: first_seen, last: last_seen, count: queries }
+  - id: domain_to_sysmon_dns
+    title: "Programs that looked the name up, by Sysmon"
+    answers: "which program on which host looked up this name"
+    from: domain
+    to: host
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.image') as image, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, json_extract(data_json, '$.win.eventdata.queryResults') as query_results, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as queries from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '22' and json_extract(data_json, '$.win.eventdata.queryName') = {value} group by agent_name, image, process_guid, query_results order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host, process_guid: process_guid }
+    times: { first: first_seen, last: last_seen, count: queries }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+      query_results:
+        means: "What the lookup returned (win.eventdata.queryResults), addresses separated by semicolons."
+        reveals: "The address the process then connected to is usually one of these."
+  - id: domain_to_tls_sessions
+    title: "TLS sessions to the name, by Suricata"
+    answers: "which addresses opened TLS sessions naming this server"
+    from: domain
+    to: community_id
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.src_ip') as src_ip, json_extract(data_json, '$.dest_ip') as dest_ip, json_extract(data_json, '$.tls.ja3.hash') as ja3, json_extract(data_json, '$.community_id') as community_id, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as sessions from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'json' and json_extract(data_json, '$.event_type') = 'tls' and json_extract(data_json, '$.tls.sni') = {value} group by src_ip, dest_ip, ja3, community_id order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address, dest_ip: address, community_id: community_id }
+    times: { first: first_seen, last: last_seen, count: sessions }
+    columns:
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+      dest_ip:
+        means: "The destination address of the Suricata event."
+        reveals: "The server side of the connection."
+      ja3:
+        means: "The client's JA3 hash (tls.ja3.hash)."
+        reveals: "Names the TLS client software; the same JA3 to many names is one program."
+      community_id:
+        means: "The Community ID of the connection (Community ID v1 of the 5-tuple)."
+        reveals: "The same value in Zeek and Suricata rows is the same connection; follow it with community_id_to_flows."
+  - id: domain_to_web_requests
+    title: "Web requests for the name, by OCSF HTTP activity"
+    answers: "who asked the web front for this site, and what for"
+    from: domain
+    to: address
+    source: ocsf
+    query: "select src_endpoint_ip, 'https://' || http_request_host || http_request_uri as url, http_request_method, http_response_code, min(time) as first_seen, max(time) as last_seen, count(*) as requests from ocsf_http_activity where time >= {window.from} and time < {window.to} and http_request_host = {value} group by src_endpoint_ip, url, http_request_method, http_response_code order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_endpoint_ip: address, url: url }
+    times: { first: first_seen, last: last_seen, count: requests }
+    columns:
+      url:
+        means: "The request's URL, rebuilt from its host and path with the https scheme."
+        reveals: "The scheme is assumed; the host and path are as the log wrote them."
+  - id: domain_to_waf_events
+    title: "WAF attack events on the site"
+    answers: "which addresses attacked this site through the WAF"
+    from: domain
+    to: address
+    source: safeline
+    query: "select ip, id, dst_port, deny_count, pass_count, country, event_time from safeline_attack_events where event_time >= {window.from} and event_time < {window.to} and host = {value} order by event_time limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { ip: address, id: waf_event }
+    times: { at: event_time }
+  - id: domain_to_firewall_blocks
+    title: "Firewall blocks towards the name"
+    answers: "which hosts did the UniFi firewall stop from reaching this domain"
+    from: domain
+    to: address
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.srcip') as src_ip, nullif(case when instr(full_log, ' dst=') > 0 then substr(full_log, instr(full_log, ' dst=') + 5, instr(substr(full_log || ' ', instr(full_log, ' dst=') + 5), ' ') - 1) end, '') as dst_ip, nullif(case when instr(full_log, ' UNIFIsrcClientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIsrcClientHostname=') + 24, instr(substr(full_log || ' ', instr(full_log, ' UNIFIsrcClientHostname=') + 24), ' ') - 1) end, '') as client_host, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as blocks from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id = '100900' and full_log like '% UNIFIdstDomain=' || {value} || ' %' group by src_ip, dst_ip, client_host order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address, client_host: host }
+    times: { first: first_seen, last: last_seen, count: blocks }
+    columns:
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+  - id: mac_to_agent
+    title: "Agent with the MAC, by the agent list"
+    answers: "which host with an agent has this MAC address"
+    from: mac
+    to: agent
+    source: wazuh-agents
+    query: "select agent_id, agent_name, agent_ip, os_name, site, status from wazuh_agents where mac = {value}"
+    weight: 0
+    inventory: wazuh-agents
+    empty_means: proven-negative
+    yields: { agent_name: host, agent_ip: address, agent_id: agent }
+  - id: mac_to_unifi_clients
+    title: "UniFi client events of the MAC"
+    answers: "which access point and address did this device have, by the gateway"
+    from: mac
+    to: access_point
+    source: wazuh-archive
+    query: "select json_extract(data_json, '$.srcip') as client_ip, nullif(case when instr(full_log, ' UNIFIclientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIclientHostname=') + 21, instr(substr(full_log || ' ', instr(full_log, ' UNIFIclientHostname=') + 21), ' ') - 1) end, '') as client_host, nullif(case when instr(full_log, ' UNIFIaccessPointName=') > 0 then substr(full_log, instr(full_log, ' UNIFIaccessPointName=') + 22, instr(substr(full_log || ' ', instr(full_log, ' UNIFIaccessPointName=') + 22), ' ') - 1) end, '') as access_point, rule_description, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id in ('100901', '100902', '100903', '100904', '100905') and full_log like '% UNIFIclientMac=' || {value} || ' %' group by client_ip, client_host, access_point, rule_description order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_ip: address, client_host: host, access_point: access_point }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      client_ip:
+        means: "The client's address as UniFi saw it (data_json srcip, UNIFIclientIp in the CEF line)."
+        reveals: "A lease: the same address may belong to another device on another day."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+      access_point:
+        means: "The access point the client joined (UNIFIaccessPointName); empty for a wired client."
+        reveals: "Says where in the building a device was; a device roaming between sites is unusual."
+  - id: access_point_to_clients
+    title: "Clients of the access point"
+    answers: "which devices joined this access point"
+    from: access_point
+    to: mac
+    source: wazuh-archive
+    query: "select nullif(case when instr(full_log, ' UNIFIclientMac=') > 0 then substr(full_log, instr(full_log, ' UNIFIclientMac=') + 16, instr(substr(full_log || ' ', instr(full_log, ' UNIFIclientMac=') + 16), ' ') - 1) end, '') as client_mac, json_extract(data_json, '$.srcip') as client_ip, nullif(case when instr(full_log, ' UNIFIclientHostname=') > 0 then substr(full_log, instr(full_log, ' UNIFIclientHostname=') + 21, instr(substr(full_log || ' ', instr(full_log, ' UNIFIclientHostname=') + 21), ' ') - 1) end, '') as client_host, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'unifi-cef' and rule_id in ('100901', '100902', '100903', '100904', '100905') and full_log like '% UNIFIaccessPointName=' || {value} || ' %' group by client_mac, client_ip, client_host order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { client_mac: mac, client_ip: address }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      client_mac:
+        means: "The client's MAC address as UniFi saw it (UNIFIsrcClientMac or UNIFIclientMac)."
+        reveals: "A locally administered MAC (second digit 2, 6, a or e) may change every day on a randomising device."
+      client_ip:
+        means: "The client's address as UniFi saw it (data_json srcip, UNIFIclientIp in the CEF line)."
+        reveals: "A lease: the same address may belong to another device on another day."
+      client_host:
+        means: "The client's hostname as UniFi knows it (UNIFIsrcClientHostname or UNIFIclientHostname)."
+        reveals: "What the device calls itself, not a checked name; empty for an outside source."
+  - id: community_id_to_flows
+    title: "Zeek and Suricata rows of the connection"
+    answers: "what did each sensor log write about this connection"
+    from: community_id
+    to: zeek_uid
+    source: wazuh-archive
+    query: "select event_timestamp, decoder_name, agent_name, json_extract(data_json, '$.uid') as zeek_uid, json_extract(data_json, '$.flow_id') as flow_id, json_extract(data_json, '$.event_type') as event_type, coalesce(json_extract(data_json, '$.srcip'), json_extract(data_json, '$.src_ip')) as src_ip, coalesce(json_extract(data_json, '$.dstip'), json_extract(data_json, '$.dest_ip')) as dst_ip, json_extract(data_json, '$.conn_state') as conn_state from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name in ('zeek-conn', 'json') and json_extract(data_json, '$.community_id') = {value} order by event_timestamp limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { zeek_uid: zeek_uid, src_ip: address, dst_ip: address }
+    times: { at: event_timestamp }
+    columns:
+      zeek_uid:
+        means: "Zeek's connection uid (C followed by 17 characters)."
+        reveals: "Joins a Zeek conn row to its dns row; Suricata rows have none."
+      flow_id:
+        means: "Suricata's flow id; empty for a Zeek row."
+        reveals: "Unique per sensor, not across sensors."
+      event_type:
+        means: "Suricata's event type (flow, dns, tls, http, alert); empty for a Zeek row."
+        reveals: "Several rows of one Community ID are the same connection seen by each logger."
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      conn_state:
+        means: "Zeek's connection state (conn_state): SF normal, REJ rejected, S0 no answer."
+        reveals: "A run of REJ or S0 to one address is a blocked or dead beacon."
+  - id: zeek_uid_to_dns
+    title: "The DNS query of the Zeek connection"
+    answers: "which name did this Zeek connection look up"
+    from: zeek_uid
+    to: domain
+    source: ocsf
+    query: "select query_hostname, query_type, src_endpoint_ip, dst_endpoint_ip, min(time) as first_seen, max(time) as last_seen, count(*) as queries from ocsf_dns_activity where time >= {window.from} and time < {window.to} and connection_uid = {value} group by query_hostname, query_type, src_endpoint_ip, dst_endpoint_ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { query_hostname: domain, src_endpoint_ip: address }
+    times: { first: first_seen, last: last_seen, count: queries }
+  - id: process_guid_to_children
+    title: "Processes the process started, by Sysmon"
+    answers: "what did this process start"
+    from: process_guid
+    to: process_guid
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.image') as image, json_extract(data_json, '$.win.eventdata.commandLine') as command_line, json_extract(data_json, '$.win.eventdata.processGuid') as process_guid, lower(substr(json_extract(data_json, '$.win.eventdata.hashes'), instr(json_extract(data_json, '$.win.eventdata.hashes'), 'SHA256=') + 7, 64)) as sha256, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '1' and json_extract(data_json, '$.win.eventdata.parentProcessGuid') = {value} group by agent_name, image, command_line, process_guid, sha256 order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { process_guid: process_guid, sha256: hash, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      image:
+        means: "The program's path (Sysmon win.eventdata.image)."
+        reveals: "Chosen by whoever wrote the file; a familiar name in an unfamiliar folder is a disguise."
+      command_line:
+        means: "The full command line (Sysmon win.eventdata.commandLine)."
+        reveals: "Often holds the URLs, names and addresses the program was told to reach."
+      process_guid:
+        means: "Sysmon's processGuid: one process, unique across hosts and restarts."
+        reveals: "The key that ties a process to its children, its connections and its DNS queries; a pid is reused, a GUID is not."
+      sha256:
+        means: "The SHA-256 of the program, read from Sysmon's hashes (SHA256=...) and lower-cased."
+        reveals: "Sysmon writes it in upper case; compare in lower case. The same program has the same hash on every host."
+  - id: process_guid_to_network
+    title: "Connections the process made, by Sysmon"
+    answers: "where did this process connect"
+    from: process_guid
+    to: address
+    source: wazuh-archive
+    query: "select agent_name, json_extract(data_json, '$.win.eventdata.destinationIp') as dst_ip, json_extract(data_json, '$.win.eventdata.destinationPort') as dst_port, json_extract(data_json, '$.win.eventdata.destinationHostname') as dst_hostname, min(event_timestamp) as first_seen, max(event_timestamp) as last_seen, count(*) as events from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} and decoder_name = 'windows_eventchannel' and json_extract(data_json, '$.win.system.eventID') = '3' and json_extract(data_json, '$.win.eventdata.processGuid') = {value} group by agent_name, dst_ip, dst_port, dst_hostname order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_ip: address, dst_hostname: domain }
+    times: { first: first_seen, last: last_seen, count: events }
+    columns:
+      dst_ip:
+        means: "The destination address."
+        reveals: "An outside address no other host reaches is worth a look; an internal one may be a lateral hop."
+      dst_port:
+        means: "The destination port."
+        reveals: "A service on an unusual port, or many ports on one host, is a scan or a tunnel."
+      dst_hostname:
+        means: "The destination's name as Sysmon resolved it (win.eventdata.destinationHostname)."
+        reveals: "Often empty or a CDN name; the address is the firmer key."
+  - id: signature_to_alerts
+    title: "Suricata alerts of the signature, by the alert index"
+    answers: "between which addresses did this signature fire"
+    from: signature
+    to: address
+    source: wazuh-alerts
+    query: "select json_extract(data_json, '$.src_ip') as src_ip, json_extract(data_json, '$.dest_ip') as dest_ip, agent_name, json_extract(data_json, '$.alert.signature_id') as signature_id, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and rule_id = '100610' and json_extract(data_json, '$.alert.signature') = {value} group by src_ip, dest_ip, agent_name, signature_id order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_ip: address, dest_ip: address }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      src_ip:
+        means: "The source address."
+        reveals: "The side that opened the connection or sent the request."
+      dest_ip:
+        means: "The destination address of the Suricata event."
+        reveals: "The server side of the connection."
+      signature_id:
+        means: "The Suricata signature id (alert.signature_id)."
+        reveals: "The same id across hosts is the same detection."
+  - id: rule_to_alerts
+    title: "Hosts the rule fired on, by the alert index"
+    answers: "on which hosts did this rule fire"
+    from: rule
+    to: host
+    source: wazuh-alerts
+    query: "select agent_name, agent_ip, rule_level, rule_description, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and rule_id = {value} group by agent_name, agent_ip, rule_level, rule_description order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host, agent_ip: address }
+    times: { first: first_seen, last: last_seen, count: alerts }
+  - id: technique_to_alerts
+    title: "Alerts that name the technique"
+    answers: "which rules naming this ATT&CK technique fired, on which hosts"
+    from: technique
+    to: rule
+    source: wazuh-alerts
+    query: "select rule_id, rule_description, agent_name, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and rule_mitre_id like '%\"' || {value} || '\"%' group by rule_id, rule_description, agent_name order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { rule_id: rule, agent_name: host }
+    times: { first: first_seen, last: last_seen, count: alerts }
+  - id: cve_to_hosts
+    title: "Hosts with the vulnerability"
+    answers: "which hosts did the scanner find this CVE on"
+    from: cve
+    to: host
+    source: ocsf
+    query: "select resource_name, resource_ip, affected_package, affected_package_version, vuln_severity, min(time) as first_seen, max(time) as last_seen, count(*) as findings from ocsf_vulnerability_finding where time >= {window.from} and time < {window.to} and vuln_cve = {value} group by resource_name, resource_ip, affected_package, affected_package_version, vuln_severity order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { resource_name: host, resource_ip: address }
+    times: { first: first_seen, last: last_seen, count: findings }
+  - id: waf_event_to_requests
+    title: "Requests of the WAF attack event"
+    answers: "which requests make up this attack event, and what the WAF did with each"
+    from: waf_event
+    to: url
+    source: safeline
+    query: "select client_ip, 'https://' || host || uri as url, method, rule_id, attack_type, risk_level, action, payload, event_time from waf_requests where event_time >= {window.from} and event_time < {window.to} and event_id = {value} order by event_time limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+    yields: { url: url, client_ip: address }
+    times: { at: event_time }
+    columns:
+      url:
+        means: "The request's URL, rebuilt from its host and path with the https scheme."
+        reveals: "The scheme is assumed; the host and path are as the log wrote them."
+  - id: url_to_web_requests
+    title: "Requests for the URL, by OCSF HTTP activity"
+    answers: "who asked the web front for this URL, and what it answered"
+    from: url
+    to: address
+    source: ocsf
+    query: "select src_endpoint_ip, http_request_host, http_request_method, http_response_code, http_request_user_agent, min(time) as first_seen, max(time) as last_seen, count(*) as requests from ocsf_http_activity where time >= {window.from} and time < {window.to} and 'https://' || http_request_host || http_request_uri = {value} group by src_endpoint_ip, http_request_host, http_request_method, http_response_code, http_request_user_agent order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_endpoint_ip: address, http_request_host: domain }
+    times: { first: first_seen, last: last_seen, count: requests }
+  - id: agent_to_host
+    title: "The host of the agent id"
+    answers: "which host is this Wazuh agent id"
+    from: agent
+    to: host
+    source: wazuh-agents
+    query: "select agent_name, agent_ip, mac, os_name, site, status from wazuh_agents where agent_id = {value}"
+    weight: 0
+    empty_means: not-seen
+    yields: { agent_name: host, agent_ip: address, mac: mac }
+  - id: wazuh_events_decoder_hourly
+    title: "Archive rows per hour and decoder"
+    answers: "how many archive rows does each decoder write in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: wazuh-archive
+    query: "select substr(event_timestamp, 1, 13) as hour, decoder_name, count(*) as row_count from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} group by hour, decoder_name order by hour, decoder_name limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: wazuh_events_duplicate_keys
+    title: "Archive rows written more than once, per hour"
+    answers: "in which hours are archive rows there more than once, ingested_at aside"
+    profile: true
+    from: source
+    to: source
+    source: wazuh-archive
+    query: "select distinct substr(event_timestamp, 1, 13) as bucket, count(*) over (partition by substr(event_timestamp, 1, 13)) as dup_groups from wazuh_events where event_timestamp >= {window.from} and event_timestamp < {window.to} group by event_timestamp, agent_id, agent_name, agent_ip, rule_id, rule_level, rule_description, decoder_name, location, full_log, data_json, rule_mitre_ids, rule_mitre_tactics having count(*) > 1 order by bucket limit 500"
+    needs_window: true
+    empty_means: not-seen
+    columns:
+      bucket:
+        means: "The UTC hour (YYYY-MM-DDTHH) the rows written more than once fall in."
+        reveals: "An hour with no row here has no row written twice; a run of such hours is a re-sent buffer."
+      dup_groups:
+        means: "How many distinct rows of the hour are there more than once, every column but ingested_at alike."
+        reveals: "A re-sent copy differs from its original only in ingested_at, so counting distinct whole rows would miss it."
+  - id: wazuh_alerts_profile_hourly
+    title: "Alert index rows per hour"
+    answers: "how many alert index rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: wazuh-alerts
+    query: "select substr(timestamp, 1, 13) as hour, count(*) as row_count from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_authentication_profile_hourly
+    title: "OCSF authentication rows per hour"
+    answers: "how many OCSF authentication rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_authentication where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_detection_finding_profile_hourly
+    title: "OCSF detection finding rows per hour"
+    answers: "how many OCSF detection finding rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_detection_finding where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_dns_activity_profile_hourly
+    title: "OCSF DNS activity rows per hour"
+    answers: "how many OCSF DNS activity rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_dns_activity where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_file_activity_profile_hourly
+    title: "OCSF file activity rows per hour"
+    answers: "how many OCSF file activity rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_file_activity where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_http_activity_profile_hourly
+    title: "OCSF HTTP activity rows per hour"
+    answers: "how many OCSF HTTP activity rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_http_activity where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_network_activity_profile_hourly
+    title: "OCSF network activity rows per hour"
+    answers: "how many OCSF network activity rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_network_activity where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_vulnerability_finding_profile_hourly
+    title: "OCSF vulnerability finding rows per hour"
+    answers: "how many OCSF vulnerability finding rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 13) as hour, count(*) as row_count from ocsf_vulnerability_finding where time >= {window.from} and time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    empty_means: not-seen
+  - id: ocsf_network_sensor_daily
+    title: "OCSF network rows per sensor site and day"
+    answers: "how many network rows does each site's sensor send on each day of the window"
+    profile: true
+    from: source
+    to: source
+    source: ocsf
+    query: "select substr(time, 1, 10) as day, 'site-' || substr(agent_name, 8, 1) as site, count(*) as row_count from ocsf_network_activity where time >= {window.from} and time < {window.to} group by day, site order by day, site limit 500"
+    needs_window: true
+    empty_means: not-seen
+    columns:
+      day:
+        means: "The UTC day (YYYY-MM-DD) of the rows."
+        reveals: "A day with fewer rows than its neighbours is an outage, a quiet day, or a gap."
+      site:
+        means: "The site of the sensor that wrote the rows, from its agent name (sensor-<l>01 is site-<l>)."
+        reveals: "A site that never appears has no working sensor; the agent list says whether its sensor ever connected."
+  - id: honeypot_profile_hourly
+    title: "Honeypot rows per hour"
+    answers: "how many honeypot rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: honeypot
+    query: "select substr(event_time, 1, 13) as hour, count(*) as row_count from honeypot_events where event_time >= {window.from} and event_time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: safeline_profile_hourly
+    title: "WAF attack event rows per hour"
+    answers: "how many WAF attack event rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: safeline
+    query: "select substr(event_time, 1, 13) as hour, count(*) as row_count from safeline_attack_events where event_time >= {window.from} and event_time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: waf_requests_profile_hourly
+    title: "WAF request rows per hour"
+    answers: "how many WAF request rows are there in each hour of the window"
+    profile: true
+    from: source
+    to: source
+    source: safeline
+    query: "select substr(event_time, 1, 13) as hour, count(*) as row_count from waf_requests where event_time >= {window.from} and event_time < {window.to} group by hour order by hour limit 500"
+    needs_window: true
+    weight: 0
+    empty_means: not-seen
+  - id: wazuh_agents_sites
+    title: "Agents per site and status"
+    answers: "how many agents does each site have, and in which status"
+    profile: true
+    from: source
+    to: source
+    source: wazuh-agents
+    query: "select site, status, count(*) as agents from wazuh_agents group by site, status order by site, status"
+    weight: 0
+    empty_means: not-seen

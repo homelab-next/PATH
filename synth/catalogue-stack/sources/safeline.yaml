@@ -1,0 +1,58 @@
+kind: source
+id: safeline
+title: WAF (SafeLine)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The web application firewall in front of the public sites: its attack events (one per attacking address, site and port session), modelled on SafeLine's API, and a modelled per-request log of each event's requests."
+answers:
+  - "did the WAF see attacks from this address, or on this site"
+  - "which requests made up an attack, which were denied and which passed"
+  - "what kind of attack it was"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. An attack event keeps the API's types: start_at, end_at and updated_at in epoch seconds, finished 0 or 1. waf_requests is modelled, not SafeLine's own: SafeLine's API gives events, not requests. No JSON columns here (json_extract_scalar on Trino is not needed)."
+tables:
+  - name: safeline_attack_events
+    about: "One row per attack event, with the API's fields (SafeLine's events, a modelled lake table safeline.attack_events); event_time is the lake's copy of start_at."
+    time_column: event_time
+    guarded: true
+    large_columns: []
+    columns:
+      - { name: event_time, meaning: "When the event started, in UTC: the lake's copy of start_at.", reveals: "The lake partitions on its UTC day; the API's own times are the epoch columns." }
+      - { name: id, type: waf_event, meaning: "The event's id.", reveals: "waf_requests.event_id names it; follow it with waf_event_to_requests." }
+      - { name: ip, type: address, meaning: "The attacking address.", reveals: "An address here and on the honeypot is the same actor." }
+      - { name: protocol, meaning: "The API's protocol number (undocumented by SafeLine; 2 is HTTPS here).", reveals: "The same in almost every row." }
+      - { name: host, type: domain, meaning: "The site attacked (www, portal or shop under corp.example).", reveals: "An attack on a site the company does not publish would be a misdirected one." }
+      - { name: dst_port, meaning: "The site's port.", reveals: "443 for every site." }
+      - { name: updated_at, meaning: "When SafeLine last updated the event, epoch seconds.", reveals: "After end_at while the event is open." }
+      - { name: start_at, meaning: "When the event started, epoch seconds.", reveals: "The same instant as event_time." }
+      - { name: end_at, meaning: "When the event ended, epoch seconds.", reveals: "A long event is a slow scanner." }
+      - { name: deny_count, meaning: "Requests the WAF denied.", reveals: "Many denials is a scanner the rules recognise." }
+      - { name: pass_count, meaning: "Requests the WAF let through.", reveals: "The passed requests reached the web front: look for them in OCSF HTTP activity." }
+      - { name: finished, meaning: "1 when the event is closed, 0 while it is open.", reveals: "An open event may still grow." }
+      - { name: country, meaning: "The address's country by the WAF's geolocation (invented names).", reveals: "A guess from the address; a proxy moves it." }
+      - { name: province, meaning: "The address's province by the WAF's geolocation (invented names).", reveals: "As country." }
+      - { name: city, meaning: "The address's city by the WAF's geolocation (invented names).", reveals: "As country." }
+  - name: waf_requests
+    about: "One row per request of an attack event; modelled, not SafeLine's own table, joined to the event by event_id."
+    time_column: event_time
+    guarded: true
+    large_columns: [uri, user_agent]
+    columns:
+      - { name: event_time, meaning: "When the request arrived, in UTC.", reveals: "Within its event's start_at and end_at." }
+      - { name: request_id, meaning: "The request's id.", reveals: "Unique; no other table names it." }
+      - { name: event_id, type: waf_event, meaning: "The attack event the request belongs to.", reveals: "safeline_attack_events.id." }
+      - { name: client_ip, type: address, meaning: "The requesting address.", reveals: "The event's ip." }
+      - { name: host, type: domain, meaning: "The site asked for.", reveals: "The event's host." }
+      - { name: dst_port, meaning: "The site's port.", reveals: "The event's dst_port." }
+      - { name: method, meaning: "The request's method.", reveals: "POST carries a payload." }
+      - { name: uri, meaning: "The path and query asked for, from a fixed invented list.", reveals: "An admin or dotfile path is a probe; long, so costly to read in bulk." }
+      - { name: rule_id, meaning: "The WAF rule that matched (synth-NNNN).", reveals: "Not a Wazuh rule; the WAF's own numbering." }
+      - { name: attack_type, meaning: "What the rule calls the attack: sqli, xss, path_traversal, backdoor_probe, ...", reveals: "The rule's guess; a passed request of an attack type is worth checking at the front." }
+      - { name: risk_level, meaning: "low, medium or high.", reveals: "As the rule rates it." }
+      - { name: action, meaning: "deny or pass.", reveals: "A pass reached the web front; Caddy's answer is in OCSF HTTP activity." }
+      - { name: payload, meaning: "The matched part of the request, a marker <synthetic-payload-NNN>.", reveals: "Never a working string." }
+      - { name: user_agent, meaning: "The client's User-Agent.", reveals: "The same agent across events is one tool." }

@@ -1,0 +1,7 @@
+kind: inventory
+id: zeek-dns-guest
+title: Zeek DNS on the guest networks
+holds: domain
+scope: names looked up by guest clients through the sites' gateways
+complete: false
+derived: false

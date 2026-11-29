@@ -1,0 +1,8 @@
+kind: inventory
+id: wazuh-agents
+title: Wazuh agent list
+holds: agent
+scope: the Wazuh agents of the corporate hosts and the infrastructure, by host name, address and MAC
+complete: true
+basis: Every corporate host runs a Wazuh agent before it is given an address, so a host, address or MAC the list does not hold is not a corporate host.
+derived: false

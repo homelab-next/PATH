@@ -1,0 +1,8 @@
+kind: inventory
+id: zeek-dns-corp
+title: Zeek DNS on the corporate networks of the sensed sites
+holds: domain
+scope: names looked up by corporate clients at the sites whose sensor is connected
+complete: true
+basis: Corporate clients can reach no resolver but their site's gateway, and each connected sensor sees all of its site's traffic to the gateway, so every such lookup is logged by Zeek.
+derived: false

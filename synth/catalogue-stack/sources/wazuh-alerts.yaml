@@ -1,0 +1,75 @@
+kind: source
+id: wazuh-alerts
+title: Wazuh alert index
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The alerts: every archive event whose rule is at level 3 or more, as the Wazuh indexer (OpenSearch) holds them, with the alert's id, the rule's groups and the manager's name."
+answers:
+  - "which rules fired on this host or address"
+  - "where did this rule, signature or technique fire"
+  - "what was alerted in a window, without reading the whole archive"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. JSON fields are read with json_extract(data_json, '$.path'); on Trino the same is json_extract_scalar, and a real OpenSearch index is read over its _search API, which this fake source does not model. Holds only what reached level 3: a logon, a Zeek connection or a Sysmon network event is in the archive alone."
+tables:
+  - name: wazuh_alerts
+    about: "One row per alert, computed from the archive's rows at level 3 or more; the OpenSearch wazuh-alerts index, its dotted fields flattened with _ (rule.level is rule_level)."
+    time_column: timestamp
+    guarded: true
+    large_columns: [full_log, data_json]
+    columns:
+      - name: timestamp
+        meaning: "When the alerted event happened, in UTC (OpenSearch timestamp); the archive row's event_timestamp."
+        reveals: "The same instant as the archive row, so an alert and its raw line are found by agent, rule and time."
+      - name: id
+        meaning: "The alert's id (OpenSearch id): the event's epoch seconds, a dot and the row's place in its day."
+        reveals: "Unique in the index; it is not an id the archive row carries."
+      - name: rule_id
+        type: rule
+        meaning: "The rule that fired (OpenSearch rule.id)."
+        reveals: "The custom rules 100210 to 100212, 100310 and 100402 are detections; the rest are levelled events."
+      - name: rule_level
+        meaning: "The rule's level, 3 to 15 (OpenSearch rule.level)."
+        reveals: "Suricata alerts are 6, 9 or 12 by their severity; 10 and above is worth a person's look."
+      - name: rule_description
+        meaning: "The rule's one-line description (OpenSearch rule.description)."
+        reveals: "The same text for every alert of a rule; it names the tool and the kind of event."
+      - name: rule_groups
+        meaning: "The rule's groups, a JSON array (OpenSearch rule.groups), fixed per decoder."
+        reveals: "Groups such as authentication_failed or firewall let one filter span several rules."
+      - name: rule_mitre_id
+        meaning: "The ATT&CK technique ids the rule names, a JSON array (OpenSearch rule.mitre.id)."
+        reveals: "Match one with rule_mitre_id like '%\"T1110\"%'; a rule's technique is its author's guess, not a finding."
+      - name: rule_mitre_tactic
+        meaning: "The ATT&CK tactics of those techniques, a JSON array (OpenSearch rule.mitre.tactic)."
+        reveals: "Shows the stage an alert claims; several tactics on one host in a day is a chain worth reading."
+      - name: agent_id
+        type: agent
+        meaning: "The agent that sent the event (OpenSearch agent.id); 000 is the manager."
+        reveals: "UniFi alerts carry 000, as every syslog line arrives through the manager."
+      - name: agent_name
+        type: host
+        meaning: "The agent's name (OpenSearch agent.name)."
+        reveals: "The host for endpoint alerts; the sensor for Suricata; sec-mgr01 for UniFi."
+      - name: agent_ip
+        type: address
+        meaning: "The agent's address (OpenSearch agent.ip)."
+        reveals: "Not the address the alert is about for network alerts: read data_json's src_ip and dest_ip."
+      - name: manager_name
+        meaning: "The manager that raised the alert (OpenSearch manager.name): sec-mgr01."
+        reveals: "One manager in this company; a second name would be a second cluster."
+      - name: decoder_name
+        meaning: "The decoder that parsed the event (OpenSearch decoder.name), as in the archive."
+        reveals: "json is Suricata or Caddy; location tells them apart."
+      - name: location
+        meaning: "Where the agent read the event (OpenSearch location), as in the archive."
+        reveals: "For UniFi, the gateway that sent the line."
+      - name: full_log
+        meaning: "The original line (OpenSearch full_log), as in the archive's full_log; for unifi-cef the CEF line. See the README."
+        reveals: "windows_eventchannel, Suricata and Caddy write JSON here; the CEF extensions are read with like and the archive's extract rules."
+      - name: data_json
+        meaning: "The decoder's fields (OpenSearch data.*), the same JSON as the archive's data_json. See the README per decoder, from windows_eventchannel to unifi-cef."
+        reveals: "Read with json_extract; a Suricata alert's signature is alert.signature, its addresses src_ip and dest_ip."

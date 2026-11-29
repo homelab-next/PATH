@@ -1,0 +1,209 @@
+kind: source
+id: ocsf
+title: OCSF tables
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: true
+cost: { weight: 0.001, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The normalised copy: sign-ins, connections, DNS, web requests, file changes and detections mapped from the archive into OCSF classes, and the weekly vulnerability scan's findings."
+answers:
+  - "who signed in to Linux hosts, from where"
+  - "where did this address connect, and what did it look up"
+  - "which files changed, which detections and vulnerabilities a host has"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. ocsf_json is read with json_extract(ocsf_json, '$.path'); on Trino the same is json_extract_scalar. Six tables are mapped from the archive's rows, so an archive outage is an outage here too; Windows logons are not mapped into authentication."
+tables:
+  - name: ocsf_authentication
+    about: "One row per Linux sign-in or sudo (ocsf.authentication, class 3002), mapped from the archive's sshd, pam and sudo rows."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json]
+    columns:
+      - { name: time, meaning: "When the sign-in happened, in UTC; the archive row's event_timestamp.", reveals: "The lake partitions on its UTC day; the same instant finds the raw line in the archive." }
+      - { name: class_uid, meaning: "OCSF class: 3002 Authentication.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 3 Identity and Access Management.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 1 Logon, 99 Other (a sudo).", reveals: "A sudo is not a sign-in; filter on activity_id or source_decoder." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity, 1 informational to 5 critical.", reveals: "Set by the mapping from the rule level, not a judgement of the event." }
+      - { name: user_name, type: account, meaning: "The account that signed in or ran sudo.", reveals: "An account signing in from outside, or at night, or from many addresses, is worth a look." }
+      - { name: src_endpoint_ip, type: address, meaning: "The address the sign-in came from; empty for a sudo.", reveals: "An outside address on an SSH sign-in is an exposed service or a leaked key." }
+      - { name: src_endpoint_port, meaning: "The client's port.", reveals: "Ephemeral; no use as a key." }
+      - { name: status, meaning: "Success or Failure.", reveals: "Many failures and then a success from one address is a guessed password." }
+      - { name: auth_protocol, meaning: "password, publickey or sudo.", reveals: "A publickey sign-in from an unknown address is a key used from elsewhere." }
+      - { name: source_decoder, meaning: "The archive decoder the row came from: sshd, pam or sudo.", reveals: "sshd is a sign-in, sudo a privileged command." }
+      - { name: metadata_product_name, meaning: "Linux PAM/SSH.", reveals: "Windows logons are not mapped here; read the archive's windows_eventchannel rows for them." }
+      - { name: metadata_log_provider, meaning: "The pipeline that mapped the row: wazuh.", reveals: "The same in every row." }
+      - { name: agent_name, type: host, meaning: "The host signed in to.", reveals: "A build or database server signed in to from outside is a finding by itself." }
+      - { name: agent_ip, type: address, meaning: "That host's address.", reveals: "The server side of the sign-in." }
+      - { name: ocsf_json, meaning: "The whole OCSF event as canonical JSON (user.name, src_endpoint.ip, device.hostname, ...).", reveals: "Holds nothing the columns lack; read it with json_extract when a field has no column." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest; a duplicated archive row is a duplicated row here." }
+  - name: ocsf_detection_finding
+    about: "One row per detection (ocsf.detection_finding, class 2004): FIM changes at level 5 or more and the custom detection rules, mapped from the archive."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json]
+    columns:
+      - { name: time, meaning: "When the detected event happened, in UTC.", reveals: "The archive row's event_timestamp." }
+      - { name: class_uid, meaning: "OCSF class: 2004 Detection Finding.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 2 Findings.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 1 Create.", reveals: "Every finding is a new one; none is updated." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity, 1 informational to 5 critical, from the rule level.", reveals: "A level 12 rule is 5." }
+      - { name: finding_title, meaning: "The rule's description.", reveals: "The same title for every finding of a rule." }
+      - { name: finding_desc, meaning: "The rule's description and the host it fired on.", reveals: "Free text; the columns hold the same facts." }
+      - { name: src_endpoint_ip, type: address, meaning: "A source address when the event had one.", reveals: "Set for sshd brute force; empty for FIM and Sysmon findings." }
+      - { name: dst_endpoint_ip, type: address, meaning: "A destination address when the event had one.", reveals: "Usually empty." }
+      - { name: rule_id, type: rule, meaning: "The Wazuh rule that made the finding.", reveals: "100500 and 100501 are FIM; 100210 to 100212, 100310 and 100402 the custom rules." }
+      - { name: rule_level, meaning: "The rule's level.", reveals: "5 and above only." }
+      - { name: source_decoder, meaning: "The archive decoder of the event.", reveals: "windows_eventchannel for Sysmon rules, auditd, sshd or syscheck_*." }
+      - { name: metadata_product_name, meaning: "Wazuh FIM or Wazuh Custom Rule.", reveals: "FIM findings are noisy; custom rule findings are the ones written to catch attacks." }
+      - { name: agent_name, type: host, meaning: "The host the finding is on.", reveals: "Several custom rule findings on one host is a chain." }
+      - { name: agent_ip, type: address, meaning: "That host's address.", reveals: "As in the agent list." }
+      - { name: rule_mitre_ids, meaning: "The rule's ATT&CK techniques, a JSON array.", reveals: "Match with like '%\"T1003\"%'." }
+      - { name: rule_mitre_tactics, meaning: "The rule's ATT&CK tactics, a JSON array.", reveals: "The stage the rule claims." }
+      - { name: ocsf_json, meaning: "The whole OCSF finding as canonical JSON (finding_info, attacks, device).", reveals: "Holds nothing the columns lack." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest." }
+  - name: ocsf_dns_activity
+    about: "One row per DNS query Zeek logged (ocsf.dns_activity, class 4003), mapped from the archive's zeek-dns rows."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json]
+    columns:
+      - { name: time, meaning: "When the query was made, in UTC.", reveals: "The archive row's event_timestamp." }
+      - { name: class_uid, meaning: "OCSF class: 4003 DNS Activity.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 4 Network Activity.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 1 Query.", reveals: "Zeek's query rows only; answers are in the archive's full_log." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity: 1 informational.", reveals: "A DNS query carries no judgement." }
+      - { name: src_endpoint_ip, type: address, meaning: "The client that asked.", reveals: "A guest address's queries may be partly missing; see the zeek-dns inventories." }
+      - { name: src_endpoint_port, meaning: "The client's port.", reveals: "Ephemeral; no use as a key." }
+      - { name: dst_endpoint_ip, type: address, meaning: "The resolver asked.", reveals: "The site's gateway; an outside resolver means a client going around it." }
+      - { name: dst_endpoint_port, meaning: "The resolver's port, 53.", reveals: "Anything else is not ordinary DNS." }
+      - { name: query_hostname, type: domain, meaning: "The name looked up.", reveals: "A name no other client asks for, or one asked every few minutes, is a beacon's." }
+      - { name: query_type, meaning: "The record type: A, AAAA, TXT, ...", reveals: "Many TXT queries to one domain is a tunnel." }
+      - { name: connection_uid, type: zeek_uid, meaning: "Zeek's uid of the query's connection.", reveals: "Joins this row to the archive's zeek-dns row of the same uid." }
+      - { name: metadata_product_name, meaning: "Zeek.", reveals: "The sensors' Zeek only; Suricata's dns events stay in the archive." }
+      - { name: agent_name, type: host, meaning: "The sensor that saw the query.", reveals: "sensor-<l>01 is the sensor of site <l>; a site with no rows has no working sensor." }
+      - { name: agent_ip, type: address, meaning: "The sensor's address.", reveals: "As in the agent list." }
+      - { name: ocsf_json, meaning: "The whole OCSF event as canonical JSON (query.hostname, connection_info.uid, ...).", reveals: "Holds nothing the columns lack." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest." }
+  - name: ocsf_file_activity
+    about: "One row per watched file written or changed (ocsf.file_activity, class 1001), mapped from auditd watch rows and FIM (syscheck_*) rows."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json]
+    columns:
+      - { name: time, meaning: "When the file changed, in UTC.", reveals: "FIM runs on a schedule, so its time is when the change was found, not made." }
+      - { name: class_uid, meaning: "OCSF class: 1001 File System Activity.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 1 System Activity.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 1 Create or 3 Update.", reveals: "A new file in a system folder is rarer than a changed one." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity, from the rule level.", reveals: "Set by the mapping, not a judgement." }
+      - { name: file_path, meaning: "The file's path.", reveals: "A change under /etc or a service's folder outside a change window is worth a question." }
+      - { name: file_type, meaning: "Regular, Directory, ...", reveals: "Almost always Regular." }
+      - { name: actor_process_name, meaning: "The program that wrote the file (auditd only).", reveals: "Empty for FIM, which sees the file, not the writer." }
+      - { name: source_decoder, meaning: "auditd, syscheck_integrity_changed or syscheck_new_entry.", reveals: "auditd saw the write as it happened; FIM found it later." }
+      - { name: metadata_product_name, meaning: "auditd or Wazuh FIM.", reveals: "Only FIM rows carry hashes." }
+      - { name: agent_name, type: host, meaning: "The host the file is on.", reveals: "The same file changed on many hosts at once is a deployment." }
+      - { name: agent_ip, type: address, meaning: "That host's address.", reveals: "As in the agent list." }
+      - { name: file_hash_md5, meaning: "The file's MD5 after the change (FIM only).", reveals: "Derived from the same content as the SHA-256; use the SHA-256." }
+      - { name: file_hash_sha1, meaning: "The file's SHA-1 after the change (FIM only).", reveals: "As the MD5." }
+      - { name: file_hash_sha256, type: hash, meaning: "The file's SHA-256 after the change, lower case (FIM only).", reveals: "Sysmon writes hashes in upper case; compare in lower case." }
+      - { name: ocsf_json, meaning: "The whole OCSF event as canonical JSON (file.path, file.hashes, actor.process).", reveals: "Holds nothing the columns lack." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest." }
+  - name: ocsf_http_activity
+    about: "One row per request the web front (Caddy) answered (ocsf.http_activity, class 4002), mapped from the archive's Caddy access rows."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json, http_request_user_agent]
+    columns:
+      - { name: time, meaning: "When the request was answered, in UTC.", reveals: "The archive row's event_timestamp." }
+      - { name: class_uid, meaning: "OCSF class: 4002 HTTP Activity.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 4 Network Activity.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity from the method: 3 Get, 6 Post, ...", reveals: "A POST to a page that takes none is a probe." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity: 1 informational.", reveals: "A request carries no judgement here; the WAF's tables do." }
+      - { name: src_endpoint_ip, type: address, meaning: "The client's address.", reveals: "Requests that passed the WAF only; a denied request is in waf_requests, not here." }
+      - { name: src_endpoint_port, meaning: "The client's port.", reveals: "Ephemeral; no use as a key." }
+      - { name: dst_endpoint_ip, type: address, meaning: "The web front's address.", reveals: "dmz-web01 behind the public edge." }
+      - { name: dst_endpoint_port, meaning: "The web front's port.", reveals: "443 for every site." }
+      - { name: http_request_method, meaning: "The request's method.", reveals: "GET for pages, POST for forms." }
+      - { name: http_request_host, type: domain, meaning: "The site asked for (www, portal or shop under corp.example).", reveals: "A name the front does not serve is a scanner's guess." }
+      - { name: http_request_uri, meaning: "The path and query asked for.", reveals: "Paths outside the sites' own (an admin console, a dotfile) are probes; long, and cut at 80 characters in width." }
+      - { name: http_request_user_agent, meaning: "The client's User-Agent header.", reveals: "Chosen by the client; a scanner's is often unusual or empty." }
+      - { name: http_response_code, meaning: "The front's answer: 200, 304, 404, 400, 500, ...", reveals: "A run of 404 or 400 from one address after the WAF passed it is a probe that got through and found nothing." }
+      - { name: duration_ms, meaning: "How long the answer took, in milliseconds.", reveals: "A slow answer to an odd request is worth a look at the server." }
+      - { name: metadata_product_name, meaning: "Caddy.", reveals: "The web front only; the owner's stack also maps Zeek HTTP here, which this lake does not model." }
+      - { name: agent_name, type: host, meaning: "The web front's agent, dmz-web01.", reveals: "The same in every row." }
+      - { name: agent_ip, type: address, meaning: "The web front's address.", reveals: "As in the agent list." }
+      - { name: ocsf_json, meaning: "The whole OCSF event as canonical JSON (http_request.url, http_response.code, ...).", reveals: "Holds nothing the columns lack." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest." }
+  - name: ocsf_network_activity
+    about: "One row per connection the sensors logged (ocsf.network_activity, class 4001), mapped from the archive's zeek-conn and Suricata flow rows."
+    time_column: time
+    guarded: true
+    large_columns: [ocsf_json, unmapped_json]
+    columns:
+      - { name: time, meaning: "When the connection started, in UTC.", reveals: "The archive row's event_timestamp." }
+      - { name: start_time, meaning: "When the connection started, in UTC.", reveals: "The same as time." }
+      - { name: end_time, meaning: "When the connection ended, in UTC.", reveals: "A connection that lasts hours is a tunnel, a stream or a backup." }
+      - { name: class_uid, meaning: "OCSF class: 4001 Network Activity.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 4 Network Activity.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 6 Traffic, 5 Refuse for a rejected connection.", reveals: "A run of refused connections to one address is a blocked beacon." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity: 1 informational.", reveals: "A connection carries no judgement." }
+      - { name: src_endpoint_ip, type: address, meaning: "The address that opened the connection.", reveals: "An internal source on a site whose sensor never connected is never seen here." }
+      - { name: src_endpoint_port, meaning: "The source port.", reveals: "Ephemeral; no use as a key." }
+      - { name: dst_endpoint_ip, type: address, meaning: "The address connected to.", reveals: "An outside address few hosts reach is worth a look." }
+      - { name: dst_endpoint_port, meaning: "The destination port.", reveals: "The service; an unusual port to an outside address is a tunnel or a miner." }
+      - { name: connection_info_protocol_name, meaning: "tcp or udp.", reveals: "As the sensor saw it." }
+      - { name: app_name, meaning: "The application protocol the sensor recognised: tls, http, dns, ...", reveals: "Empty when the sensor could not tell." }
+      - { name: traffic_bytes_in, meaning: "Bytes from the destination to the source.", reveals: "A large download." }
+      - { name: traffic_bytes_out, meaning: "Bytes from the source to the destination.", reveals: "A large upload to an outside address is exfiltration, or a backup." }
+      - { name: traffic_packets_in, meaning: "Packets from the destination.", reveals: "With bytes, the size of what came back." }
+      - { name: traffic_packets_out, meaning: "Packets from the source.", reveals: "A few packets, often, to one address is a beacon." }
+      - { name: status_code, meaning: "Zeek's conn_state (SF, REJ, S0, ...) or Suricata's flow state (closed, new, ...).", reveals: "REJ and S0 are connections that never opened." }
+      - { name: metadata_product_name, meaning: "Zeek or Suricata.", reveals: "Each connection is usually here twice, once per logger, with the same Community ID." }
+      - { name: metadata_log_provider, meaning: "The pipeline that mapped the row: wazuh.", reveals: "The same in every row." }
+      - { name: metadata_uid, meaning: "Zeek's uid or Suricata's flow_id.", reveals: "Joins back to the archive row; the Community ID joins the two loggers." }
+      - { name: agent_name, type: host, meaning: "The sensor that saw the connection.", reveals: "sensor-<l>01 is the sensor of site <l>." }
+      - { name: agent_ip, type: address, meaning: "The sensor's address.", reveals: "As in the agent list." }
+      - { name: unmapped_json, meaning: "What OCSF has no field for, as canonical JSON: community_id and conn_state.", reveals: "Read the Community ID with json_extract(unmapped_json, '$.community_id')." }
+      - { name: ocsf_json, meaning: "The whole OCSF event as canonical JSON (src_endpoint, dst_endpoint, traffic, ...).", reveals: "Holds nothing the columns lack." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Follows the archive row's ingest; a sensor's re-sent buffer is duplicated here too." }
+  - name: ocsf_vulnerability_finding
+    about: "One row per vulnerability the weekly scan found (ocsf.vulnerability_finding, class 2002), with rows of its own, not mapped from the archive."
+    time_column: time
+    guarded: true
+    large_columns: [finding_desc, reference_url]
+    columns:
+      - { name: time, meaning: "When the scan found it, in UTC.", reveals: "The scan runs weekly, so a finding is as old as the last scan day at most." }
+      - { name: class_uid, meaning: "OCSF class: 2002 Vulnerability Finding.", reveals: "The same in every row of the table." }
+      - { name: category_uid, meaning: "OCSF category: 2 Findings.", reveals: "The same in every row of the table." }
+      - { name: activity_id, meaning: "OCSF activity: 1 Create.", reveals: "Each scan writes its findings anew." }
+      - { name: type_uid, meaning: "class_uid * 100 + activity_id.", reveals: "One number for class and activity together." }
+      - { name: severity_id, meaning: "OCSF severity, from the CVSS score.", reveals: "4 high, 5 critical." }
+      - { name: finding_title, meaning: "The CVE and the package it is in.", reveals: "Free text; the columns hold the same facts." }
+      - { name: finding_desc, meaning: "What is missing, and on which host.", reveals: "Free text; the columns hold the same facts." }
+      - { name: finding_uid, meaning: "The finding's id.", reveals: "New each scan; not a key across scans." }
+      - { name: vuln_cve, type: cve, meaning: "The CVE id (CVE-2099-NNNN, invented).", reveals: "A CVE on an exposed host is the way in that a later intrusion may have used." }
+      - { name: vuln_severity, meaning: "Low, Medium, High or Critical.", reveals: "As the scanner rates it." }
+      - { name: vuln_cvss, meaning: "The CVSS score, as text.", reveals: "Compare as a number with cast." }
+      - { name: affected_package, meaning: "The package with the flaw.", reveals: "Invented package names." }
+      - { name: affected_package_version, meaning: "The version found.", reveals: "As installed at scan time." }
+      - { name: resource_type, meaning: "What was scanned: Host.", reveals: "The same in every row." }
+      - { name: resource_name, type: host, meaning: "The host scanned.", reveals: "The scan's name for it, which is the agent's name." }
+      - { name: resource_ip, type: address, meaning: "The host's address at scan time.", reveals: "A lease; check the agent list for the address now." }
+      - { name: resource_port, meaning: "The port the flaw was found on.", reveals: "An exposed port makes the flaw reachable." }
+      - { name: nvt_name, meaning: "The scanner's test name.", reveals: "The same test for every host with the flaw." }
+      - { name: qod, meaning: "The scanner's quality of detection, 0 to 100.", reveals: "Below 70 is a guess from a version string." }
+      - { name: task_name, meaning: "The scan task, one a site.", reveals: "A site whose task wrote nothing on a scan day was not scanned." }
+      - { name: reference_url, meaning: "A reference page for the CVE, under vulns.example.", reveals: "Invented; no real advisory." }
+      - { name: source, meaning: "vuln-scanner.", reveals: "The same in every row." }
+      - { name: rule_id, type: rule, meaning: "A Wazuh rule, when the finding came through one; empty here.", reveals: "Scanner findings bypass the rules." }
+      - { name: rule_level, meaning: "The rule's level; empty here.", reveals: "As rule_id." }
+      - { name: source_decoder, meaning: "vuln-scanner.", reveals: "The same in every row." }
+      - { name: metadata_product_name, meaning: "Sample Vuln Scanner.", reveals: "An invented product name." }
+      - { name: ingested_at, meaning: "When the lake took the row in, in UTC.", reveals: "Seconds after time." }
