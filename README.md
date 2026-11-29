@@ -63,6 +63,24 @@ bun run pivot serve
 bun run pivot serve --port 4801
 ```
 
+`serve` also serves pivot's own page at that address, so pivot works on its own, with no other program. Open `http://127.0.0.1:4750/` in a browser:
+
+- **Starts.** Enter the values you begin with (an address, a host, an account, a MAC…) and a time window.
+- **Type graph.** Which observable types reach which, and through which pivots: the routes the catalogue offers.
+- **Value graph.** Your starts, then every value a lookup found, each linked from the value it was found from. Click a node to select it.
+- **Detail.** For the selected node: the pivots that apply to its type, and the exact lookup each would send, rendered without contacting anything. With `run.enabled: true` in the configuration, a **Run** button sends it; it asks for a reason first, the answer's values join the value graph as new nodes, and you click one and pivot again. Every run is written to the run log (`pivot verify` checks it), and a costly pivot runs only within `run.budgets`.
+- **Goals.** With a `model` configured, a question such as "is it one of ours?" becomes proposed goals, checked against the catalogue.
+
+With run off (the default) the page plans and renders only. To try it on the sample with run on, give a configuration such as:
+
+```yaml
+roots:
+  - { path: ./sample, trusted: true, credentials: [] }
+run:
+  enabled: true
+  budgets: { lookups: 20 }
+```
+
 Every command takes `--config <path>`, prints JSON on stdout and reasons on stderr, and exits `0` on success, `1` on a refusal or a failed check, `2` on bad usage or configuration. `pivot` can also be run as `bun run src/cli/pivot.ts`.
 
 ### Run: off by default
