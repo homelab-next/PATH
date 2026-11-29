@@ -4,6 +4,7 @@ import type { Catalogue } from "../catalogue/views";
 
 export const MAX_GOALS = 5;
 export const MAX_MODEL_STARTS = 10;
+export const MAX_MODEL_START_TYPES = 5;
 
 /** The shape a model must answer in. Strict: every property required, nothing else allowed, ids drawn from the loaded catalogue. */
 export function goalSchema(catalogue: Catalogue): Schema {
@@ -27,9 +28,17 @@ export function goalSchema(catalogue: Catalogue): Schema {
           required: ["type", "value", "why"], additionalProperties: false,
         },
       },
+      start_types: {
+        type: "array", minItems: 0, maxItems: MAX_MODEL_START_TYPES,
+        items: {
+          type: "object",
+          properties: { type: { type: "string", enum: catalogue.types.map((t) => t.id) }, why: { type: "string" } },
+          required: ["type", "why"], additionalProperties: false,
+        },
+      },
       note: { type: "string" },
     },
-    required: ["goals", "starts", "note"], additionalProperties: false,
+    required: ["goals", "starts", "start_types", "note"], additionalProperties: false,
   };
 }
 
@@ -57,4 +66,5 @@ export const SYSTEM_PROMPT =
   "Propose goals and starting values for the analyst's question. " +
   "Choose goal ids only from the lists given. " +
   "Copy starting values exactly as they appear in the question. " +
-  "Never invent a value.";
+  "Never invent a value. " +
+  "List in start_types the kinds of value the analyst says they have, even without a value.";

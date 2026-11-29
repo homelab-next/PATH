@@ -11,7 +11,7 @@ import type { Served } from "../helpers/served";
 const scripted: GoalModel = {
   id: "scripted",
   async ask(): Promise<Json> {
-    return { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], note: "" };
+    return { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], start_types: [], note: "" };
   },
 };
 

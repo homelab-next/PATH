@@ -50,6 +50,7 @@ function fakeApi(over: Partial<Api> = {}): Api & { calls: { name: string; args: 
     catalogue: async () => catalogue(),
     recognise: async (values) => values.map((value) => ({ value, type: /^\d+\.\d+\.\d+\.\d+$/.test(value) ? "address" : null })),
     routes: async () => ({ goals: [], starts: [], refused: [], caveats: [] }) as RoutePlan,
+    explore: async () => ({ sort: "hops", limits: { max_hops: 6, max_routes: 20, max_weight: null, allow_unconfirmed: false }, starts: [], taken: [], reached: [], goals: [], routes: [], playbooks: [], refused: [], caveats: [], complete: true, steps: 0 }),
     render: async () => rendered(),
     run: async () => done(2),
     planGoals: async () => ({ ok: false, reasons: ["none"] }),
@@ -85,7 +86,7 @@ test("text from a source, a manifest and a model is put in as text", async () =>
   const { d, store } = setup(catalogue(EVIL), health({ run_enabled: true, goals_enabled: true }));
   const api = fakeApi({
     routes: async () => ({ goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", routes: [], reason: `no route ${EVIL}` }], starts: [], refused: [], caveats: [] }) as RoutePlan,
-    planGoals: async () => ({ ok: true, proposal: { goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", why: EVIL, reachable: true }], starts: [], note: "", model: "m" } satisfies GoalProposal }),
+    planGoals: async () => ({ ok: true, proposal: { goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", why: EVIL, reachable: true }], starts: [], note: "", model: "m", start_types: [], dropped: [] } satisfies GoalProposal }),
     run: async () => done(1, { data: [[EVIL, "t"]] }),
   });
   store.update({ starts: [{ value: A.value, type: "address" }], goals: [{ kind: "type", type: "asset" }], values: emptyValues([A]), tab: "values", selected: valueKey(A.type, A.value) });
@@ -189,7 +190,7 @@ test("a model's proposal changes the goals only when accepted", async () => {
   const { d, store } = setup(catalogue(), health({ goals_enabled: true }));
   const proposal: GoalProposal = {
     goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", why: "to find the host", reachable: true }, { goal: { kind: "inventory", inventory: "assets" }, key: "inventory:assets", why: "is it ours", reachable: true }],
-    starts: [{ type: "address", value: "192.0.2.10", why: "named in the question", from: "question" }], note: "", model: "m",
+    starts: [{ type: "address", value: "192.0.2.10", why: "named in the question", from: "question" }], note: "", model: "m", start_types: [], dropped: [],
   };
   const api = fakeApi({ planGoals: async () => ({ ok: true, proposal }) });
   d.root.append(makeGoals(d.h, d.s, store, api));

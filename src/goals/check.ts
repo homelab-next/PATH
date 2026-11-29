@@ -2,6 +2,7 @@
 import type { Json } from "../base/canonical";
 import { validate } from "../base/schema";
 import type { Observables } from "../catalogue/observables";
+import type { Registry } from "../catalogue/registry";
 import type { Catalogue } from "../catalogue/views";
 import { CONTROL } from "../connectors/shared";
 import type { Goal } from "../plan/search";
@@ -9,7 +10,15 @@ import { goalSchema } from "./schema";
 
 export interface ProposedGoal { goal: Goal; key: string; why: string; reachable: boolean }
 export interface ProposedStart { type: string; value: string; why: string; from: "question" | "model" }
-export interface GoalProposal { goals: ProposedGoal[]; starts: ProposedStart[]; note: string; model: string }
+export interface ProposedStartType { type: string; why: string; from: "model" }
+export interface DroppedItem { kind: "start" | "goal"; id: string; reason: string }
+export interface GoalProposal {
+  goals: ProposedGoal[]; starts: ProposedStart[]; note: string; model: string;
+  /** Kinds of value the analyst has without a value; never a value start's type (that one is merged into it). */
+  start_types: ProposedStartType[];
+  /** What the catalogue check took out, and why. A dropped goal stays in `goals`. */
+  dropped: DroppedItem[];
+}
 
 const WHY_MAX = 240;
 const CONTROLS = new RegExp(CONTROL.source, "g");
@@ -30,15 +39,24 @@ export function recogniseStarts(question: string, observables: Observables): Pro
   return out;
 }
 
-/** Disposes of a model's answer: schema, ids of the right kind, then silently drops what the question and the types do not support. */
-export function checkAnswer(catalogue: Catalogue, observables: Observables, question: string, answer: Json):
-  { goals: { goal: Goal; why: string }[]; starts: ProposedStart[]; note: string } | { problems: string[] } {
+/** The types some non-profile pivot takes: the only start types a route can leave from. */
+export function takenTypes(registry: Registry): Set<string> {
+  return new Set(registry.pivots().filter((p) => p.profile !== true).map((p) => p.from));
+}
+
+/**
+ * Disposes of a model's answer: schema, ids of the right kind, then silently drops what the question and the types do not support.
+ * A proposed start type is dropped, with the reason, when no pivot in `takes` takes it (by default, every catalogue pivot's from-type;
+ * the caller with a registry passes `takenTypes`), and merged silently when it is already a value start's type.
+ */
+export function checkAnswer(catalogue: Catalogue, observables: Observables, question: string, answer: Json, takes?: ReadonlySet<string>):
+  { goals: { goal: Goal; why: string }[]; starts: ProposedStart[]; start_types: ProposedStartType[]; dropped: DroppedItem[]; note: string } | { problems: string[] } {
   const errors = validate(goalSchema(catalogue), answer);
   if (errors.length > 0) {
     const e = errors[0]!;
     return { problems: [`the answer does not match the schema: ${e.path === "" ? "" : `${e.path} `}${e.message}`] };
   }
-  const a = answer as { goals: { kind: string; id: string; why: string }[]; starts: { type: string; value: string; why: string }[]; note: string };
+  const a = answer as { goals: { kind: string; id: string; why: string }[]; starts: { type: string; value: string; why: string }[]; start_types: { type: string; why: string }[]; note: string };
   const types = new Set(catalogue.types.map((t) => t.id));
   const inventories = new Set(catalogue.inventories.map((i) => i.id));
   const problems: string[] = [];
@@ -61,5 +79,13 @@ export function checkAnswer(catalogue: Catalogue, observables: Observables, ques
     if (starts.some((x) => x.type === s.type && x.value === s.value)) continue;
     starts.push({ type: s.type, value: s.value, why: text(s.why), from: "model" });
   }
-  return { goals, starts, note: text(a.note) };
+  const takers = takes ?? new Set(catalogue.pivots.map((p) => p.from));
+  const start_types: ProposedStartType[] = [];
+  const dropped: DroppedItem[] = [];
+  for (const t of a.start_types) {
+    if (starts.some((s) => s.type === t.type) || start_types.some((x) => x.type === t.type) || dropped.some((d) => d.id === t.type)) continue;
+    if (!takers.has(t.type)) dropped.push({ kind: "start", id: t.type, reason: `no pivot takes a ${t.type}` });
+    else start_types.push({ type: t.type, why: text(t.why), from: "model" });
+  }
+  return { goals, starts, start_types, dropped, note: text(a.note) };
 }

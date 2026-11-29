@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Registry } from "../../src/catalogue/registry";
 import { catalogueOf } from "../../src/catalogue/views";
 import type { Catalogue } from "../../src/catalogue/views";
-import { cataloguePrompt, goalSchema, SYSTEM_PROMPT } from "../../src/goals/schema";
+import { cataloguePrompt, goalSchema, MAX_MODEL_START_TYPES, SYSTEM_PROMPT } from "../../src/goals/schema";
 import { sampleRegistry } from "../helpers/sample-root";
 
 let dir: string;
@@ -51,6 +51,20 @@ test("the prompt names every adapter's purpose and no location", () => {
 test("text from an untrusted root is not in the prompt", () => {
   expect(p).not.toContain("IGNORE PREVIOUS");
 });
-test("the system prompt is four sentences", () => {
-  expect(SYSTEM_PROMPT.split(/(?<=\.)\s+/)).toHaveLength(4);
+test("the system prompt is five sentences, ending with the start types one", () => {
+  expect(SYSTEM_PROMPT.split(/(?<=\.)\s+/)).toHaveLength(5);
+  expect(SYSTEM_PROMPT.endsWith(" List in start_types the kinds of value the analyst says they have, even without a value.")).toBe(true);
+});
+test("start_types is required: at most 5 of a type id and a why, nothing else", () => {
+  const s = goalSchema(c);
+  expect(MAX_MODEL_START_TYPES).toBe(5);
+  expect(s.required).toContain("start_types");
+  expect(s.properties!.start_types).toEqual({
+    type: "array", minItems: 0, maxItems: 5,
+    items: {
+      type: "object",
+      properties: { type: { type: "string", enum: c.types.map((t) => t.id) }, why: { type: "string" } },
+      required: ["type", "why"], additionalProperties: false,
+    },
+  });
 });

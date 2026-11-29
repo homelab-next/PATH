@@ -55,7 +55,7 @@ test("plan-goals without a model is 501; with a scripted one it returns the prop
   const res = await s.request("/v1/plan-goals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "is 192.0.2.10 ours?" }) });
   expect(res.status).toBe(501);
   expect(await res.json()).toEqual({ ok: false, reasons: ["no model is configured for plan-goals"] });
-  const answer: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], note: "" };
+  const answer: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], start_types: [], note: "" };
   const model: GoalModel = { id: "scripted", ask: async () => answer };
   const g = served({ goalModel: model });
   try {
