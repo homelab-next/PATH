@@ -13,6 +13,8 @@ import type { GoalModel } from "../goals/model";
 import { VERSION } from "../version";
 import { followRoutes } from "../plan/follow";
 import type { HopRun } from "../plan/follow";
+import { explore, EXPLORE_CAPS } from "../plan/explore";
+import type { ExploreInput, ExploreSort, ExploreStart } from "../plan/explore";
 import { renderPivot } from "../plan/render";
 import { planRoutes, SEARCH_CAPS } from "../plan/search";
 import type { Goal, PlanInput, Start } from "../plan/search";
@@ -53,12 +55,29 @@ const PLAN_PROPS: Record<string, Schema> = {
   goals: { type: "array", maxItems: SEARCH_CAPS.goals, items: GOAL },
   window: WINDOW, limits: LIMITS,
 };
+const EXPLORE_START: Schema = { type: "object", additionalProperties: false, required: ["type"], properties: { type: str, value: { type: ["string", "null"] } } };
+const EXPLORE_LIMITS: Schema = {
+  type: "object", additionalProperties: false,
+  properties: {
+    max_hops: { type: "integer", minimum: 1, maximum: EXPLORE_CAPS.max_hops }, max_routes: { type: "integer", minimum: 1, maximum: EXPLORE_CAPS.max_routes },
+    max_weight: { type: ["number", "null"], minimum: 0 }, allow_unconfirmed: { type: "boolean" },
+  },
+};
+const EXPLORE_PROPS: Record<string, Schema> = {
+  starts: { type: "array", maxItems: EXPLORE_CAPS.starts, items: EXPLORE_START },
+  goals: { type: "array", maxItems: EXPLORE_CAPS.goals, items: GOAL },
+  window: WINDOW,
+  taken: { type: "array", maxItems: EXPLORE_CAPS.taken, items: str },
+  sort: { type: "string", enum: ["hops", "cost"] },
+  limits: EXPLORE_LIMITS,
+};
 const RENDER_PROPS: Record<string, Schema> = { pivot: str, value: str, window: WINDOW };
 const object = (properties: Record<string, Schema>, required: string[]): Schema => ({ type: "object", additionalProperties: false, required, properties });
 
 const SCHEMAS = {
   recognise: object({ values: { type: "array", maxItems: MAX_RECOGNISE, items: str } }, ["values"]),
   routes: object(PLAN_PROPS, ["starts", "goals"]),
+  explore: object(EXPLORE_PROPS, ["starts", "goals"]),
   render: object(RENDER_PROPS, ["pivot", "value"]),
   goals: object({ question: { type: "string", minLength: 1, maxLength: MAX_QUESTION }, starts: PLAN_PROPS.starts!, window: WINDOW }, ["question"]),
   // no field carries query text: a body that names one is refused for its unexpected property
@@ -84,6 +103,15 @@ function planInput(b: Record<string, Json>): PlanInput {
   return {
     starts: b.starts as unknown as Start[], goals: b.goals as unknown as Goal[], window: windowOf(b.window),
     ...(b.limits !== undefined ? { limits: b.limits as unknown as PlanInput["limits"] } : {}),
+  };
+}
+
+function exploreInput(b: Record<string, Json>): ExploreInput {
+  return {
+    starts: b.starts as unknown as ExploreStart[], goals: b.goals as unknown as Goal[], window: windowOf(b.window),
+    ...(b.taken !== undefined ? { taken: b.taken as string[] } : {}),
+    ...(b.sort !== undefined ? { sort: b.sort as ExploreSort } : {}),
+    ...(b.limits !== undefined ? { limits: b.limits as unknown as ExploreInput["limits"] } : {}),
   };
 }
 
@@ -154,6 +182,10 @@ export const ROUTES: Record<string, Route> = {
   "/v1/routes": {
     method: "POST", needsRun: false,
     handle: shaped(SCHEMAS.routes, async (ctx, b) => orBadRequest(async () => answer(planRoutes(ctx.registry, ctx.observables, planInput(b))))),
+  },
+  "/v1/explore": {
+    method: "POST", needsRun: false,
+    handle: shaped(SCHEMAS.explore, async (ctx, b) => orBadRequest(async () => answer(explore(ctx.registry, ctx.observables, exploreInput(b))))),
   },
   "/v1/render": {
     method: "POST", needsRun: false,
