@@ -38,12 +38,22 @@ function windowDays(window: TimeWindow): { first: string; last: string } | null 
   return { first: new Date(start).toISOString().slice(0, 10), last: new Date(end - 1).toISOString().slice(0, 10) };
 }
 
+/** A plain name, the only thing a double-quoted text can be as an identifier. */
+const PLAIN_NAME = /^[A-Za-z_][\w$]*$/;
+/**
+ * The statement with every double-quoted text that cannot be a name (`"$.id"`, which SQLite reads as a string) written as an empty
+ * string literal, so the words inside it are not billed as columns. Single-quoted literals are emptied by stripForAnalysis already.
+ */
+function textOnlyStrings(sql: string): string {
+  return sql.replace(QUOTED, (m, _single: string | undefined, double: string | undefined) => (double !== undefined && !PLAIN_NAME.test(double.replace(/""/g, '"')) ? "''" : m));
+}
+
 /**
  * What the statement would scan and cost. `sql` is the request's text (placeholders left in, and not counted as columns); `opened` the
  * tables its plan opens (planTables), each priced whether or not the text names it, so the bill never undercounts a table it reads. Pure.
  */
 export function scanOf(sql: string, window: TimeWindow, catalog: Pick<LakeCatalog, "tables" | "partitions">, pricing: Pricing, opened: readonly string[] = []): Scan {
-  const s = stripForAnalysis(sql.replace(PLACEHOLDER, " null "));
+  const s = stripForAnalysis(textOnlyStrings(sql.replace(PLACEHOLDER, " null ")));
   const star = SELECT_STAR.test(s);
   const days = windowDays(window);
   let bytesScanned = 0;

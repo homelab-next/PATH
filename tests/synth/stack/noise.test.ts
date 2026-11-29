@@ -217,3 +217,19 @@ test("two stack builds of the same params give the same digest and the same file
   const alerts = tablesOf("stack").find((t) => t.name === "wazuh_alerts")!;
   expect(() => noiseRows(alerts, 0, company)).toThrow(/derived/);
 });
+
+test("Windows servers see remote desktop logons (type 10) from the company's workstations, as the README's chain reads them", () => {
+  const servers = new Set(world.agents.filter((a) => a.role === "server" && a.platform === "windows").map((a) => a.name));
+  expect(servers.size).toBeGreaterThan(0);
+  const rdp = all("SELECT agent_name, data_json FROM wazuh_events WHERE json_extract(data_json, '$.win.system.eventID') = '4624' AND json_extract(data_json, '$.win.eventdata.logonType') = '10'");
+  expect(rdp.length).toBeGreaterThan(0);
+  const workstations = new Set(world.hosts.filter((h) => h.role === "workstation").map((h) => h.ip));
+  const accounts = new Set(company.users.map((u) => u.account));
+  for (const r of rdp) {
+    expect(servers.has(String(r.agent_name))).toBe(true);
+    const e = (JSON.parse(String(r.data_json)) as { win: { eventdata: Record<string, string> } }).win.eventdata;
+    expect(workstations.has(e.ipAddress!)).toBe(true);
+    expect(accounts.has(e.targetUserName!)).toBe(true);
+    expect(e.logonProcessName).not.toBe("Advapi");
+  }
+});

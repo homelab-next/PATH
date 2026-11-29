@@ -117,7 +117,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   try {
     const company = makeCompany(p);
     const placed = placeStorylines(stories, company);
-    const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts });
+    const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
     const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...mess.transforms] });
 
     for (const rel of copies) {

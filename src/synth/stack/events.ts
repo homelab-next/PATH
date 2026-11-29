@@ -86,11 +86,19 @@ export function kindEventRows(fail: (what: string) => never, path: string, e: Ki
   }
 }
 
-/** A plain stack row's columns it leaves out: `ingested_at` a moment after the event, SafeLine's epoch seconds the event's, every other null (as the background leaves them). */
-export function fillStackRow(table: TableSpec, row: Row, ms: number, rng: Rng): void {
+/** The honeypot's columns every background row holds, from the stack world: the trap's host and the edge address it listens on. */
+const HONEYPOT_DEFAULTS = (company: Company): Record<string, string> => { const w = worldOf(company); return { honeypot_host: w.dmz.honeypot.name, dest_ip: w.edge[1]! }; };
+
+/**
+ * A plain stack row's columns it leaves out: `ingested_at` a moment after the event, SafeLine's epoch seconds the event's,
+ * the honeypot's host and listening address as the background's, every other null (as the background leaves them).
+ */
+export function fillStackRow(table: TableSpec, row: Row, ms: number, rng: Rng, company: Company): void {
+  const defaults = table.name === "honeypot_events" ? HONEYPOT_DEFAULTS(company) : {};
   for (const c of table.columns) {
     if (Object.hasOwn(row, c.name)) continue;
-    if (c.name === "ingested_at") row[c.name] = iso(ms + rng.int(1000, 30000));
+    if (Object.hasOwn(defaults, c.name)) row[c.name] = defaults[c.name]!;
+    else if (c.name === "ingested_at") row[c.name] = iso(ms + rng.int(1000, 30000));
     else if (EPOCH_COLUMNS.has(c.name) && c.sql === "INTEGER") row[c.name] = Math.floor(ms / 1000);
     else row[c.name] = null;
   }

@@ -45,6 +45,7 @@ export const LINES: readonly Line[] = Object.freeze([
   { name: "srv.4634", group: "windows_server", rate: 15, rule: "100102" },
   { name: "srv.4672", group: "windows_server", rate: 3, rule: "100103" },
   { name: "srv.4625", group: "windows_server", rate: 1, rule: "100101" },
+  { name: "srv.rdp", group: "windows_server", rate: 0.5, rule: "100100" },
   { name: "srv.sysmon1", group: "windows_server", rate: 6, rule: "100200" },
   { name: "srv.sysmon3", group: "windows_server", rate: 4, rule: "100201" },
   { name: "lx.execve", group: "linux", rate: 20, rule: "100300" },
@@ -167,7 +168,13 @@ const FALSE_ALERTS: { signature: string; category: string; severity: number }[] 
 ];
 const URI = ["/", "/index.html", "/login", "/api/v2/items", "/static/app.js", "/assets/logo.png", "/cart", "/account/orders", "/help"];
 const WEB_AGENTS = ["ExampleBrowser/4.2 (Examplix 12)", "SampleFox/118 (Demo OS 14)", "example-monitor/1.0", "SampleBot/2.1 (+https://bot.example)"];
-const WAF_URIS = ["/search?q=", "/login", "/api/v1/items?id=", "/admin/console", "/cart/add?item=", "/products/view?ref=", "/upload", "/account/reset?token="];
+/** The paths the WAF sees (each written with a number after it), the scanners' and the passed ones alike. */
+export const WAF_URIS: readonly string[] = [
+  "/search?q=", "/login", "/api/v1/items?id=", "/admin/console", "/cart/add?item=", "/products/view?ref=", "/upload", "/account/reset?token=",
+  "/files/view?path=", "/catalog/item?id=", "/help/search?q=", "/static/app.js?v=",
+];
+/** The share of Caddy's requests that are ones the WAF passed with a query (a path of WAF_URIS and a number), answered 200, 404 or 400. */
+const PASSED_SHARE = 0.1;
 const ATTACKS: { type: string; risk: string }[] = [
   { type: "sqli", risk: "high" }, { type: "xss", risk: "medium" }, { type: "path_traversal", risk: "high" }, { type: "scanner", risk: "low" }, { type: "backdoor_probe", risk: "medium" },
 ];
@@ -216,6 +223,14 @@ function archive(c: Company, day: number): Row[] {
         const from = prefix === "srv" ? r.pick(g.workstation.length > 0 ? g.workstation : c.hosts) : r.pick(servers);
         emit("winsec.logon", at(r), h.name, { target_user: prefix === "srv" ? from.owner : userOf(h), logon_type: "3", ip: from.ip, workstation: from.name.toUpperCase() });
       } else emit("winsec.logon", at(r), h.name, { target_user: userOf(h), logon_type: "2" });
+    }
+    // an administrator's remote desktop session to a server (4624, logon type 10) from a workstation
+    if (prefix === "srv") {
+      for (let i = 0; i < n("srv.rdp"); i++) {
+        const h = r.pick(hosts);
+        const from = r.pick(g.workstation.length > 0 ? g.workstation : c.hosts);
+        emit("winsec.logon", at(r), h.name, { target_user: admin(), logon_type: "10", ip: from.ip, workstation: from.name.toUpperCase() });
+      }
     }
     for (let i = 0; i < n(`${prefix}.4634`); i++) { const h = r.pick(hosts); emit("winsec.logoff", at(r), h.name, { target_user: prefix === "srv" ? r.pick(people).account : userOf(h), logon_type: prefix === "srv" ? "3" : "2" }); }
     for (let i = 0; i < n(`${prefix}.4625`); i++) { const h = r.pick(hosts); emit("winsec.logon_failed", at(r), h.name, { target_user: prefix === "srv" ? r.pick(people).account : userOf(h), logon_type: "2" }); }
@@ -362,8 +377,10 @@ function archive(c: Company, day: number): Row[] {
   // Caddy: the web front's requests from outside
   for (let i = 0; i < n("caddy.access"); i++) {
     const e = popular(r, c.externals);
+    const passed = r.chance(PASSED_SHARE);
     emit("caddy.access", anyTime(r, base), w.dmz.web.name, {
-      remote_ip: e.address, host: r.pick(w.apps), method: r.chance(0.15) ? "POST" : "GET", uri: r.pick(URI), status: r.pick([200, 200, 200, 304, 404]), user_agent: r.pick(WEB_AGENTS),
+      remote_ip: e.address, host: r.pick(w.apps), method: r.chance(0.15) ? "POST" : "GET",
+      uri: passed ? `${r.pick(WAF_URIS)}${String(r.int(1, 999))}` : r.pick(URI), status: passed ? r.pick([200, 404, 400]) : r.pick([200, 200, 200, 304, 404]), user_agent: r.pick(WEB_AGENTS),
     });
   }
   return out;
@@ -408,6 +425,11 @@ function honeypot(c: Company, day: number): Row[] {
   });
 }
 
+/** SafeLine's attack event ids: a day's events are numbered 10,000,000 + day * 1000 + i, the background's from i = 0. */
+export const safelineEventId = (day: number, i: number): number => 10_000_000 + day * 1000 + i;
+/** How many of a day's numbers the background uses (0 to this, exclusive); a storyline's events take numbers above them. */
+export const safelineNoiseCount = (c: Company): number => noisePlan(c).counts.safeline!;
+
 interface Attack { event: Row; requests: Row[] }
 /** A day's SafeLine attack events (from their stream) and each one's requests (from the requests' stream), counted into the event. */
 function safeline(c: Company, day: number): Attack[] {
@@ -422,7 +444,7 @@ function safeline(c: Company, day: number): Attack[] {
     const host = r.pick(w.apps);
     const start = Math.floor((base + r.int(0, DAY - 2 * HOUR)) / 1000);
     const end = start + r.int(5, 1800);
-    const id = 10_000_000 + day * 1000 + i;
+    const id = safelineEventId(day, i);
     const attack = r.pick(ATTACKS);
     const ua = r.pick(WEB_AGENTS);
     const requests = times(q.int(REQUESTS[0], REQUESTS[1]), () => {

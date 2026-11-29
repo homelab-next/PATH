@@ -4,7 +4,7 @@
 // it is synthetic: the company, its addresses (computed, never written out here) and its storylines.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -28,6 +28,7 @@ import { makeMess } from "../../src/synth/mess";
 import { TINY_PARAMS } from "../../src/synth/params";
 import { readGroundTruth, type GroundTruth } from "../../src/synth/truth";
 import type { TimeWindow } from "../../src/types";
+import { cleanUp } from "../helpers/temp-dir";
 
 const NINE = ["backup-job", "cloud-key", "crypto-miner", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "vpn-travel"];
 /** The content digest of the TINY_PARAMS company: the rows, not the file layout. A change to the generator, a storyline or the mess moves it. */
@@ -38,7 +39,7 @@ const GUARD_AT_V020 = "45802f3d4260a642a63ce930ee85645125b197fd040218a1e6c29d382
 const PERIOD: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-05T00:00:00.000Z" };
 const DAY_ONE: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-02T00:00:00.000Z" };
 
-let base: string;
+let base: string | undefined;
 let a: SynthBuild;
 let b: SynthBuild;
 let registry: Registry;
@@ -61,16 +62,18 @@ beforeAll(() => {
   lake = new Database(a.lake, { readonly: true });
 }, 120_000);
 afterAll(() => {
-  globalThis.fetch = realFetch;
-  for (const l of opened) l.close();
-  pool.closeAll();
-  lake.close();
-  rmSync(base, { recursive: true, force: true });
+  // every step runs and the suite's own folder goes by its exact path, even when a test failed or setup stopped short
+  cleanUp(base, [
+    () => { globalThis.fetch = realFetch; },
+    ...opened.map((l) => () => l.close()),
+    () => pool?.closeAll(),
+    () => lake?.close(),
+  ]);
 });
 
 /** A run log and a result store of their own, in the test folder, over the shared registry and pool. */
 function session(budgets: Record<string, number>): { deps: RunDeps; log: string; results: string } {
-  const dir = join(base, `session-${++sessions}`);
+  const dir = join(base!, `session-${++sessions}`);
   mkdirSync(dir);
   const log = join(dir, "run-log.sqlite");
   const results = join(dir, "results");
@@ -332,7 +335,7 @@ test("a truth's values are found in the lake by its storyline's task alone: star
   }
   const unreached = truth.entities.filter((e) => !seen.has(e.value) && e.value !== address).map((e) => `${e.role}: ${e.value}`);
   expect(unreached).toEqual([]);
-  expect(verifyLog(join(base, `session-${sessions}`, "run-log.sqlite"), { results: join(base, `session-${sessions}`, "results") }).ok).toBe(true);
+  expect(verifyLog(join(base!, `session-${sessions}`, "run-log.sqlite"), { results: join(base!, `session-${sessions}`, "results") }).ok).toBe(true);
 });
 
 const ROOT = join(import.meta.dir, "..", "..");

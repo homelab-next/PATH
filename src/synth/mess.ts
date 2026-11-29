@@ -21,8 +21,12 @@ export const DROP_RULES = ["gap", "coverage", "dns_guest"] as const;
 export type DropRule = (typeof DROP_RULES)[number];
 /** True for a row a drop rule must leave where it is (a storyline's evidence). */
 export type KeepRow = (rule: DropRule, table: TableSpec, row: Row) => boolean;
-/** `keep`: rows the drop rules leave. `hosts`: the hosts storylines name, which are never the renamed host or the randomised device. */
-export interface MessOptions { keep?: KeepRow; hosts?: ReadonlySet<string> }
+/**
+ * `keep`: rows the drop rules leave. `hosts`: the hosts storylines name, which are never the renamed host or the randomised device.
+ * `held`: by drop rule, the archive rows of the storylines that rule must leave; the stack gap's window is drawn clear of their
+ * sensor rows, so the window it declares is truly empty. The generic mess does not read it.
+ */
+export interface MessOptions { keep?: KeepRow; hosts?: ReadonlySet<string>; held?: ReadonlyMap<DropRule, readonly Row[]> }
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

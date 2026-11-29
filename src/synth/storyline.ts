@@ -13,13 +13,13 @@ import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
-import { worldOf } from "./stack/noise";
+import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
 import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
-/** The pools of a stack storyline: the generic ones and Sysmon-style GUIDs. */
-export const STACK_POOLS = [...POOLS, "guid"] as const;
+/** The pools of a stack storyline: the generic ones, Sysmon-style GUIDs and SafeLine attack event ids (numbered in the noise's own series). */
+export const STACK_POOLS = [...POOLS, "guid", "waf_event"] as const;
 export type Pool = (typeof STACK_POOLS)[number];
 
 /** What a member of each pool offers a template, each with the longest it renders to (the bound the truth's limits are checked against). */
@@ -33,6 +33,7 @@ const FIELDS: Record<Pool, Record<string, number>> = {
   new_device: { name: 8, ip: 15, mac: 17, mac_tail: 5, vendor: 24, site: 8 },
   sha256: { value: 64 },
   guid: { value: 38 },
+  waf_event: { id: 8 },
 };
 /** The `where` keys of each pool, and the values each may take (null: any text; "boolean": true or false). */
 const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> = {
@@ -45,17 +46,21 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
   new_device: { vendor: null, random_mac: "boolean", site: null },
   sha256: {},
   guid: {},
+  waf_event: {},
 };
 /** A stack storyline may also pick a host by its platform, as the stack's agents run Windows or Linux. */
 const STACK_HOST_WHERE: Record<string, readonly string[] | null | "boolean"> = { ...WHERE.host, platform: ["windows", "linux"] };
 const whereOf = (pick: Pool, stack: boolean): Record<string, readonly string[] | null | "boolean"> => (stack && pick === "host" ? STACK_HOST_WHERE : WHERE[pick]);
 const PLURAL: Record<Pool, string> = {
   user: "users", host: "hosts", site: "sites", external_address: "external addresses", external_domain: "external domains",
-  access_point: "access points", new_device: "new devices", sha256: "hashes", guid: "guids",
+  access_point: "access points", new_device: "new devices", sha256: "hashes", guid: "guids", waf_event: "SafeLine attack events",
 };
 const EVENT_FIELDS: Record<string, number> = { ts: 24, index: 6 };
-/** A stack event's fields add a Sysmon-style GUID and a Zeek-style uid, each drawn from the storyline's events stream. */
-const STACK_EVENT_FIELDS: Record<string, number> = { ...EVENT_FIELDS, guid: 38, uid: 18 };
+/**
+ * A stack event's fields add a Sysmon-style GUID, a Zeek-style uid, 32 lowercase hex characters (a WAF request id, as the
+ * background's) and a number from 1 to 999 (a URI's, as the background's), each drawn from the storyline's events stream.
+ */
+const STACK_EVENT_FIELDS: Record<string, number> = { ...EVENT_FIELDS, guid: 38, uid: 18, hex: 32, num: 3 };
 const RESERVED = new Set(["params", "each", "event"]);
 /** Vendors of devices the company does not own; each has a block of addresses of its own (an invented OUI). */
 const DEVICE_VENDORS = ["Example Screens", "Sample Gadgets", "Demo Wearables", "Placeholder Audio"];
@@ -347,6 +352,10 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
   });
 
   const none: TemplateScope = { each: null, event: false };
+  // a SafeLine attack event id is numbered on the day of the storyline's first SafeLine event, so one must be written
+  for (const [name, spec] of Object.entries(cast)) {
+    if (spec.pick === "waf_event" && !events.some((e) => !isKind(e) && e.table === "safeline_attack_events")) c.fail(`cast ${name} picks waf_event, which is numbered on the day of the storyline's first safeline_attack_events event, and it writes none`);
+  }
   const quiet: QuietSpec[] = [];
   if (o.quiet !== undefined) {
     if (!Array.isArray(o.quiet)) c.fail("quiet must be a list");
@@ -600,7 +609,7 @@ function newDevice(r: Rng, spec: CastSpec, company: Company, taken: Set<string>)
 }
 
 /** The cast of one storyline, or why it cannot be drawn. Draws into a copy of what is taken, kept only when the whole cast is drawn. */
-function drawCast(s: Storyline, company: Company, drawn: Drawn): { cast: Record<string, Member[]>; keys: Set<string> } | string {
+function drawCast(s: Storyline, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
   const taken = new Set(drawn.used);
   const keyOf = new Map<Member, string | null>();
   const cast: Record<string, Member[]> = {};
@@ -623,6 +632,18 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn): { cast: Record<
         while (taken.has(`guid:${v}`)) v = drawGuid(guids);
         taken.add(`guid:${v}`);
         members.push({ value: v });
+      }
+    } else if (spec.pick === "waf_event") {
+      // numbered as the background numbers that day's attack events, above the numbers the background uses
+      const first = s.events.find((e): e is TableEventSpec => !isKind(e) && e.table === "safeline_attack_events")!;
+      const day = Math.floor((startMs + first.at_ms - dayStart(company.params, 0)) / DAY);
+      const lo = safelineNoiseCount(company);
+      for (let i = 0; i < n; i++) {
+        let v = safelineEventId(day, r.int(lo, 999));
+        for (let tries = 0; taken.has(`waf:${v}`) && tries < 1000; tries++) v = safelineEventId(day, r.int(lo, 999));
+        if (taken.has(`waf:${v}`)) return `cast ${name}: no SafeLine attack event number is left on its day`;
+        taken.add(`waf:${v}`);
+        members.push({ id: String(v) });
       }
     } else if (spec.pick === "sha256") {
       for (let i = 0; i < n; i++) {
@@ -739,21 +760,28 @@ function networkOf(row: Row, company: Company): string {
   return "";
 }
 
-function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company): { table: string; row: Row; ms: number }[] {
+/** A stack row's time moved off its scheduled whole second or minute (identity in the generic layout, which draws nothing). */
+type Shift = (ms: number, table: string) => number;
+const NO_SHIFT: Shift = (ms) => ms;
+
+function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT): { table: string; row: Row; ms: number }[] {
   const stack = layoutOf(company.params) === "stack";
   const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params)).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
   const n = e.repeat === null ? 1 : over !== null ? over.length : e.repeat.count!;
   const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
   const guid = stack && usesEventField(texts, "guid"), uid = stack && usesEventField(texts, "uid");
+  const hex = stack && usesEventField(texts, "hex"), num = stack && usesEventField(texts, "num");
   const fail = (what: string): never => { throw new StorylineError(`storyline ${s.id}: ${what}`); };
   const out: { table: string; row: Row; ms: number }[] = [];
   for (let k = 0; k < n; k++) {
     const jitter = e.repeat !== null && e.repeat.jitter_s > 0 ? r.int(0, Math.round(e.repeat.jitter_s * S)) : 0;
-    const ms = startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)) + jitter;
+    const ms = shift(startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)) + jitter, isKind(e) ? "wazuh_events" : e.table);
     const event: Member = { ts: iso(ms), index: String(k) };
     if (guid) event.guid = drawGuid(r);
     if (uid) event.uid = drawZeekUid(r);
+    if (hex) event.hex = r.hex(32);
+    if (num) event.num = String(r.int(1, 999));
     const each = over?.[k] ?? null;
     if (isKind(e)) {
       for (const row of kindEventRows(fail, `events[${i}]`, e, ms, (v) => render(v, s, cast, each, event), company, r)) out.push({ table: "wazuh_events", row, ms });
@@ -779,7 +807,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
     if (stack) {
       if (tb.columns.some((c) => c.name === "site") && !Object.hasOwn(row, "site")) row.site = stackSiteOf(row, company);
       if (tb.columns.some((c) => c.name === "network") && !Object.hasOwn(row, "network")) row.network = stackNetworkOf(row, company);
-      fillStackRow(tb, row, ms, r);
+      fillStackRow(tb, row, ms, r, company);
     } else {
       for (const c of tb.columns) {
         if (c.name === "ts" || c.name === "dt" || Object.hasOwn(row, c.name)) continue;
@@ -791,7 +819,45 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
   return out;
 }
 
-/** Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`. */
+/** The tables whose background times fall on whole seconds (SafeLine's event time is its epoch-second start_at). */
+const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events"]);
+
+/**
+ * The stack's shift of a storyline's times, from the storyline's shape stream: a time on a whole minute moves up to 59.999 s
+ * later, one on a whole second up to 0.999 s (whole seconds for SafeLine's events), so its milliseconds and seconds fall as the
+ * background's do. A time never passes the next scheduled time of the storyline (so the order holds) nor the end of its day.
+ */
+function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]>, shape: Rng): Shift {
+  const scheduled = [...new Set(s.events.flatMap((e) => {
+    const n = e.repeat === null ? 1 : e.repeat.over !== null ? cast[e.repeat.over]!.length : e.repeat.count!;
+    return Array.from({ length: n }, (_, k) => startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)));
+  }))].sort((a, b) => a - b);
+  return (ms, table) => {
+    const next = scheduled.find((x) => x > ms) ?? Number.POSITIVE_INFINITY;
+    const dayEnd = Math.floor(ms / DAY) * DAY + DAY;
+    const room = ms % (60 * S) === 0 ? 60 * S - 1 : ms % S === 0 ? S - 1 : 0;
+    const cap = Math.min(room, next - ms - 1, dayEnd - ms - 1);
+    if (cap <= 0) return ms;
+    const j = shape.int(0, cap);
+    return ms + (WHOLE_SECOND_TABLES.has(table) ? Math.floor(j / S) * S : j);
+  };
+}
+
+/**
+ * A stack storyline's SafeLine attack events closed as the background's are: `end_at` at the last of its requests (the
+ * waf_requests rows with its id), `updated_at` 1 to 60 s after, unless the manifest gives them.
+ */
+function closeAttacks(s: Storyline, byTable: Map<string, { row: Row; ms: number }[]>, shape: Rng): void {
+  const given = new Set(s.events.flatMap((e) => (!isKind(e) && e.table === "safeline_attack_events" ? Object.keys(e.row) : [])));
+  for (const { row } of byTable.get("safeline_attack_events") ?? []) {
+    const times = (byTable.get("waf_requests") ?? []).filter((x) => x.row.event_id === row.id).map((x) => x.ms);
+    if (times.length === 0) continue;
+    const end = Math.max(Math.floor(Math.max(...times) / S), Number(row.start_at));
+    if (!given.has("end_at")) row.end_at = end;
+    if (!given.has("updated_at")) row.updated_at = Number(row.end_at) + shape.int(1, 60);
+  }
+}
+
 /** A row as a table stores it, as one string: every column, `dt` the day of `ts`. What the mess is handed, so a storyline row is known by it. */
 function storedKey(t: TableSpec, row: Row): string {
   const o: Record<string, Json> = {};
@@ -804,10 +870,11 @@ function storedKey(t: TableSpec, row: Row): string {
  * `keep` is for the mess (makeMess's `keep`): true for a storyline's row, so a drop rule leaves it, unless that storyline names the rule.
  * `hosts` is for the mess too (makeMess's `hosts`): every company host a cast holds, as a host or as a user's workstation;
  * in the stack layout, every host a cast picks and every company host a storyline's rows (a cell or a JSON leaf) or quiet name.
+ * `held` is for the mess too (makeMess's `held`): by drop rule, the archive rows of the storylines it must leave.
  * `quiet` takes out of a day's rows those that name a quiet member's value (in any column) on its quiet days, except the
  * storylines' own rows; a build runs it before the mess.
  */
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform } {
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform; held: Map<DropRule, Row[]> } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
@@ -823,20 +890,24 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     const lo = Math.min(Math.floor(s.start.earliest * p.days), hi);
     const day = stream(p.seed, `story:${s.id}:start`).int(lo, hi);
     const startMs = dayStart(p, day) + s.start.hour * H;
-    const got = drawCast(s, company, drawn);
+    const got = drawCast(s, company, drawn, startMs);
     if (typeof got === "string") { left_out.push({ id: s.id, why: got }); continue; }
     for (const k of got.keys) drawn.used.add(k);
     const { cast } = got;
 
     const r = stream(p.seed, `story:${s.id}:events`);
+    const stackHere = layoutOf(p) === "stack";
+    const shape = stackHere ? stream(p.seed, `story:${s.id}:shape`) : null;
+    const shift = shape === null ? NO_SHIFT : stackShift(s, startMs, cast, shape);
     const byTable = new Map<string, { row: Row; ms: number }[]>();
     s.events.forEach((e, i) => {
-      for (const x of eventRows(s, i, e, startMs, cast, r, company)) {
+      for (const x of eventRows(s, i, e, startMs, cast, r, company, shift)) {
         const list = byTable.get(x.table) ?? [];
         list.push({ row: x.row, ms: x.ms });
         byTable.set(x.table, list);
       }
     });
+    if (shape !== null) closeAttacks(s, byTable, shape);
     const rows = new Map<string, Row[]>();
     let first = Number.POSITIVE_INFINITY, lastMs = Number.NEGATIVE_INFINITY;
     const reached = new Map<string, { rows: number; first: number; last: number }>();
@@ -940,5 +1011,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       });
     },
   };
-  return { placed, left_out, source, keep, hosts, quiet };
+  // by drop rule, the archive rows of the storylines that rule must leave (makeMess's `held`: the stack gap is drawn clear of them)
+  const held = new Map<DropRule, Row[]>(DROP_RULES.map((rule) => [rule, placed.filter((pl) => !pl.storyline.mess.includes(rule)).flatMap((pl) => pl.rows.get("wazuh_events") ?? [])]));
+  return { placed, left_out, source, keep, hosts, quiet, held };
 }

@@ -219,3 +219,21 @@ test("a table with widths (format 2) is priced by the widths of the columns name
   const counted = { ...WIDE, tables: [{ name: "wide", columns: ["event_timestamp", "agent_name", "data_json"], row_bytes: 738, partitioned: true }] };
   expect(scanOf("select data_json from wide where event_timestamp >= $from", day, counted, PLAIN).bytes_scanned).toBe(Math.ceil(DAY_BYTES * 2 / 3));
 });
+
+test("a JSON path in a string literal is not a column: json_extract(data_json, '$.id') bills data_json and the time, never id", () => {
+  const wide: Pick<LakeCatalog, "tables" | "partitions"> = {
+    tables: [{ name: "wazuh_alerts", columns: ["timestamp", "id", "data_json"], row_bytes: 748, partitioned: true, widths: [24, 24, 700] }],
+    partitions: [{ table: "wazuh_alerts", dt: "2026-10-01", rows: 10, bytes: 748_000_000 }],
+  };
+  const day = win("2026-10-01T00:00:00.000Z", "2026-10-02T00:00:00.000Z");
+  const want = Math.ceil(748_000_000 * (24 + 700) / 748);
+  // single-quoted, as every pivot writes it, and double-quoted, which SQLite also reads as a string when no column has that name
+  for (const sql of [
+    "select json_extract(data_json, '$.id') as x from wazuh_alerts where timestamp >= $from",
+    "select json_extract(data_json,'$.id') from wazuh_alerts where timestamp >= $from",
+    'select json_extract(data_json, "$.id") as x from wazuh_alerts where timestamp >= $from',
+    "select json_extract(data_json, '$.rule.id') as x from wazuh_alerts where timestamp >= $from and data_json like '%\"id\"%'",
+  ]) expect({ sql, bytes: scanOf(sql, day, wide, PLAIN).bytes_scanned }).toEqual({ sql, bytes: want });
+  // a quoted name that is a column is still the column
+  expect(scanOf('select "id", data_json from wazuh_alerts where timestamp >= $from', day, wide, PLAIN).bytes_scanned).toBe(748_000_000);
+});

@@ -93,7 +93,7 @@ test("tables a stack storyline may not write, hand-written JSON and kinds in a g
   const gen = (text: string, sentence: string): void => expect(refusedWith(text, "generic")).toBe(`storyline fixture-spray: ${sentence}`);
   gen(g((o) => { o.events[1] = { kind: "sshd.accepted", at: "+00:12:30", on: "srv-db01", fields: {} }; }), "events[1] names an event kind, which only a stack storyline may; a generic storyline writes rows with table: and row:");
   gen(g((o) => { o.events[1].row.user = "{{event.guid}}"; }), "events[1].row.user uses {{event.guid}}, and an event has no guid (ts, index)");
-  expect(refusedWith(spray((o) => { o.events[1].fields.user = "{{event.colour}}"; }), "stack")).toBe("storyline fixture-stack-spray: events[1].fields.user uses {{event.colour}}, and an event has no colour (ts, index, guid, uid)");
+  expect(refusedWith(spray((o) => { o.events[1].fields.user = "{{event.colour}}"; }), "stack")).toBe("storyline fixture-stack-spray: events[1].fields.user uses {{event.colour}}, and an event has no colour (ts, index, guid, uid, hex, num)");
 });
 
 // ---- Step 1: placing ---------------------------------------------------------------------------------------------------
@@ -125,7 +125,10 @@ test("kind events render through the kinds' renderers into wazuh_events; plain e
   expect(archive.slice(0, 4).map((r) => JSON.parse(String(r.data_json)).dstuser)).toEqual(others);
   const hp = pl.rows.get("honeypot_events")!;
   expect(hp.length).toBe(1);
-  expect(hp[0]!.event_time).toBe(iso(Date.parse(pl.start) + 20 * 60_000));
+  // scheduled on a whole minute, it falls within that minute, as the background's times fall
+  const hpAt = Date.parse(String(hp[0]!.event_time)) - (Date.parse(pl.start) + 20 * 60_000);
+  expect(hpAt).toBeGreaterThanOrEqual(0);
+  expect(hpAt).toBeLessThan(60_000);
   expect(Date.parse(String(hp[0]!.ingested_at))).toBeGreaterThan(Date.parse(String(hp[0]!.event_time)));
   expect(hp[0]!.http_status).toBeNull();
   expect(hp[0]!.cred_username).toBe(victim);
@@ -160,7 +163,12 @@ test("the guid pool and event guids and uids", () => {
   expect(pl.rows.get("waf_requests")![0]!.request_id).toMatch(/^C[A-Za-z0-9]{17}$/);
   const sl = pl.rows.get("safeline_attack_events")![0]!;
   const secs = Math.floor(Date.parse(String(sl.event_time)) / 1000);
-  expect([sl.start_at, sl.end_at, sl.updated_at]).toEqual([secs, secs, secs]);
+  // start_at is the event's second; end_at its last request's (never before the start); updated_at 1 to 60 s after, as the background's
+  const req = Math.floor(Date.parse(String(pl.rows.get("waf_requests")![0]!.event_time)) / 1000);
+  expect(sl.start_at).toBe(secs);
+  expect(sl.end_at).toBe(Math.max(secs, req));
+  expect(Number(sl.updated_at) - Number(sl.end_at)).toBeGreaterThanOrEqual(1);
+  expect(Number(sl.updated_at) - Number(sl.end_at)).toBeLessThanOrEqual(60);
 });
 
 test("the stack's site and network of a row read agent_ip, src_endpoint_ip, ip, client_ip and src_ip", async () => {

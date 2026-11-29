@@ -20,6 +20,8 @@ const HOUR = 60 * MINUTE;
 const SKEW_MS = 7 * MINUTE;
 const RESEND_MS = 20 * MINUTE;
 const GUEST_DROP = 0.6;
+/** How many times the gap's window is drawn before the first clear one in order is taken. */
+const GAP_DRAWS = 64;
 const ARCHIVE = "wazuh_events";
 const AGENTS = "wazuh_agents";
 /** The decoders of the sensors' rows: Zeek's two and Suricata's EVE (`json` on a sensor). */
@@ -91,13 +93,25 @@ export function makeStackMess(company: Company, opts: MessOptions = {}): Mess {
   const isSensorRow = (row: Row): boolean => sensors.has(String(row.agent_name)) && SENSOR_DECODERS.has(String(row.decoder_name));
   const isUnifi = (row: Row): boolean => row.decoder_name === "unifi-cef";
 
-  // gap: six hours of one day in the middle third in which no sensor wrote a Zeek or Suricata row.
+  // gap: six hours of one day in the middle third in which no sensor wrote a Zeek or Suricata row. The window is drawn clear
+  // of every storyline's sensor rows (re-drawn from the stream until it is, then the first clear one in order), so the
+  // declared window is truly empty; a period with no clear window is refused.
   {
     const r = stream(seed, "mess:stack:gap");
     const lo = Math.floor(p.days / 3);
     const hi = Math.max(lo, Math.ceil((2 * p.days) / 3) - 1);
-    const day = r.int(lo, hi);
-    const fromMs = dayStart(p, day) + r.int(7, 13) * HOUR;
+    const held = (opts.held?.get("gap") ?? []).filter(isSensorRow).map(timeOfRow);
+    const clear = (start: number): boolean => { const a = iso(start), b = iso(start + 6 * HOUR); return !held.some((t) => t >= a && t < b); };
+    const at = (d: number, h: number): number => dayStart(p, d) + h * HOUR;
+    let day = r.int(lo, hi);
+    let fromMs = at(day, r.int(7, 13));
+    for (let tries = 1; !clear(fromMs) && tries < GAP_DRAWS; tries++) { day = r.int(lo, hi); fromMs = at(day, r.int(7, 13)); }
+    if (!clear(fromMs)) {
+      const any = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).flatMap((d) => Array.from({ length: 7 }, (_, h) => ({ d, ms: at(d, 7 + h) }))).find((x) => clear(x.ms));
+      if (any === undefined) throw new Error(`the stack mess cannot place its sensor gap: every six hours from 07:00 to 13:00 on days ${lo} to ${hi} hold a storyline's sensor row`);
+      day = any.d;
+      fromMs = any.ms;
+    }
     const from = iso(fromMs), to = iso(fromMs + 6 * HOUR);
     notes.push(
       { source: "wazuh-archive", id: "sensor-gap", text: "No sensor sent a Zeek or Suricata row between the two times: an empty network answer there is a gap, not an absence.", from, to, kind: "gap" },

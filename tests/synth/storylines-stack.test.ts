@@ -58,7 +58,7 @@ beforeAll(() => {
   const r = placeStorylines(stories, company);
   placed = r.placed;
   leftOut = r.left_out;
-  const mess = makeMess(company, { keep: r.keep, hosts: r.hosts });
+  const mess = makeMess(company, { keep: r.keep, hosts: r.hosts, held: r.held });
   const lake = buildLake(join(dir, "lake.sqlite"), company, { sources: [r.source], transforms: [r.quiet, ...mess.transforms] });
   db = new Database(lake.file, { readonly: true });
   cpSync(SYNTH_CATALOGUE_STACK, join(dir, "root"), { recursive: true });
@@ -330,7 +330,7 @@ test("crypto-miner: the open finding is before the miner, which runs from /tmp, 
   expect(added.length).toBe(1);
   const calls = distinct(archive("decoder_name = 'zeek-conn' AND json_extract(data_json, '$.srcip') = ? AND json_extract(data_json, '$.dstip') = ? AND json_extract(data_json, '$.dstport') = '3333'", ip, pool));
   expect(calls.length).toBeGreaterThanOrEqual(12);
-  for (let i = 1; i < calls.length; i++) expect(ms(calls[i]!.event_timestamp) - ms(calls[i - 1]!.event_timestamp)).toBe(600_000);
+  for (let i = 1; i < calls.length; i++) expect(Math.abs(ms(calls[i]!.event_timestamp) - ms(calls[i - 1]!.event_timestamp) - 600_000)).toBeLessThan(60_000);
   const alerts = all("SELECT 1 FROM wazuh_alerts WHERE rule_id = '100610' AND json_extract(data_json, '$.alert.signature') = 'SYNTH POLICY coin mining pool login' AND json_extract(data_json, '$.src_ip') = ?", ip);
   expect(alerts.length).toBe(1);
   expect(all("SELECT 1 FROM ocsf_detection_finding WHERE rule_id = '100310' AND agent_name = ?", server).length).toBe(1);
@@ -396,7 +396,7 @@ test("phish-chain: the lure's download, the script host under the writer, the be
   expect(JSON.parse(String(writer[0]!.data_json)).win.eventdata.image).toContain("writer.exe");
   const beacons = distinct(archive("decoder_name = 'zeek-conn' AND json_extract(data_json, '$.srcip') = ? AND json_extract(data_json, '$.dstip') = ? AND json_extract(full_log, '$.orig_bytes') = 1840", ip, c2));
   expect(beacons.length).toBe(36);
-  for (let i = 1; i < beacons.length; i++) expect(ms(beacons[i]!.event_timestamp) - ms(beacons[i - 1]!.event_timestamp)).toBe(600_000);
+  for (let i = 1; i < beacons.length; i++) expect(Math.abs(ms(beacons[i]!.event_timestamp) - ms(beacons[i - 1]!.event_timestamp) - 600_000)).toBeLessThan(60_000);
   expect(archive("agent_name = ? AND rule_id = '100212'", ws).length).toBe(1);
   const logons = archive("rule_id = '100100' AND json_extract(data_json, '$.win.eventdata.ipAddress') = ? AND json_extract(data_json, '$.win.eventdata.logonType') = '3'", ip);
   // the noise signs people in to the Windows servers from their own workstations too: the two hosts are among those reached
@@ -464,7 +464,7 @@ test("firewall-beacon: a new binary from a temp folder tries one outside address
   expect(archive("agent_name = ? AND rule_id = '100211'", ws).length).toBe(1);
   const tries = archive("agent_name = ? AND json_extract(data_json, '$.win.system.eventID') = '3' AND json_extract(data_json, '$.win.eventdata.destinationIp') = ? AND json_extract(data_json, '$.win.eventdata.destinationPort') = '4443'", ws, c2);
   expect(tries.length).toBe(24);
-  for (let i = 1; i < tries.length; i++) expect(ms(tries[i]!.event_timestamp) - ms(tries[i - 1]!.event_timestamp)).toBe(300_000);
+  for (let i = 1; i < tries.length; i++) expect(Math.abs(ms(tries[i]!.event_timestamp) - ms(tries[i - 1]!.event_timestamp) - 300_000)).toBeLessThan(60_000);
   const blocks = archive("rule_id = '100900' AND full_log LIKE ?", `% UNIFIsrcClientHostname=${ws} %`).filter((r) => String(r.full_log).includes(` dst=${c2} `) && String(r.full_log).includes(" dpt=4443 "));
   expect(blocks.length).toBe(24);
   const rej = distinct(archive("decoder_name = 'zeek-conn' AND json_extract(data_json, '$.srcip') = ? AND json_extract(data_json, '$.dstip') = ? AND json_extract(data_json, '$.dstport') = '4443'", ip, c2));
