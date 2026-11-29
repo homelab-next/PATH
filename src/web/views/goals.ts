@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Goals: pick types and inventories; or ask a question and review what a model proposes. Nothing is added until the person accepts it.
+// Chips: one per goal, removed by hand; the model's start types are accepted one by one; what the catalogue check dropped is shown with why.
 import type { Goal } from "../../plan/search";
 import type { Api } from "../api";
 import { reasonText } from "../api";
 import { clear, keepFocus } from "../dom";
 import type { H } from "../dom";
 import type { S } from "../svg";
-import { typedStarts } from "../store";
+import { typedStarts, withStartsChanged } from "../store";
 import type { Store } from "../store";
 import { withStarts } from "./starts";
 
@@ -19,7 +20,8 @@ export function goalLabel(state: Store, g: Goal): string {
 
 export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
   const picks = h("fieldset", { class: "goal-picks" }, h("legend", null, "Reach"));
-  const el = h("section", { class: "goals", name: "Goals" }, h("h2", null, "Goals"), picks);
+  const chips = h("ul", { class: "chips", name: "Goal chips" });
+  const el = h("section", { class: "goals", name: "Goals" }, h("h2", null, "Goals"), picks, chips);
   const proposed = h("div", { class: "proposal" });
   const note = h("p", { class: "muted" });
   let accepted = new Set<string>();
@@ -27,7 +29,8 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
 
   const has = (g: Goal): boolean => state.state.goals.some((x) => same(x, g));
   const toggle = (g: Goal, on: boolean): void => {
-    state.update({ goals: on ? (has(g) ? state.state.goals : [...state.state.goals, g]) : state.state.goals.filter((x) => !same(x, g)), route: null });
+    const goals = on ? (has(g) ? state.state.goals : [...state.state.goals, g]) : state.state.goals.filter((x) => !same(x, g));
+    state.update(withStartsChanged(state.state, { goals, route: null }));
   };
   const boxes: { goal: Goal; input: HTMLInputElement }[] = [];
   const box = (g: Goal, label: string): HTMLElement => {
@@ -66,6 +69,13 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
     const p = state.state.proposal;
     clear(proposed);
     if (p === null) return;
+    const dropped = new Set(p.dropped.filter((x) => x.kind === "goal").map((x) => x.id));
+    const typeTitle = (type: string): string => state.state.catalogue?.types.find((t) => t.id === type)?.title ?? type;
+    const droppedLabel = (kind: "start" | "goal", id: string): string => {
+      if (kind === "start") return `start type ${typeTitle(id)}`;
+      const g = p.goals.find((x) => x.key === id);
+      return g === undefined ? `goal ${id}` : `goal ${goalLabel(state, g.goal)}`;
+    };
     const accept = (key: string, run: () => void): HTMLElement => accepted.has(key)
       ? h("span", { class: "tag tag-done" }, "accepted")
       : h("button", { type: "button", data: { action: "accept" }, on: { click: () => { accepted.add(key); run(); paintProposal(); } } }, "Accept");
@@ -74,15 +84,34 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
       h("ul", null,
         p.goals.map((g) => h("li", { class: "proposed" },
           h("span", { class: "tag proposed" }, "proposed by a model"), ` ${goalLabel(state, g.goal)}: `, g.why, g.reachable ? "" : " (no route reaches it)", " ",
-          accept(`goal:${g.key}`, () => toggle(g.goal, true)))),
+          dropped.has(g.key) ? h("span", { class: "tag" }, "dropped") : accept(`goal:${g.key}`, () => toggle(g.goal, true)))),
         p.starts.map((s) => h("li", { class: "proposed" },
           h("span", { class: "tag proposed" }, "proposed by a model"), ` start ${s.value} as ${state.state.catalogue?.types.find((t) => t.id === s.type)?.title ?? s.type}: `, s.why, " ",
           accept(`start:${s.type}:${s.value}`, () => {
             if (state.state.starts.some((x) => x.value === s.value)) return;
             const starts = [...state.state.starts, { value: s.value, type: s.type }];
-            state.update({ starts, values: withStarts(state.state.values, starts), route: null });
+            state.update(withStartsChanged(state.state, { starts, values: withStarts(state.state.values, starts), route: null }));
+          }))),
+        p.start_types.map((t) => h("li", { class: "proposed" },
+          h("span", { class: "tag proposed" }, "proposed by a model"), ` start type ${typeTitle(t.type)}: `, t.why, " ",
+          accept(`type:${t.type}`, () => {
+            if (state.state.startTypes.includes(t.type)) return;
+            state.update(withStartsChanged(state.state, { startTypes: [...state.state.startTypes, t.type] }));
           })))));
+    if (p.dropped.length > 0) {
+      proposed.append(h("h3", null, "Dropped by the catalogue check"),
+        h("ul", { class: "dropped" }, p.dropped.map((x) => h("li", null, droppedLabel(x.kind, x.id), ": ", x.reason))));
+    }
     if (p.note !== "") proposed.append(h("p", { class: "muted" }, p.note));
+  };
+
+  const paintChips = (): void => {
+    clear(chips);
+    chips.append(...state.state.goals.map((g) => {
+      const label = goalLabel(state, g);
+      return h("li", { class: "chip chip-goal" }, h("span", null, label), " ",
+        h("button", { type: "button", class: "chip-remove", name: `Remove ${label}`, data: { action: "remove-goal" }, on: { click: () => toggle(g, false) } }, "×"));
+    }));
   };
 
   const paint = (): void => {
@@ -90,6 +119,7 @@ export function makeGoals(h: H, _s: S, state: Store, api: Api): HTMLElement {
     if (shown === s.proposal && picksFor === s.catalogue && goalsFor === s.goals) return;
     keepFocus(el, () => {
       if (picksFor !== s.catalogue) paintPicks();
+      if (picksFor !== s.catalogue || goalsFor !== s.goals) paintChips();
       for (const b of boxes) b.input.checked = has(b.goal);
       if (shown !== s.proposal) paintProposal();
     });

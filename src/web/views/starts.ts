@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Starts: paste values; each is recognised by type, and the person can correct the type. A value with no type is listed and not sent.
+// Chips: every start with a type, with a value or without one; a type is added from the catalogue, a value typed on it, a chip removed.
 import type { Api } from "../api";
 import { reasonText } from "../api";
 import { clear, keepFocus } from "../dom";
 import type { H } from "../dom";
 import type { S } from "../svg";
+import { withStartsChanged } from "../store";
 import type { Store, StartItem } from "../store";
 import { valueKey } from "../valuegraph";
 import type { ValueGraph } from "../valuegraph";
@@ -24,13 +26,19 @@ export function makeStarts(h: H, _s: S, state: Store, api: Api): HTMLElement {
   const text = h("textarea", { class: "starts-text", name: "Starting values, one a line", placeholder: "One value a line" }) as HTMLTextAreaElement;
   const note = h("p", { class: "muted" });
   const list = h("ul", { class: "starts-list" });
-  const el = h("section", { class: "starts", name: "Starts" }, h("h2", null, "Starts"), text, note, list);
+  const chips = h("ul", { class: "chips", name: "Start chips" });
+  const adds = h("div", { class: "chip-adds", name: "Add a start type" });
+  const el = h("section", { class: "starts", name: "Starts" }, h("h2", null, "Starts"), text, note, list, chips, adds);
   let sequence = 0;
   let listed: StartItem[] | null = null;
+  let chipped: unknown[] = [];
 
-  const setStarts = (starts: StartItem[]): void => {
-    state.update({ starts, values: withStarts(state.state.values, starts), route: null });
+  /** Every change of the starts or start types goes through here: a real change clears the taken hops and the chosen route. */
+  const change = (starts: StartItem[], startTypes = state.state.startTypes): void => {
+    state.update(withStartsChanged(state.state, { starts, startTypes, values: withStarts(state.state.values, starts), route: null }));
   };
+  const setStarts = (starts: StartItem[]): void => { change(starts); };
+  const titleOf = (type: string): string => state.state.catalogue?.types.find((t) => t.id === type)?.title ?? type;
 
   const recognise = async (): Promise<void> => {
     const all = [...new Set(text.value.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== ""))];
@@ -58,10 +66,56 @@ export function makeStarts(h: H, _s: S, state: Store, api: Api): HTMLElement {
     return h("li", { class: s.type === null ? "untyped" : "typed" }, h("code", null, s.value), " ", select, s.type === null ? h("span", { class: "muted" }, " not sent") : null);
   };
 
+  const remove = (label: string, run: () => void): HTMLElement =>
+    h("button", { type: "button", class: "chip-remove", name: `Remove ${label}`, data: { action: "remove-start" }, on: { click: run } }, "×");
+
+  const typedChip = (s: StartItem, i: number): HTMLElement | null => {
+    if (s.type === null) return null;
+    const label = `${titleOf(s.type)} ${s.value}`;
+    return h("li", { class: "chip chip-start" }, h("span", null, titleOf(s.type)), " ", h("code", null, s.value), " ",
+      remove(label, () => { change(state.state.starts.filter((_, j) => j !== i)); }));
+  };
+  const typeChip = (type: string): HTMLElement => {
+    const field = h("input", { type: "text", class: "chip-value", name: `A value of ${titleOf(type)}`, placeholder: "a value", data: { action: "start-value", type } }) as HTMLInputElement;
+    field.addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key !== "Enter") return;
+      e.preventDefault();
+      const value = field.value.trim();
+      if (value === "") return;
+      const now = state.state.starts;
+      const starts = now.some((x) => x.value === value && x.type === type) ? now : [...now, { value, type }];
+      change(starts, state.state.startTypes.filter((t) => t !== type));
+    });
+    return h("li", { class: "chip chip-start" }, h("span", null, titleOf(type)), " ", field, " ",
+      remove(titleOf(type), () => { change(state.state.starts, state.state.startTypes.filter((t) => t !== type)); }));
+  };
+  const addType = (type: string): void => {
+    if (state.state.startTypes.includes(type)) return;
+    change(state.state.starts, [...state.state.startTypes, type]);
+  };
+
+  const paintChips = (): void => {
+    const s = state.state;
+    const key = [s.starts, s.startTypes, s.catalogue];
+    if (key.every((k, i) => k === chipped[i])) return;
+    chipped = key;
+    clear(chips);
+    chips.append(...s.starts.map(typedChip).filter((c): c is HTMLElement => c !== null), ...s.startTypes.map(typeChip));
+    clear(adds);
+    const types = s.catalogue?.types ?? [];
+    if (types.length > 0) {
+      adds.append(h("span", { class: "muted" }, "Add a start type: "),
+        ...types.map((t) => h("button", { type: "button", class: "chip-add", data: { action: "add-start-type", type: t.id }, on: { click: () => { addType(t.id); } } }, t.title)));
+    }
+  };
+
   const paint = (): void => {
-    if (listed === state.state.starts) return;
-    listed = state.state.starts;
-    keepFocus(el, () => { clear(list); list.append(...state.state.starts.map(item)); });
+    keepFocus(el, () => {
+      paintChips();
+      if (listed === state.state.starts) return;
+      listed = state.state.starts;
+      clear(list); list.append(...state.state.starts.map(item));
+    });
   };
   state.subscribe(paint);
   paint();
