@@ -12,6 +12,8 @@ import { proposeGoals } from "../goals/goals";
 import { chatModel } from "../goals/model";
 import { followRoutes } from "../plan/follow";
 import type { HopRun } from "../plan/follow";
+import { explore, EXPLORE_CAPS } from "../plan/explore";
+import type { ExploreLimits, ExploreSort, ExploreStart } from "../plan/explore";
 import { renderPivot } from "../plan/render";
 import { planRoutes } from "../plan/search";
 import type { Goal, PlanInput, SearchLimits, Start } from "../plan/search";
@@ -36,13 +38,14 @@ const WINDOW_OPTIONS: Record<string, Kind> = { "--from": "value", "--to": "value
 const PLAN_OPTIONS: Record<string, Kind> = {
   "--start": "many", "--goal": "many", ...WINDOW_OPTIONS, "--max-hops": "value", "--allow-unconfirmed": "flag",
 };
+const ROUTES_OPTIONS: Record<string, Kind> = { ...PLAN_OPTIONS, "--sort": "value", "--max": "value" };
 const RENDER_OPTIONS: Record<string, Kind> = { "--pivot": "value", "--value": "value", ...WINDOW_OPTIONS };
 
 const COMMANDS: Record<string, Command> = {
   serve: { options: { "--port": "value" }, summary: "serve the HTTP API (and the page) until interrupted" },
   catalogue: { options: {}, summary: "print the catalogue" },
   check: { options: {}, summary: "check the manifests; exit 1 when any is refused" },
-  routes: { options: PLAN_OPTIONS, summary: "plan routes from --start type=value to --goal <type> or inventory:<id>" },
+  routes: { options: ROUTES_OPTIONS, summary: "plan routes from --start <type>[=<value>] to --goal <type> or inventory:<id>" },
   render: { options: RENDER_OPTIONS, summary: "render a pivot's query for a value, contacting nothing" },
   goals: { options: {}, positional: "<question>", summary: "turn a question into proposed goals (needs a model)" },
   run: { options: { ...RENDER_OPTIONS, "--why": "value", "--budget": "value" }, summary: "send one pivot's lookup, logged (needs run.enabled)" },
@@ -109,13 +112,16 @@ function windowOf(p: Parsed): TimeWindow {
   return w;
 }
 
+const goalsOf = (p: Parsed): Goal[] =>
+  (p.opts.get("--goal") ?? []).map((g) => (g.startsWith("inventory:") ? { kind: "inventory", inventory: g.slice("inventory:".length) } : { kind: "type", type: g }));
+
 function planOf(p: Parsed): PlanInput {
   const starts: Start[] = (p.opts.get("--start") ?? []).map((s) => {
     const at = s.indexOf("=");
     if (at < 1) throw usageError(`--start takes type=value, not ${s}`);
     return { type: s.slice(0, at), value: s.slice(at + 1) };
   });
-  const goals: Goal[] = (p.opts.get("--goal") ?? []).map((g) => (g.startsWith("inventory:") ? { kind: "inventory", inventory: g.slice("inventory:".length) } : { kind: "type", type: g }));
+  const goals = goalsOf(p);
   if (starts.length === 0) throw usageError("at least one --start is required");
   if (goals.length === 0) throw usageError("at least one --goal is required");
   const limits: Partial<SearchLimits> = {};
@@ -123,6 +129,31 @@ function planOf(p: Parsed): PlanInput {
   if (hops !== null) limits.max_hops = hops;
   if (p.flags.has("--allow-unconfirmed")) limits.allow_unconfirmed = true;
   return { starts, goals, window: windowOf(p), ...(Object.keys(limits).length > 0 ? { limits } : {}) };
+}
+
+/** True when every --start is type=value: `routes` then prints today's plan, with the explorer's beside it when --sort or --max is given. */
+const everyStartHasValue = (p: Parsed): boolean => (p.opts.get("--start") ?? []).every((s) => s.includes("="));
+
+/** The explorer's input for `routes`: --start type or type=value, --sort, --max; a limit out of range is explore's refusal. */
+function exploreOf(p: Parsed, clampHops: boolean): { starts: ExploreStart[]; goals: Goal[]; window: TimeWindow; sort: ExploreSort; limits: Partial<ExploreLimits> } {
+  const sortGiven = one(p, "--sort");
+  if (sortGiven !== null && sortGiven !== "hops" && sortGiven !== "cost") throw usageError("--sort takes hops or cost");
+  const max = whole(p, "--max");
+  const starts: ExploreStart[] = (p.opts.get("--start") ?? []).map((s) => {
+    const at = s.indexOf("=");
+    if (at === 0 || s === "") throw usageError(`--start takes type or type=value, not ${s}`);
+    return at < 0 ? { type: s } : { type: s.slice(0, at), value: s.slice(at + 1) };
+  });
+  const goals = goalsOf(p);
+  if (starts.length === 0) throw usageError("at least one --start is required");
+  if (goals.length === 0) throw usageError("at least one --goal is required");
+  const limits: Partial<ExploreLimits> = {};
+  const hops = whole(p, "--max-hops");
+  // with values an old command never starts failing: its --max-hops is clamped, as planRoutes clamps it
+  if (hops !== null) limits.max_hops = clampHops ? Math.max(1, Math.min(hops, EXPLORE_CAPS.max_hops)) : hops;
+  if (max !== null) limits.max_routes = max;
+  if (p.flags.has("--allow-unconfirmed")) limits.allow_unconfirmed = true;
+  return { starts, goals, window: windowOf(p), sort: sortGiven === "cost" ? "cost" : "hops", limits };
 }
 
 const print = (x: unknown): void => { process.stdout.write(`${JSON.stringify(x, null, 2)}\n`); };
@@ -207,7 +238,16 @@ async function execute(name: string, p: Parsed, config: PivotConfig): Promise<Ex
       const { registry, observables, pool } = open(config);
       pool.closeAll();
       try {
-        print({ ok: true, ...planRoutes(registry, observables, planOf(p)) });
+        if (everyStartHasValue(p)) {
+          const input = planOf(p);
+          const plan = exploreOf(p, true);
+          const old = planRoutes(registry, observables, input);
+          // today's bytes unless the explorer is asked for (--sort or --max)
+          if (one(p, "--sort") === null && one(p, "--max") === null) print({ ok: true, ...old });
+          else print({ ok: true, ...old, explore: explore(registry, observables, plan) });
+        } else {
+          print({ ok: true, explore: explore(registry, observables, exploreOf(p, false)) });
+        }
       } catch (err) {
         if (err instanceof RangeError) return new Exit(1, err.message);
         throw err;

@@ -5,7 +5,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeSampleData } from "../../scripts/make-sample-data";
+import { Observables } from "../../src/catalogue/observables";
+import { Registry } from "../../src/catalogue/registry";
+import { explore } from "../../src/plan/explore";
+import type { ExploreInput } from "../../src/plan/explore";
+import { planRoutes } from "../../src/plan/search";
 import { cleanEnv } from "../helpers/clean-env";
+import { writeExplorerFixture } from "../helpers/explorer-fixture";
 import { copySample } from "../helpers/sample-root";
 
 const REPO = join(import.meta.dir, "../..");
@@ -118,4 +124,105 @@ test("the bin can be executed: a shebang for bun, then the SPDX line, and the fi
   expect(statSync(file).mode & 0o111).not.toBe(0);
   const mode = Bun.spawnSync(["git", "ls-files", "-s", "src/cli/pivot.ts"], { cwd: REPO, stdout: "pipe" }).stdout.toString();
   if (mode !== "") expect(mode).toStartWith("100755");
+});
+
+// pivot routes plans from types alone (v0.5.0): the explorer's plan under `explore`.
+function makeFixtureHome(name: string): { home: string; root: string } {
+  const home = join(dir, name);
+  const root = writeExplorerFixture(join(home, "fixture"));
+  mkdirSync(join(home, ".config", "pivot"), { recursive: true });
+  writeFileSync(join(home, ".config", "pivot", "config.yaml"), `data_dir: ${join(home, "data")}\nroots:\n  - path: ${root}\n    trusted: true\nrun:\n  enabled: false\n`);
+  return { home, root };
+}
+const exploreIn = (root: string, input: Omit<ExploreInput, "window"> & { window?: ExploreInput["window"] }): unknown => {
+  const registry = Registry.load([{ path: root, trusted: true, credentials: [] }]);
+  return JSON.parse(JSON.stringify(explore(registry, new Observables(registry.types()), { window: { from: null, to: null }, ...input })));
+};
+
+test("routes from types alone prints exactly ok and explore", () => {
+  const { home, root } = makeFixtureHome("types-only");
+  const r = pivot(home, "routes", "--start", "address", "--start", "email", "--goal", "account");
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  const out = JSON.parse(r.out);
+  expect(Object.keys(out)).toEqual(["ok", "explore"]);
+  expect(out.ok).toBe(true);
+  expect(out.explore).toEqual(exploreIn(root, { starts: [{ type: "address" }, { type: "email" }], goals: [{ kind: "type", type: "account" }] }));
+  expect(out.explore.starts).toEqual([{ type: "address", values: [] }, { type: "email", values: [] }]);
+  expect(out.explore.routes.length).toBeGreaterThan(0);
+});
+test("routes with values prints today's keys only; with --sort or --max, today's keys and values, then explore", () => {
+  const home = makeHome("values-explore", false);
+  const args = ["routes", "--start", "address=192.0.2.10", "--goal", "account"];
+  expect(Object.keys(JSON.parse(pivot(home, ...args).out))).toEqual(["ok", "goals", "starts", "refused", "caveats"]);
+  const withMax = JSON.parse(pivot(home, ...args, "--max", "20").out);
+  expect(Object.keys(withMax)).toEqual(["ok", "goals", "starts", "refused", "caveats", "explore"]);
+  const today = JSON.parse(pivot(home, ...args, "--sort", "hops").out);
+  expect(Object.keys(today)).toEqual(["ok", "goals", "starts", "refused", "caveats", "explore"]);
+  const { explore: plan, ...old } = today;
+  expect(old.ok).toBe(true);
+  const registry = Registry.load([{ path: join(home, "sample"), trusted: true, credentials: [] }]);
+  const observables = new Observables(registry.types());
+  const window = { from: null, to: null };
+  expect(old).toEqual({ ok: true, ...JSON.parse(JSON.stringify(planRoutes(registry, observables, { starts: [{ type: "address", value: "192.0.2.10" }], goals: [{ kind: "type", type: "account" }], window }))) });
+  expect(plan).toEqual(JSON.parse(JSON.stringify(explore(registry, observables, { starts: [{ type: "address", value: "192.0.2.10" }], goals: [{ kind: "type", type: "account" }], window }))));
+  expect(plan.starts).toEqual([{ type: "address", values: ["192.0.2.10"] }]);
+});
+test("--sort cost changes only explore's order; --max 1 cuts per goal", () => {
+  const { home, root } = makeFixtureHome("sort-max");
+  const base = ["routes", "--start", "address", "--start", "email", "--goal", "account", "--goal", "name"];
+  const hops = JSON.parse(pivot(home, ...base, "--sort", "hops").out).explore;
+  const cost = JSON.parse(pivot(home, ...base, "--sort", "cost").out).explore;
+  expect(hops.sort).toBe("hops");
+  expect(cost.sort).toBe("cost");
+  expect(cost).toEqual(exploreIn(root, { starts: [{ type: "address" }, { type: "email" }], goals: [{ kind: "type", type: "account" }, { kind: "type", type: "name" }], sort: "cost" }));
+  expect([...cost.routes.map((x: { id: string }) => x.id)].sort()).toEqual([...hops.routes.map((x: { id: string }) => x.id)].sort());
+  const one = JSON.parse(pivot(home, ...base, "--max", "1").out).explore;
+  expect(one.limits.max_routes).toBe(1);
+  for (const g of one.goals) expect(g.routes.length).toBeLessThanOrEqual(1);
+  expect(one.goals.some((g: { routes: string[] }) => g.routes.length === 1)).toBe(true);
+  // with values, --sort and --max touch only explore
+  const sample = makeHome("sort-max-values", false);
+  const v = ["routes", "--start", "address=192.0.2.10", "--goal", "account"];
+  const plain = JSON.parse(pivot(sample, ...v, "--sort", "hops").out);
+  const sorted = JSON.parse(pivot(sample, ...v, "--sort", "cost", "--max", "1").out);
+  const { explore: _a, ...oldPlain } = plain;
+  const { explore: e, ...oldSorted } = sorted;
+  expect(oldSorted).toEqual(oldPlain);
+  expect(e.sort).toBe("cost");
+  expect(e.limits.max_routes).toBe(1);
+});
+test("--sort and --max usage errors exit 2 with the sentences", () => {
+  const { home } = makeFixtureHome("sort-usage");
+  const bad = pivot(home, "routes", "--start", "address", "--goal", "account", "--sort", "fast");
+  expect(bad.code).toBe(2);
+  expect(bad.err).toStartWith("--sort takes hops or cost\n");
+  const max = pivot(home, "routes", "--start", "address", "--goal", "account", "--max", "x");
+  expect(max.code).toBe(2);
+  expect(max.err).toStartWith("--max must be a whole number\n");
+  const big = pivot(home, "routes", "--start", "address", "--goal", "account", "--max", "21");
+  expect(big.code).toBe(1);
+  expect(big.err.trim()).toBe("max_routes must be a whole number from 1 to 20");
+  // follow keeps its options and still requires values
+  for (const args of [["follow", "--start", "address", "--goal", "account", "--why", "t"], ["follow", "--start", "address=192.0.2.10", "--goal", "account", "--why", "t", "--sort", "hops"]]) {
+    expect(pivot(home, ...args).code).toBe(2);
+  }
+});
+test("--max-hops over 6: clamped when every start has a value, refused when one has none", () => {
+  const sample = makeHome("max-hops", false);
+  const ok = pivot(sample, "routes", "--start", "address=192.0.2.10", "--goal", "account", "--max-hops", "9", "--sort", "hops");
+  expect(ok.code).toBe(0);
+  expect(JSON.parse(ok.out).explore.limits.max_hops).toBe(6);
+  const mixed = pivot(sample, "routes", "--start", "address=192.0.2.10", "--start", "account", "--goal", "asset", "--max-hops", "9");
+  expect(mixed.code).toBe(1);
+  expect(mixed.err.trim()).toBe("max_hops must be a whole number from 1 to 6");
+  const mixedOk = JSON.parse(pivot(sample, "routes", "--start", "address=192.0.2.10", "--start", "account", "--goal", "asset", "--max-hops", "3").out);
+  expect(Object.keys(mixedOk)).toEqual(["ok", "explore"]);
+  expect(mixedOk.explore.limits.max_hops).toBe(3);
+  expect(mixedOk.explore.starts).toEqual([{ type: "address", values: ["192.0.2.10"] }, { type: "account", values: [] }]);
+});
+test("the usage text says --start <type>[=<value>]", () => {
+  const r = pivot(makeHome("usage-text", false), "help");
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("  routes     plan routes from --start <type>[=<value>] to --goal <type> or inventory:<id>\n");
 });
