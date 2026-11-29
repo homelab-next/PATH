@@ -3,9 +3,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Observables } from "../../src/catalogue/observables";
 import { Registry } from "../../src/catalogue/registry";
 import { catalogueOf } from "../../src/catalogue/views";
 import type { Catalogue } from "../../src/catalogue/views";
+import { explore } from "../../src/plan/explore";
 import type { ExploreHop, ExplorePlan, ExploreRoute } from "../../src/plan/explore";
 import type { Api } from "../../src/web/api";
 import { Store } from "../../src/web/store";
@@ -124,4 +126,31 @@ test("the graph view draws the also edges, the reached nodes and the chosen rout
   expect(d.all("g.edge.on-route").length).toBe(want.size);
   store.update({ chosen: "no such route" });
   expect(d.all("g.edge.on-route").length).toBe(0);
+});
+
+test("a real explore plan: a taken hop's types are reached, and the chosen route walks from each hop's from to every type it reaches", () => {
+  const W = { from: null, to: null };
+  const obs = new Observables(registry.types());
+  const before = explore(registry, obs, { starts: [{ type: "host" }], goals: [name], window: W });
+  const route = before.routes[0]!;
+  expect(route.id).toBe("host_to_users>account_to_email>email_to_user");
+  const g = reachGraph(catalogue, [{ type: "host" }], [name], route, before.reached);
+  expect(g.nodes.filter((n) => n.reached).map((n) => n.key)).toEqual(["host"]);
+  expect(g.onRoute).toEqual([edgeKey("host", "account"), edgeKey("account", "email"), edgeKey("email", "account"), edgeKey("email", "name")]);
+  const after = explore(registry, obs, { starts: [{ type: "host" }], goals: [name], window: W, taken: ["host_to_users"] });
+  const g2 = reachGraph(catalogue, [{ type: "host" }], [name], after.routes[0]!, after.reached);
+  expect(g2.nodes.filter((n) => n.reached).map((n) => n.key).sort()).toEqual(["account", "host"]);
+  expect(g2.onRoute).toEqual([edgeKey("account", "email"), edgeKey("email", "account"), edgeKey("email", "name")]);
+});
+
+test("the graph view marks only the chosen explore route: the old planner's route in the store is not drawn", () => {
+  d = dom();
+  const store = new Store();
+  const plan = explore(registry, new Observables(registry.types()), { starts: [{ type: "address" }], goals: [account], window: { from: null, to: null } });
+  const old = { goals: [{ goal: account, key: "type:account", reason: null, routes: [{ from: "address", hops: [{ pivot: "address_to_host", from: "address", to: "host" }], weight: 0, costs: [], proof: {}, caveats: [] }] }], starts: [], refused: [], caveats: [] };
+  store.update({ catalogue, startTypes: ["address"], goals: [account], explore: plan, plan: old as never, route: { goal: "type:account", index: 0 } });
+  d.root.append(makeGraph(d.h, d.s, store, noApi));
+  expect(d.all("g.edge.on-route").length).toBe(0);
+  store.update({ chosen: plan.routes[0]!.id });
+  expect(d.all("g.edge.on-route").length).toBe(2);
 });

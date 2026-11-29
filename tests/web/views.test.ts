@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Catalogue } from "../../src/catalogue/views";
 import type { GoalProposal } from "../../src/goals/check";
+import type { ExplorePlan } from "../../src/plan/explore";
 import type { Rendered } from "../../src/plan/render";
 import type { RoutePlan } from "../../src/plan/search";
 import type { Api, Health, RunAnswer } from "../../src/web/api";
@@ -42,6 +43,11 @@ const done = (rows: number, over: object = {}): RunAnswer => ({
   observed: { pivot: "address_to_asset", from: A, span: { first: null, last: null, count: null }, found: [{ type: "asset", value: "ws-1.example.net", first: null, last: null, count: null, points: [] }], more: 0, unread: 0 },
   cost: null, ...over,
 } as unknown as RunAnswer);
+
+/** An explore answer with the given parts and empty defaults. */
+const explorePlan = (over: object = {}): ExplorePlan => ({
+  sort: "hops", limits: { max_hops: 6, max_routes: 20, max_weight: null, allow_unconfirmed: false }, starts: [], taken: [], reached: [], goals: [], routes: [], playbooks: [], refused: [], caveats: [], complete: true, steps: 0, ...over,
+} as unknown as ExplorePlan);
 
 function fakeApi(over: Partial<Api> = {}): Api & { calls: { name: string; args: unknown }[] } {
   const calls: { name: string; args: unknown }[] = [];
@@ -85,7 +91,7 @@ const setup = (cat = catalogue(), h = health()): { d: Dom; store: Store } => {
 test("text from a source, a manifest and a model is put in as text", async () => {
   const { d, store } = setup(catalogue(EVIL), health({ run_enabled: true, goals_enabled: true }));
   const api = fakeApi({
-    routes: async () => ({ goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", routes: [], reason: `no route ${EVIL}` }], starts: [], refused: [], caveats: [] }) as RoutePlan,
+    explore: async () => explorePlan({ goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", status: "open", by: null, routes: [], reason: `no route ${EVIL}` }] }),
     planGoals: async () => ({ ok: true, proposal: { goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", why: EVIL, reachable: true }], starts: [], note: "", model: "m", start_types: [], dropped: [] } satisfies GoalProposal }),
     run: async () => done(1, { data: [[EVIL, "t"]] }),
   });
@@ -227,43 +233,48 @@ test("the question field and Ask exist only when goals are enabled; goals are pi
   expect(store.state.goals).toEqual([{ kind: "inventory", inventory: "assets" }]);
 });
 
-test("routes are asked for when starts, goals or the window change, once for a burst", async () => {
+test("the explorer is asked when starts, goals or the window change, once for a burst", async () => {
   const { d, store } = setup();
-  const plan: RoutePlan = {
-    goals: [{
-      goal: { kind: "type", type: "asset" }, key: "type:asset", reason: null,
-      routes: [{ from: "address", hops: [], weight: 1, costs: [{ amount: 2, unit: "rows" }], proof, caveats: ["needs a window"] }],
-    }, { goal: { kind: "type", type: "account" }, key: "type:account", routes: [], reason: "no pivot finds a account" }],
-    starts: [], refused: [], caveats: [],
-  } as unknown as RoutePlan;
-  const api = fakeApi({ routes: async () => plan });
+  const hop = { pivot: "address_to_asset", title: "Asset by Address", source: "assets", from: "address", to: "asset", free: false, weight: 1, unit: "rows", needs_window: true, reaches: ["asset"], new: ["asset"] };
+  const plan = explorePlan({
+    goals: [
+      { goal: { kind: "type", type: "asset" }, key: "type:asset", status: "open", by: null, routes: ["address_to_asset"], reason: null },
+      { goal: { kind: "type", type: "account" }, key: "type:account", status: "open", by: null, routes: [], reason: "no pivot reaches a account" },
+    ],
+    routes: [{ id: "address_to_asset", hops: [hop], hop_count: 1, weight: 1, costs: [{ amount: 2, unit: "rows" }], free: false, needs_window: true, reaches: ["asset"], goals: ["type:asset"], proof, caveats: ["needs a window"] }],
+  });
+  const api = fakeApi({ explore: async () => plan });
   d.root.append(makeRoutes(d.h, d.s, store, api, 20));
   store.update({ starts: [{ value: A.value, type: "address" }] });
   store.update({ goals: [{ kind: "type", type: "asset" }] });
   await until(() => d.text().includes("needs a window"));
-  expect(names(api)).toEqual(["routes"]);
-  expect(api.calls[0]!.args).toMatchObject({ starts: [A], goals: [{ kind: "type", type: "asset" }], window: { from: null, to: null } });
+  expect(names(api)).toEqual(["explore"]);
+  expect(api.calls[0]!.args).toEqual({ starts: [A], goals: [{ kind: "type", type: "asset" }], window: { from: null, to: null }, taken: [], sort: "hops" });
   expect(d.text()).toContain("an empty answer is not a proven negative");
-  expect(d.text()).toContain("no pivot finds a account");
+  expect(d.text()).toContain("no pivot reaches a account");
   expect(d.text()).toContain("2 rows");
   store.update({ window: { from: "2026-11-16T00:00:00.000Z", to: null } });
   await until(() => names(api).length === 2);
   // an untyped start is not sent
   store.update({ starts: [{ value: A.value, type: "address" }, { value: "x", type: null }] });
   await new Promise((r) => setTimeout(r, 60));
-  expect(names(api)).toEqual(["routes", "routes"]);
+  expect(names(api)).toEqual(["explore", "explore"]);
 });
 
 test("choosing a route's Show marks its hops on the Types graph", async () => {
   const { d, store } = setup();
-  const route = { from: "address", hops: [{ pivot: "address_to_asset", from: "address", to: "asset" }], weight: 0, costs: [], proof, caveats: [] };
-  const plan = { goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", routes: [route], reason: null }], starts: [], refused: [], caveats: [] } as unknown as RoutePlan;
+  const hop = { pivot: "address_to_asset", title: "Asset by Address", source: "assets", from: "address", to: "asset", free: true, weight: 0, unit: "none", needs_window: false, reaches: ["asset"], new: ["asset"] };
+  const plan = explorePlan({
+    goals: [{ goal: { kind: "type", type: "asset" }, key: "type:asset", status: "open", by: null, routes: ["address_to_asset"], reason: null }],
+    routes: [{ id: "address_to_asset", hops: [hop], hop_count: 1, weight: 0, costs: [], free: true, needs_window: false, reaches: ["asset"], goals: ["type:asset"], proof, caveats: [] }],
+  });
   store.update({ starts: [{ value: A.value, type: "address" }], goals: [{ kind: "type", type: "asset" }] });
-  const api = fakeApi({ routes: async () => plan });
+  const api = fakeApi({ explore: async () => plan });
   d.root.append(makeRoutes(d.h, d.s, store, api, 0), makeGraph(d.h, d.s, store, api));
   await until(() => d.all("button[data-action=show-route]").length === 1);
   expect(d.all("g.edge.on-route").length).toBe(0);
   d.click("button[data-action=show-route]");
+  expect(store.state.chosen).toBe("address_to_asset");
   expect(d.all("g.edge.on-route").length).toBe(1);
   expect(d.all("g.node.starting").length).toBe(1);
   expect(d.all("g.node.goal").length).toBe(1);

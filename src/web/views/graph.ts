@@ -103,9 +103,8 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
       let extra: Parameters<typeof draw>[2];
       let tg: ReachGraph | null = null;
       if (st.tab === "types") {
-        // the chosen explore route; the old planner's route only when no explore route is chosen
-        const old = st.route === null ? null : st.plan?.goals.find((g) => g.key === st.route!.goal)?.routes[st.route.index] ?? null;
-        const route = st.chosen !== null ? st.explore?.routes.find((r) => r.id === st.chosen) ?? null : old;
+        // the chosen explore route (the routes view no longer fills the old planner's plan or route)
+        const route = st.chosen === null ? null : st.explore?.routes.find((r) => r.id === st.chosen) ?? null;
         tg = reachGraph(st.catalogue, exploreStarts(st), st.goals, route, st.explore?.reached ?? []);
         const edges = new Map(tg.edges.map((e) => [e.key, e]));
         model = tg;
@@ -145,7 +144,7 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
   let seen: unknown[] = [];
   const changed = (): void => {
     const st = state.state;
-    const reads = [st.catalogue, st.starts, st.startTypes, st.goals, st.route, st.plan, st.explore, st.chosen, st.tab, st.values, st.selected];
+    const reads = [st.catalogue, st.starts, st.startTypes, st.goals, st.explore, st.chosen, st.tab, st.values, st.selected];
     if (reads.length === seen.length && reads.every((r, i) => r === seen[i])) return;
     seen = reads;
     paint();
