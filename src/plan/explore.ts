@@ -54,7 +54,7 @@ export function reachOf(p: PivotManifest): string[] {
   return [...new Set([p.to, ...Object.values(p.yields)])].sort(byCode);
 }
 
-interface Edge { id: string; from: string; reach: string[]; reachSet: ReadonlySet<string>; inventory: string | null; weight: number }
+interface Edge { id: string; from: string; reach: string[]; reachSet: ReadonlySet<string>; inventory: string | null; weight: number; source: string; confirmed: boolean }
 
 const arrives = (e: Pick<Edge, "reachSet" | "inventory">, g: Goal): boolean => (g.kind === "type" ? e.reachSet.has(g.type) : e.inventory === g.inventory);
 
@@ -75,7 +75,7 @@ function limitsOf(given: Partial<ExploreLimits> | undefined): ExploreLimits {
  * ascending pivot id. A step is one candidate hop tried (an unused edge whose from-type is reached); the walk stops at the step cap.
  * Per goal, routes are kept by pivot set; the first found at a depth is the least valid order of its set.
  */
-function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort): { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean } {
+function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut = true): { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean } {
   const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
   let steps = 0;
   let stopped = false;
@@ -151,7 +151,7 @@ function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLim
     for (const g of goals) {
       const weights = [...found.get(goalKey(g))!.values()].map((r) => r.reduce((x, e) => x + e.weight, 0)).sort((a, b) => a - b);
       const full = weights.length >= limits.max_routes;
-      bound.set(g, !full ? Infinity : sort === "hops" ? -Infinity : weights[limits.max_routes - 1]!);
+      bound.set(g, !full || !cut ? Infinity : sort === "hops" ? -Infinity : weights[limits.max_routes - 1]!);
     }
     const open = goals.filter((g) => bound.get(g)! > 0);
     if (open.length === 0) break;
@@ -160,23 +160,32 @@ function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLim
   return { found, steps, stopped };
 }
 
+
 /**
- * Per goal, the ranked minimal routes from the start types to its first arrival, with what each hop reaches; or the reason there are
- * none. A start of an unknown type, or with a value that is not of its type, is listed under `refused` and its type is not used.
- * Too many starts, goals or taken hops, a limit out of range, a bad sort or a bad window is thrown as a RangeError whose message is
- * the reason.
+ * Per goal, the ranked minimal routes from the start types and the taken hops to its first arrival, with what each hop reaches; or the
+ * reason there are none. A start of an unknown type, or with a value that is not of its type, is listed under `refused` and its type is
+ * not used. Too many starts, goals or taken hops, a limit out of range, a bad sort, a bad window or a taken hop that does not apply is
+ * thrown as a RangeError whose message is the reason.
  */
 export function explore(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
+  return exploreWith(registry, observables, input, true);
+}
+
+/** The same plan searched without the goal cut (a goal stops being sought once its kept routes outrank anything deeper). For ruling R19's test only. */
+export function exploreWithoutGoalCut(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
+  return exploreWith(registry, observables, input, false);
+}
+
+function exploreWith(registry: Registry, observables: Observables, input: ExploreInput, cut: boolean): ExplorePlan {
   if (input.starts.length > EXPLORE_CAPS.starts) throw new RangeError(`at most ${EXPLORE_CAPS.starts} starts`);
   if (input.goals.length > EXPLORE_CAPS.goals) throw new RangeError(`at most ${EXPLORE_CAPS.goals} goals`);
-  const taken = input.taken ?? [];
-  if (taken.length > EXPLORE_CAPS.taken) throw new RangeError(`at most ${EXPLORE_CAPS.taken} taken hops`);
+  const takenIds = input.taken ?? [];
+  if (takenIds.length > EXPLORE_CAPS.taken) throw new RangeError(`at most ${EXPLORE_CAPS.taken} taken hops`);
   const limits = limitsOf(input.limits);
   const sort = input.sort ?? "hops";
   if (sort !== "hops" && sort !== "cost") throw new RangeError("sort must be hops or cost");
   const window = checkWindow(input.window);
   if (typeof window === "string") throw new RangeError(window);
-  if (taken.length > 0) throw new RangeError("taken hops are not planned yet");
   const blocked = input.blocked ?? new Set<string>();
   const known = new Set(registry.types().map((t) => t.id));
 
@@ -192,23 +201,52 @@ export function explore(registry: Registry, observables: Observables, input: Exp
       byType.set(s.type, values);
     }
   });
-  const have = [...byType.keys()];
+
+  // the taken hops, in order: each must apply to what the starts and the hops before it reached
+  const reached: ReachedType[] = [...byType.keys()].map((type) => ({ type, by: null }));
+  const reachedSet = new Set(byType.keys());
+  const takenEdges: Edge[] = [];
+  const taken: ExploreHop[] = [];
+  takenIds.forEach((id, i) => {
+    const n = i + 1;
+    const p = registry.pivot(id);
+    const s = p === null ? null : registry.source(p.source);
+    if (p === null || s === null) throw new RangeError(`taken ${n}: there is no pivot ${id}`);
+    if (p.profile === true) throw new RangeError(`taken ${n}: ${id} is a profile pivot`);
+    if (blocked.has(id)) throw new RangeError(`taken ${n}: ${id} is blocked`);
+    if (!s.confirmed && !limits.allow_unconfirmed) throw new RangeError(`taken ${n}: ${id} uses the unconfirmed source ${s.id}`);
+    if (takenEdges.some((e) => e.id === id)) throw new RangeError(`taken ${n}: ${id} is taken twice`);
+    if (!reachedSet.has(p.from)) throw new RangeError(`taken ${n}: ${id} takes a ${p.from}, which is not reached`);
+    const reach = reachOf(p);
+    const added = reach.filter((t) => !reachedSet.has(t));
+    for (const t of added) { reachedSet.add(t); reached.push({ type: t, by: id }); }
+    takenEdges.push({ id, from: p.from, reach, reachSet: new Set(reach), inventory: p.inventory, weight: pivotWeight(p, s), source: s.id, confirmed: s.confirmed });
+    taken.push({ ...hopFor(registry, id)!, reaches: reach, new: added });
+  });
+  const have = reached.map((r) => r.type);
+  const takenSet = new Set(takenIds);
 
   const goals: Goal[] = [];
   for (const g of input.goals) if (!goals.some((x) => goalKey(x) === goalKey(g))) goals.push(g);
   const unknown = (g: Goal): string | null =>
     g.kind === "type" ? (known.has(g.type) ? null : `unknown type: ${g.type}`) : registry.inventory(g.inventory) === null ? `unknown inventory: ${g.inventory}` : null;
-  const searchable = goals.filter((g) => unknown(g) === null);
+  const reachedBy = (g: Goal): string | null => takenEdges.find((e) => arrives(e, g))?.id ?? null;
+  const searchable = goals.filter((g) => unknown(g) === null && reachedBy(g) === null);
 
-  const edges: Edge[] = [];
-  for (const p of [...registry.pivots()].sort((a, b) => byCode(a.id, b.id))) {
-    const s = registry.source(p.source);
-    // a profile pivot counts a source's rows: it is never a route
-    if (s === null || p.profile === true || blocked.has(p.id) || (!s.confirmed && !limits.allow_unconfirmed)) continue;
-    const reach = reachOf(p);
-    edges.push({ id: p.id, from: p.from, reach, reachSet: new Set(reach), inventory: p.inventory, weight: pivotWeight(p, s) });
-  }
-  const main = have.length > 0 && searchable.length > 0 ? search(edges, have, searchable, limits, sort) : { found: new Map<string, Map<string, Edge[]>>(), steps: 0, stopped: false };
+  const edgesFor = (l: ExploreLimits): Edge[] => {
+    const out: Edge[] = [];
+    for (const p of [...registry.pivots()].sort((a, b) => byCode(a.id, b.id))) {
+      const s = registry.source(p.source);
+      // a profile pivot counts a source's rows: it is never a route; a taken pivot is never used again
+      if (s === null || p.profile === true || blocked.has(p.id) || takenSet.has(p.id) || (!s.confirmed && !l.allow_unconfirmed)) continue;
+      const reach = reachOf(p);
+      out.push({ id: p.id, from: p.from, reach, reachSet: new Set(reach), inventory: p.inventory, weight: pivotWeight(p, s), source: s.id, confirmed: s.confirmed });
+    }
+    return out;
+  };
+  const starts = byType.size > 0;
+  const none = { found: new Map<string, Map<string, Edge[]>>(), steps: 0, stopped: false };
+  const main = starts && searchable.length > 0 ? search(edgesFor(limits), have, searchable, limits, sort, cut) : none;
 
   const idOf = (r: Edge[]): string => r.map((e) => e.id).join(">");
   const weightOf = (r: Edge[]): number => r.reduce((s, e) => s + e.weight, 0);
@@ -218,6 +256,12 @@ export function explore(registry: Registry, observables: Observables, input: Exp
   };
   const kept = new Map<string, Edge[][]>();
   for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].sort(compare).slice(0, limits.max_routes));
+
+  // reasons 4 and 5: the goals with no route, searched again with unconfirmed sources allowed, then with no weight limit
+  const missing = searchable.filter((g) => kept.get(goalKey(g))!.length === 0);
+  const again = (l: ExploreLimits): Map<string, Map<string, Edge[]>> => search(edgesFor(l), have, missing, l, sort, cut).found;
+  const unconfirmed = starts && missing.length > 0 && !limits.allow_unconfirmed ? again({ ...limits, allow_unconfirmed: true }) : null;
+  const heavy = starts && missing.length > 0 && limits.max_weight !== null ? again({ ...limits, max_weight: null }) : null;
 
   const routeOf = (route: Edge[]): ExploreRoute => {
     const set = new Set(have);
@@ -241,25 +285,45 @@ export function explore(registry: Registry, observables: Observables, input: Exp
   const reasonFor = (g: Goal): string => {
     const why = unknown(g);
     if (why !== null) return why;
-    if (have.length === 0) return "no start is given";
+    if (!starts) return "no start is given";
     if (g.kind === "type" && !pivots.some((p) => reachOf(p).includes(g.type))) return `no pivot reaches a ${g.type}`;
     if (g.kind === "inventory" && !pivots.some((p) => p.inventory === g.inventory)) return `no pivot asks ${g.inventory}`;
+    const viaUnconfirmed = [...(unconfirmed?.get(goalKey(g))?.values() ?? [])];
+    if (viaUnconfirmed.length > 0) {
+      const ids = new Set(viaUnconfirmed.flatMap((r) => r.filter((e) => !e.confirmed).map((e) => e.source)));
+      return `the only routes use unconfirmed sources: ${[...ids].sort(byCode).join(", ")}`;
+    }
+    if ((heavy?.get(goalKey(g))?.size ?? 0) > 0) return "the only routes are over the weight limit";
     if (main.stopped) return "no route found before the search stopped";
     return `no route within ${limits.max_hops} hops`;
   };
   const outGoals: ExploreGoal[] = goals.map((goal) => {
     const key = goalKey(goal);
+    const by = unknown(goal) === null ? reachedBy(goal) : null;
+    if (by !== null) return { goal, key, status: "reached", by, routes: [], reason: null };
     const ids = (kept.get(key) ?? []).map(idOf);
     const status = goal.kind === "type" && byType.has(goal.type) ? "held" : "open";
     return { goal, key, status, by: null, routes: ids, reason: ids.length > 0 ? null : reasonFor(goal) };
   });
 
+  // playbooks whose every input type is reached, by id; never ranked with the routes
+  const playbooks: ExplorePlaybook[] = [];
+  for (const b of [...registry.playbooks()].sort((x, y) => byCode(x.id, y.id))) {
+    if (!b.inputs.every((i) => reachedSet.has(i.type))) continue;
+    const steps = b.steps.map((st) => registry.pivot(st.pivot)).filter((p): p is PivotManifest => p !== null);
+    const as = steps.map((p) => ({ reachSet: new Set(reachOf(p)), inventory: p.inventory }));
+    playbooks.push({
+      playbook: b.id, title: b.title, inputs: b.inputs.map((i) => i.type),
+      reaches: [...new Set(steps.flatMap(reachOf))].sort(byCode),
+      goals: searchable.filter((g) => as.some((e) => arrives(e, g))).map(goalKey),
+    });
+  }
+
   return {
     sort, limits,
     starts: [...byType].map(([type, values]) => ({ type, values })),
-    taken: [],
-    reached: have.map((type) => ({ type, by: null })),
-    goals: outGoals, routes, playbooks: [], refused,
+    taken, reached,
+    goals: outGoals, routes, playbooks, refused,
     caveats: main.stopped ? [`the search stopped after ${EXPLORE_CAPS.max_steps} steps: some routes may be missing`] : [],
     complete: !main.stopped, steps: main.steps,
   };
