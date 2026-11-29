@@ -605,12 +605,21 @@ pivots:
     weight: 0
     empty_means: not-seen
   - id: dns_duplicate_keys
-    title: "DNS rows written more than once"
-    answers: "which DNS rows of the window are there more than once, and how many times"
+    title: "DNS rows written more than once, per hour"
+    answers: "in which hours of the window are DNS rows there more than once, and how many such rows in each hour"
     profile: true
     from: source
     to: source
     source: dns
-    query: "select ts, client_ip, query, qtype, answer, network, site, count(*) as copies from dns where ts >= {window.from} and ts < {window.to} group by ts, client_ip, query, qtype, answer, network, site having count(*) > 1 order by ts limit 500"
+    # One select over the one table, as the guard wants: the having keeps the keys there more than once, and the window count over each
+    # hour, made distinct, gives one row per hour (at most 168 over 7 days), so no duplicate is lost to the row limit at any size.
+    query: "select distinct substr(ts, 1, 13) as bucket, count(*) over (partition by substr(ts, 1, 13)) as dup_groups from dns where ts >= {window.from} and ts < {window.to} group by ts, client_ip, query, qtype, answer, network, site having count(*) > 1 order by bucket limit 500"
     needs_window: true
+    columns:
+      bucket:
+        means: "The UTC hour (YYYY-MM-DDTHH) the rows written more than once fall in."
+        reveals: "An hour with no row here has no row written twice; a run of such hours is a duplicated window."
+      dup_groups:
+        means: "How many distinct DNS rows of that hour are there more than once."
+        reveals: "A count of distinct rows, not of copies; with every row of a window written twice it is that hour's distinct lookups."
     empty_means: not-seen

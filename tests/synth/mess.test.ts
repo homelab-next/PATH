@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { canonical, type Json } from "../../src/base/canonical";
 import { makeCompany, type Company } from "../../src/synth/company";
 import { buildLake } from "../../src/synth/lake";
+import { noiseRows } from "../../src/synth/noise";
 import { makeMess, type Mess, type MessNote, type MessRecord } from "../../src/synth/mess";
-import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
+import { dayStart, DEFAULT_PARAMS, iso, TINY_PARAMS } from "../../src/synth/params";
 import { rowBytes, TABLES } from "../../src/synth/tables";
 import { parseStoryline, placeStorylines, type Placed } from "../../src/synth/storyline";
 
@@ -328,10 +329,15 @@ function profile(db: Database, id: string, from: string, to: string): R[] {
 test("the profile pivots see the declared defects of the messy lake, and nothing of them in the plain one", () => {
   const from = iso(dayStart(TINY_PARAMS, 0)), to = iso(dayStart(TINY_PARAMS, 7));
   const dup = note("dns-duplicates");
-  const keys = profile(messy, "dns_duplicate_keys", from, to);
-  expect(keys.length).toBeGreaterThan(0);
-  expect(keys.length).toBeLessThanOrEqual(500);
-  for (const k of keys) expect({ ts: k.ts, inside: (k.ts as string) >= dup.from! && (k.ts as string) < dup.to! }).toEqual({ ts: k.ts, inside: true });
+  const buckets = profile(messy, "dns_duplicate_keys", from, to);
+  expect(buckets.length).toBeGreaterThan(0);
+  expect(buckets.length).toBeLessThanOrEqual(500);
+  // one row per hour that holds a duplicate group, each inside the duplicated window
+  for (const b of buckets) {
+    expect(Object.keys(b)).toEqual(["bucket", "dup_groups"]);
+    expect({ bucket: b.bucket, inside: (b.bucket as string) >= dup.from!.slice(0, 13) && (b.bucket as string) < dup.to!.slice(0, 13), groups: (b.dup_groups as number) > 0 })
+      .toEqual({ bucket: b.bucket, inside: true, groups: true });
+  }
   expect(profile(plain, "dns_duplicate_keys", from, to)).toEqual([]);
   const gap = note("proxy-gap");
   const hours = new Set(profile(messy, "proxy_profile_hourly", from, to).map((r) => r.hour as string));
@@ -340,4 +346,36 @@ test("the profile pivots see the declared defects of the messy lake, and nothing
   const last = company.sites[company.sites.length - 1]!.id;
   expect(profile(messy, "flows_site_daily", from, to).some((r) => r.site === last)).toBe(false);
   expect(profile(plain, "flows_site_daily", from, to).some((r) => r.site === last)).toBe(true);
+});
+
+test("at DEFAULT_PARAMS the dns duplicate profile gives one row per hour, and its hours are the whole duplicated window", () => {
+  // Built in memory, not as a lake on disk: the dns table of the duplicated day only, its noise put through the mess's transforms in order.
+  const big = makeCompany(DEFAULT_PARAMS);
+  const bigMess = makeMess(big);
+  const dup = bigMess.notes.find((n) => n.id === "dns-duplicates")!;
+  const day = Math.floor((Date.parse(dup.from!) - dayStart(DEFAULT_PARAMS, 0)) / (24 * HOUR));
+  const dns = TABLES.find((t) => t.name === "dns")!;
+  let rows = noiseRows(dns, day, big);
+  for (const x of bigMess.transforms) rows = x.apply(dns, day, rows, big);
+  const db = new Database(":memory:");
+  try {
+    db.run(`create table dns (${dns.columns.map((c) => `"${c.name}" ${c.sql}`).join(", ")})`);
+    const insert = db.prepare(`insert into dns values (${dns.columns.map(() => "?").join(", ")})`);
+    db.transaction(() => { for (const r of rows) insert.run(...dns.columns.map((c) => (c.name === "dt" ? String(r.ts).slice(0, 10) : (r[c.name] ?? null)))); })();
+    insert.finalize();
+    // the 7-day window from the duplicated day, the source-health task's size
+    const from = iso(dayStart(DEFAULT_PARAMS, day)), to = iso(dayStart(DEFAULT_PARAMS, day) + 7 * 24 * HOUR);
+    const groups = count(db, "select count(*) as n from (select 1 from dns group by ts, client_ip, query, qtype, answer, network, site having count(*) > 1)");
+    expect(groups).toBeGreaterThan(500);
+    const buckets = profile(db, "dns_duplicate_keys", from, to);
+    expect(buckets.length).toBeLessThanOrEqual(500);
+    const hours: string[] = [];
+    for (let t = Date.parse(dup.from!); t < Date.parse(dup.to!); t += HOUR) hours.push(iso(t).slice(0, 13));
+    expect(hours.length).toBe(4);
+    expect(buckets.filter((b) => (b.dup_groups as number) > 0).map((b) => b.bucket)).toEqual(hours);
+    // every duplicate group is counted, none lost to the row limit
+    expect(buckets.reduce((s, b) => s + (b.dup_groups as number), 0)).toBe(groups);
+  } finally {
+    db.close();
+  }
 });
