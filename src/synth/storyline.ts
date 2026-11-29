@@ -704,6 +704,7 @@ function renderParts(s: Storyline, entities: GroundTruth["entities"], none: (tex
       case "metric":
         return p.select === undefined ? { ...p } : { ...p, select: none(p.select) };
       case "label":
+      case "cost":
         return { ...p };
     }
   });

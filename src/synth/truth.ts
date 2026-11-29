@@ -5,8 +5,8 @@ import { isPlainObject, parseJson } from "../base/canonical";
 import type { Observable, TimeWindow } from "../types";
 
 export const GROUND_TRUTH_FORMAT = 2;
-/** What a format 2 truth is the truth of: a storyline's investigation, or a week of the sources' health. */
-export const TRUTH_KINDS = ["storyline", "source-health"] as const;
+/** What a format 2 truth is the truth of: a storyline's investigation, a week of the sources' health, or one queue item's triage. */
+export const TRUTH_KINDS = ["storyline", "source-health", "triage"] as const;
 export type TruthKind = (typeof TRUTH_KINDS)[number];
 export const LIKELIHOOD_TERMS = ["almost no chance", "very unlikely", "unlikely", "roughly even chance", "likely", "very likely", "almost certain"] as const;
 export const TRUTH_LIMITS = { summary: 600, findings: 12, claim: 300 } as const;
@@ -14,11 +14,30 @@ export const CONFIDENCES = ["low", "moderate", "high"] as const;
 
 /** The scored parts of a truth: the same JSON as the workbench's AnswerPart. */
 export const PART_LIMITS = { parts: 8, set: 64, key: 200, forbid: 16, weight: 100 } as const;
-export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid"] as const;
-export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage"] as const;
-/** Fields a later slice defines (a triage note's); refused until then, so no old truth can hold one. */
-export const RESERVED_PART_FIELDS = ["disposition", "route"] as const;
+export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost"] as const;
+export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route"] as const;
+/** Fields a later slice will define, refused until then. None is reserved now (a triage note's disposition and route are defined). */
+export const RESERVED_PART_FIELDS: readonly string[] = [];
 export const VERDICTS = ["hostile", "benign", "undetermined"] as const;
+/** What a triage note says of a queue item, and where it sends it. */
+export const DISPOSITIONS = ["fp", "benign-tp", "tp-escalate", "duplicate", "needs-info"] as const;
+export const ROUTES = ["close", "detection-engineering", "investigation", "incident-response", "insider-inquiry", "merge", "hold"] as const;
+export type Disposition = (typeof DISPOSITIONS)[number];
+export type Route = (typeof ROUTES)[number];
+/** The routes each disposition may take. */
+export const ROUTE_ALLOWED: Readonly<Record<Disposition, readonly Route[]>> = Object.freeze({
+  fp: Object.freeze(["close", "detection-engineering"] as const),
+  "benign-tp": Object.freeze(["close", "detection-engineering"] as const),
+  "tp-escalate": Object.freeze(["investigation", "incident-response", "insider-inquiry"] as const),
+  duplicate: Object.freeze(["merge"] as const),
+  "needs-info": Object.freeze(["hold"] as const),
+});
+/** The cost of each other answer, by true disposition (a cost part's `costs`). Only the dispositions a truth is made of have a row. */
+export const TRIAGE_COSTS: Readonly<Record<"tp-escalate" | "benign-tp" | "fp", Readonly<Record<string, number>>>> = Object.freeze({
+  "tp-escalate": Object.freeze({ fp: 1000, "benign-tp": 1000, duplicate: 1000, "needs-info": 500 }),
+  "benign-tp": Object.freeze({ fp: 100, "tp-escalate": 300, duplicate: 300, "needs-info": 200 }),
+  fp: Object.freeze({ "benign-tp": 100, "tp-escalate": 300, duplicate: 300, "needs-info": 200 }),
+});
 export const ENTITY_ROLES = ["actor", "affected", "infrastructure", "context"] as const;
 export const BETA2 = [1, 2, 4] as const;
 export type PartScorer = (typeof PART_SCORERS)[number];
@@ -29,11 +48,13 @@ export type EntityRole = (typeof ENTITY_ROLES)[number];
 export interface Interval { from: string; to: string }
 export interface SetItem { key: string; interval?: Interval }
 export type TruthPart =
-  | { id: string; scorer: "label"; field: "verdict"; weight: number; truth: string; credit?: Record<string, number> }
+  | { id: string; scorer: "label"; field: "verdict" | "route"; weight: number; truth: string; credit?: Record<string, number> }
   | { id: string; scorer: "set"; field: "entities" | "items"; weight: number; truth: SetItem[]; role?: EntityRole; beta2?: 1 | 2 | 4; iou_min?: number }
   | { id: string; scorer: "interval"; field: "window"; weight: number; truth: Interval; slack_ms?: number }
   | { id: string; scorer: "metric"; field: "items" | "coverage"; weight: number; truth: number; tolerance: number; select?: string }
-  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items"; values: string[]; role?: EntityRole };
+  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route"; values: string[]; role?: EntityRole }
+  /** No weight: the task's score is scaled by 1000 − the cost of the answered disposition (1000 when none is stated). */
+  | { id: string; scorer: "cost"; field: "disposition"; truth: Disposition; costs: Record<string, number> };
 
 export interface TruthFinding { claim: string; likelihood: (typeof LIKELIHOOD_TERMS)[number]; confidence: "low" | "moderate" | "high" }
 export interface PublicTask { storyline: string; case_type: string; title: string; question: string; starting: Observable[]; window: TimeWindow; want: string; seed_route: string[] }
@@ -69,6 +90,7 @@ function isTask(x: unknown, bare: boolean): x is PublicTask {
 /** The scorers each field may be read by. */
 const FIELD_SCORERS: Record<PartField, readonly PartScorer[]> = {
   verdict: ["label", "forbid"], entities: ["set", "forbid"], window: ["interval"], items: ["set", "metric", "forbid"], coverage: ["metric"],
+  disposition: ["cost", "forbid"], route: ["label", "forbid"],
 };
 /** Each scorer's keys: those it needs and those it may have. */
 const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
@@ -77,6 +99,7 @@ const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
   interval: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["slack_ms"] },
   metric: { needs: ["id", "scorer", "field", "weight", "truth", "tolerance"], may: ["select"] },
   forbid: { needs: ["id", "scorer", "field", "values"], may: ["role"] },
+  cost: { needs: ["id", "scorer", "field", "truth", "costs"], may: [] },
 };
 const PART_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const within = (x: unknown, lo: number, hi: number): x is number => Number.isSafeInteger(x) && (x as number) >= lo && (x as number) <= hi;
@@ -103,21 +126,23 @@ export function partProblem(p: unknown, i: number): string | null {
     const reads = PART_FIELDS.filter((f) => FIELD_SCORERS[f].includes(scorer));
     return `${at}: the ${scorer} scorer does not read ${field} (it reads ${reads.join(", ")})`;
   }
+  if (scorer === "cost" && Object.hasOwn(p, "weight")) return `${at}: a cost part has no weight; it scales the whole task`;
   const { needs, may } = SCORER_KEYS[scorer];
   for (const k of Object.keys(p)) if (!needs.includes(k) && !may.includes(k)) return `${at} has an unknown key ${k}`;
   for (const k of needs) if (!Object.hasOwn(p, k)) return `${at} has no ${k}`;
-  if (scorer !== "forbid" && !within(p.weight, 1, PART_LIMITS.weight)) return `${at}'s weight must be a whole number from 1 to ${PART_LIMITS.weight}`;
+  if (scorer !== "forbid" && scorer !== "cost" && !within(p.weight, 1, PART_LIMITS.weight)) return `${at}'s weight must be a whole number from 1 to ${PART_LIMITS.weight}`;
   if (Object.hasOwn(p, "role")) {
     if (field !== "entities") return `${at}: a role filters entities only`;
     if (!among(ENTITY_ROLES, p.role)) return `${at}'s role must be one of ${ENTITY_ROLES.join(", ")}`;
   }
   switch (scorer) {
     case "label": {
-      if (!among(VERDICTS, p.truth)) return `${at}'s truth must be one of ${VERDICTS.join(", ")}`;
+      const [values, plural] = field === "route" ? [ROUTES, "routes"] : [VERDICTS, "verdicts"];
+      if (!among(values, p.truth)) return `${at}'s truth must be one of ${values.join(", ")}`;
       if (Object.hasOwn(p, "credit")) {
         const c = p.credit;
-        if (!isPlainObject(c) || !Object.entries(c).every(([k, v]) => among(VERDICTS, k) && within(v, 0, 1000))) {
-          return `${at}'s credit must map verdicts to whole numbers from 0 to 1000`;
+        if (!isPlainObject(c) || !Object.entries(c).every(([k, v]) => among(values, k) && within(v, 0, 1000))) {
+          return `${at}'s credit must map ${plural} to whole numbers from 0 to 1000`;
         }
       }
       return null;
@@ -156,6 +181,20 @@ export function partProblem(p: unknown, i: number): string | null {
         return `${at}'s values must be a list of 1 to ${PART_LIMITS.forbid} texts of 1 to ${PART_LIMITS.key} characters`;
       }
       if (field === "verdict" && !v.every((x) => among(VERDICTS, x))) return `${at}'s values must be verdicts (${VERDICTS.join(", ")})`;
+      if (field === "disposition" && !v.every((x) => among(DISPOSITIONS, x))) return `${at}'s values must be dispositions (${DISPOSITIONS.join(", ")})`;
+      if (field === "route" && !v.every((x) => among(ROUTES, x))) return `${at}'s values must be routes (${ROUTES.join(", ")})`;
+      return null;
+    }
+    case "cost": {
+      if (!among(DISPOSITIONS, p.truth)) return `${at}'s truth must be one of ${DISPOSITIONS.join(", ")}`;
+      const c = p.costs;
+      if (!isPlainObject(c)) return `${at}'s costs must map each other disposition to a whole number from 0 to 1000`;
+      for (const k of Object.keys(c)) {
+        if (k === p.truth) return `${at}'s costs holds its own truth ${k}`;
+        if (!among(DISPOSITIONS, k)) return `${at}'s costs has an unknown key ${k}`;
+      }
+      for (const d of DISPOSITIONS) if (d !== p.truth && !Object.hasOwn(c, d)) return `${at}'s costs has no ${d}`;
+      for (const [k, v] of Object.entries(c)) if (!within(v, 0, 1000)) return `${at}'s costs.${k} must be a whole number from 0 to 1000`;
       return null;
     }
   }
@@ -166,9 +205,11 @@ export function partsProblem(parts: unknown): string | null {
   if (!Array.isArray(parts)) return "parts must be a list";
   if (parts.length > PART_LIMITS.parts) return `there are ${parts.length} parts, more than ${PART_LIMITS.parts}`;
   const ids = new Set<string>();
+  let costs = 0;
   for (const [i, p] of parts.entries()) {
     const problem = partProblem(p, i);
     if (problem !== null) return problem;
+    if ((p as { scorer: string }).scorer === "cost" && ++costs > 1) return `parts[${i}] is a second cost part; an answer holds at most one`;
     const id = (p as { id: string }).id;
     if (ids.has(id)) return `parts[${i}]'s id ${id} is used twice`;
     ids.add(id);

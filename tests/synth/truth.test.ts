@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // The ground truth of a placed storyline: rendered, bounded, and read back only when it is one.
-import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonical, type Json } from "../../src/base/canonical";
+import { buildSynth } from "../../src/synth/build";
 import { makeCompany } from "../../src/synth/company";
 import { TINY_PARAMS } from "../../src/synth/params";
 import { parseStoryline, placeStorylines } from "../../src/synth/storyline";
-import { GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partProblem, partsProblem, readGroundTruth, TRUTH_LIMITS, type GroundTruth, type TruthPart } from "../../src/synth/truth";
+import {
+  DISPOSITIONS, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_FIELDS, PART_LIMITS, PART_SCORERS, partProblem, partsProblem, readGroundTruth, RESERVED_PART_FIELDS,
+  ROUTE_ALLOWED, ROUTES, TRIAGE_COSTS, TRUTH_KINDS, TRUTH_LIMITS, type GroundTruth, type TruthPart,
+} from "../../src/synth/truth";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const list = ["fixture-device", "fixture-spray"].map((f) => parseStoryline(readFileSync(join(FIXTURES, `${f}.yaml`), "utf8")));
@@ -126,7 +131,7 @@ test("format 2 round-trips with its kind, parts and claims_weight, and needs all
   expect(readGroundTruth(bytes(noParts))).toBeNull();
   const { kind: _k, ...noKind } = t;
   expect(readGroundTruth(bytes(noKind))).toBeNull();
-  expect(readGroundTruth(bytes({ ...t, kind: "triage" }))).toBeNull();
+  expect(readGroundTruth(bytes({ ...t, kind: "audit" }))).toBeNull();
   expect(readGroundTruth(bytes({ ...t, claims_weight: 101 }))).toBeNull();
   expect(readGroundTruth(bytes({ ...t, claims_weight: -1 }))).toBeNull();
   expect(readGroundTruth(bytes({ ...t, claims_weight: 2.5 }))).toBeNull();
@@ -140,12 +145,12 @@ test("each malformed part is refused with its sentence, and a truth holding one 
   const cases: [unknown, string][] = [
     ["verdict", "parts[3] is not a mapping"],
     [{ ...label, id: "Verdict" }, "parts[3]'s id must match ^[a-z][a-z0-9-]{0,31}$"],
-    [{ ...label, scorer: "ranking" }, "parts[3]'s scorer ranking is not one of label, set, interval, metric, forbid"],
-    [{ ...label, field: "colour" }, "parts[3]'s field colour is not one of verdict, entities, window, items, coverage"],
-    [{ ...label, field: "disposition" }, "parts[3]'s field disposition is reserved for a later slice"],
-    [{ ...label, field: "route" }, "parts[3]'s field route is reserved for a later slice"],
+    [{ ...label, scorer: "ranking" }, "parts[3]'s scorer ranking is not one of label, set, interval, metric, forbid, cost"],
+    [{ ...label, field: "colour" }, "parts[3]'s field colour is not one of verdict, entities, window, items, coverage, disposition, route"],
+    [{ ...label, field: "disposition" }, "parts[3]: the label scorer does not read disposition (it reads verdict, route)"],
+    [{ ...label, field: "route" }, "parts[3]'s truth must be one of close, detection-engineering, investigation, incident-response, insider-inquiry, merge, hold"],
     [{ ...interval, field: "verdict" }, "parts[3]: the interval scorer does not read verdict (it reads window)"],
-    [{ ...label, field: "items" }, "parts[3]: the label scorer does not read items (it reads verdict)"],
+    [{ ...label, field: "items" }, "parts[3]: the label scorer does not read items (it reads verdict, route)"],
     [{ ...label, colour: 1 }, "parts[3] has an unknown key colour"],
     [{ ...forbid, weight: 10 }, "parts[3] has an unknown key weight"],
     [(({ weight: _w, ...x }) => x)(label as any), "parts[3] has no weight"],
@@ -201,3 +206,112 @@ test("only a source-health truth may start from nothing and have no seed route",
   expect(readGroundTruth(bytes(health))).toEqual(health as unknown as GroundTruth);
   expect(readGroundTruth(bytes({ ...health, task: t.task }))).not.toBeNull();
 });
+
+// ---- slice 18: the triage vocabulary, the cost part, a route label and the triage truth kind.
+
+test("the triage vocabulary is exactly the global constraints' values", () => {
+  expect(TRUTH_KINDS).toEqual(["storyline", "source-health", "triage"]);
+  expect(GROUND_TRUTH_FORMAT).toBe(2);
+  expect(PART_SCORERS).toEqual(["label", "set", "interval", "metric", "forbid", "cost"]);
+  expect(PART_FIELDS).toEqual(["verdict", "entities", "window", "items", "coverage", "disposition", "route"]);
+  expect(RESERVED_PART_FIELDS).toEqual([]);
+  expect(DISPOSITIONS).toEqual(["fp", "benign-tp", "tp-escalate", "duplicate", "needs-info"]);
+  expect(ROUTES).toEqual(["close", "detection-engineering", "investigation", "incident-response", "insider-inquiry", "merge", "hold"]);
+  expect(ROUTE_ALLOWED).toEqual({
+    fp: ["close", "detection-engineering"],
+    "benign-tp": ["close", "detection-engineering"],
+    "tp-escalate": ["investigation", "incident-response", "insider-inquiry"],
+    duplicate: ["merge"],
+    "needs-info": ["hold"],
+  });
+  expect(TRIAGE_COSTS).toEqual({
+    "tp-escalate": { fp: 1000, "benign-tp": 1000, duplicate: 1000, "needs-info": 500 },
+    "benign-tp": { fp: 100, "tp-escalate": 300, duplicate: 300, "needs-info": 200 },
+    fp: { "benign-tp": 100, "tp-escalate": 300, duplicate: 300, "needs-info": 200 },
+  });
+  expect(Object.isFrozen(ROUTE_ALLOWED)).toBe(true);
+  expect(Object.isFrozen(TRIAGE_COSTS)).toBe(true);
+  expect(Object.isFrozen(TRIAGE_COSTS.fp)).toBe(true);
+});
+
+const COST: TruthPart = { id: "disposition", scorer: "cost", field: "disposition", truth: "tp-escalate", costs: { fp: 1000, "benign-tp": 1000, duplicate: 1000, "needs-info": 500 } };
+const ROUTE: TruthPart = { id: "route", scorer: "label", field: "route", weight: 20, truth: "investigation", credit: { "incident-response": 800 } };
+
+test("a cost part on a disposition is accepted, and each malformed one refused with its sentence", () => {
+  expect(partProblem(COST, 0)).toBeNull();
+  expect(partProblem({ ...COST, truth: "fp", costs: TRIAGE_COSTS.fp }, 0)).toBeNull();
+  expect(partsProblem([COST, ROUTE])).toBeNull();
+  const { "needs-info": _n, ...three } = (COST as { costs: Record<string, number> }).costs;
+  const cases: [unknown, string][] = [
+    [{ ...COST, costs: three }, "parts[3]'s costs has no needs-info"],
+    [{ ...COST, costs: { ...three, "needs-info": 500, maybe: 1 } }, "parts[3]'s costs has an unknown key maybe"],
+    [{ ...COST, costs: { ...three, "needs-info": 500, "tp-escalate": 0 } }, "parts[3]'s costs holds its own truth tp-escalate"],
+    [{ ...COST, costs: { ...three, "needs-info": 1001 } }, "parts[3]'s costs.needs-info must be a whole number from 0 to 1000"],
+    [{ ...COST, costs: { ...three, "needs-info": -1 } }, "parts[3]'s costs.needs-info must be a whole number from 0 to 1000"],
+    [{ ...COST, costs: { ...three, "needs-info": 1.5 } }, "parts[3]'s costs.needs-info must be a whole number from 0 to 1000"],
+    [{ ...COST, costs: [1, 2] }, "parts[3]'s costs must map each other disposition to a whole number from 0 to 1000"],
+    [{ ...COST, weight: 10 }, "parts[3]: a cost part has no weight; it scales the whole task"],
+    [{ ...COST, truth: "hostile" }, "parts[3]'s truth must be one of fp, benign-tp, tp-escalate, duplicate, needs-info"],
+    [{ ...COST, field: "verdict" }, "parts[3]: the cost scorer does not read verdict (it reads disposition)"],
+    [(({ costs: _c, ...x }) => x)(COST as any), "parts[3] has no costs"],
+  ];
+  for (const [p, sentence] of cases) expect(partProblem(p, 3)).toBe(sentence);
+  expect(partsProblem([COST, { ...COST, id: "again" }])).toBe("parts[1] is a second cost part; an answer holds at most one");
+});
+
+test("a label on route reads routes, and a forbid on disposition or route reads its own values", () => {
+  expect(partProblem(ROUTE, 0)).toBeNull();
+  expect(partProblem({ ...ROUTE, truth: "hostile" }, 0)).toBe("parts[0]'s truth must be one of close, detection-engineering, investigation, incident-response, insider-inquiry, merge, hold");
+  expect(partProblem({ ...ROUTE, credit: { benign: 800 } }, 0)).toBe("parts[0]'s credit must map routes to whole numbers from 0 to 1000");
+  expect(partProblem({ ...ROUTE, field: "verdict", truth: "hostile" }, 0)).toBe("parts[0]'s credit must map verdicts to whole numbers from 0 to 1000");
+  const forbid = { id: "not-fp", scorer: "forbid", field: "disposition", values: ["fp"] };
+  expect(partProblem(forbid, 0)).toBeNull();
+  expect(partProblem({ ...forbid, values: ["hostile"] }, 0)).toBe("parts[0]'s values must be dispositions (fp, benign-tp, tp-escalate, duplicate, needs-info)");
+  expect(partProblem({ ...forbid, field: "route", values: ["close"] }, 0)).toBeNull();
+  expect(partProblem({ ...forbid, field: "route", values: ["fp"] }, 0)).toBe("parts[0]'s values must be routes (close, detection-engineering, investigation, incident-response, insider-inquiry, merge, hold)");
+  for (const field of ["disposition", "route"]) {
+    for (const p of [COST, ROUTE, forbid]) expect(String(partProblem({ ...p, field }, 0))).not.toContain("reserved");
+  }
+});
+
+/** A triage truth as Task 3 writes one: kind triage, its item id as storyline, alerts and the entity to start from. */
+const TRIAGE = {
+  format: 2, storyline: "q-20261002-0001", title: "Alerts on ws-0001: Sysmon: an encoded command line", malicious: true, seed: 7,
+  task: {
+    storyline: "q-20261002-0001", case_type: "alert-triage", title: "Alerts on ws-0001: Sysmon: an encoded command line",
+    question: "Is the alert group q-20261002-0001 on ws-0001 (1 alerts from 2026-10-02T00:20:01.000Z: Sysmon: an encoded command line) malicious, and what should happen next?",
+    starting: [{ type: "alert", value: "1759366801.000123" }, { type: "host", value: "ws-0001" }],
+    window: { from: "2026-10-01T00:20:01.000Z", to: "2026-10-02T06:20:01.000Z" }, want: "alert", seed_route: ["alert_to_details"],
+  },
+  summary: "A synthetic summary of the item.", entities: [{ role: "affected", type: "host", value: "ws-0001" }],
+  findings: [{ claim: "The alerts are the sign of the storyline.", likelihood: "likely", confidence: "moderate" }],
+  events: [{ table: "wazuh_alerts", rows: 1, first: "2026-10-02T00:20:01.000Z", last: "2026-10-02T00:20:01.000Z" }],
+  kind: "triage", parts: [COST, ROUTE, { id: "entities", scorer: "set", field: "entities", weight: 60, beta2: 2, truth: [{ key: "host:ws-0001" }] }], claims_weight: 20,
+};
+
+test("a triage truth reads back, and one with no seed route or no starting value is not one", () => {
+  expect(readGroundTruth(bytes(TRIAGE))).toEqual(TRIAGE as unknown as GroundTruth);
+  expect(readGroundTruth(new TextEncoder().encode(canonical(TRIAGE as unknown as Json)))).toEqual(TRIAGE as unknown as GroundTruth);
+  expect(readGroundTruth(bytes({ ...TRIAGE, task: { ...TRIAGE.task, seed_route: [] } }))).toBeNull();
+  expect(readGroundTruth(bytes({ ...TRIAGE, task: { ...TRIAGE.task, starting: [] } }))).toBeNull();
+  expect(readGroundTruth(bytes({ ...TRIAGE, parts: [COST, { ...COST, id: "again" }] }))).toBeNull();
+});
+
+let base = "";
+beforeAll(() => { base = mkdtempSync(join(tmpdir(), "pivot-truth-")); });
+afterAll(() => { if (base !== "") rmSync(base, { recursive: true, force: true }); });
+
+test("every truth a TINY generic or stack build writes reads back to the very object it is", () => {
+  for (const layout of ["generic", "stack"] as const) {
+    const b = buildSynth(join(base, layout), { ...TINY_PARAMS, layout });
+    const files = readdirSync(b.truth).filter((f) => f.endsWith(".json") && f !== "mess.json").sort();
+    expect(files.some((f) => f.startsWith("source-health-"))).toBe(true);
+    expect(files.length).toBeGreaterThan(1);
+    for (const f of files) {
+      const raw = readFileSync(join(b.truth, f));
+      const t = readGroundTruth(raw);
+      expect(t).not.toBeNull();
+      expect(t).toEqual(JSON.parse(raw.toString("utf8")));
+    }
+  }
+}, 300_000);
