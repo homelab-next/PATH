@@ -6,10 +6,10 @@ import type { H } from "../dom";
 import { layoutGraph } from "../graphlayout";
 import type { GraphLayout, LayoutModel, PlacedNode } from "../graphlayout";
 import type { S } from "../svg";
-import { typedStarts } from "../store";
+import { exploreStarts } from "../store";
 import type { Store } from "../store";
-import { typeGraph } from "../typegraph";
-import type { TypeGraph } from "../typegraph";
+import { reachGraph } from "../typegraph";
+import type { ReachGraph } from "../typegraph";
 import type { ValueGraph } from "../valuegraph";
 
 const COLOURS = 8;
@@ -57,21 +57,21 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
     }
   };
 
-  const draw = (lay: GraphLayout, model: LayoutModel, extra: { goals: ReadonlySet<string>; onRoute: ReadonlySet<string>; label: (key: string) => string; edgeTitle: (key: string) => string }): SVGElement => {
+  const draw = (lay: GraphLayout, model: LayoutModel, extra: { goals: ReadonlySet<string>; onRoute: ReadonlySet<string>; also: ReadonlySet<string>; reached: ReadonlySet<string>; label: (key: string) => string; edgeTitle: (key: string) => string }): SVGElement => {
     const first = lay.nodes.some((p) => p.key === cursor) ? cursor : lay.nodes[0]?.key ?? null;
     const selected = state.state.selected;
     const types = [...new Set(model.nodes.map((n) => n.type))].sort();
     const byKey = new Map(model.nodes.map((n) => [n.key, n]));
     const edges = lay.edges.map((pe) => {
       const end = pe.points[pe.points.length - 1]!;
-      const classes = ["edge", extra.onRoute.has(pe.key) ? "on-route" : "", selected !== null && (pe.from === selected || pe.to === selected) ? "selected" : ""].filter((c) => c !== "").join(" ");
+      const classes = ["edge", extra.also.has(pe.key) ? "also" : "", extra.onRoute.has(pe.key) ? "on-route" : "", selected !== null && (pe.from === selected || pe.to === selected) ? "selected" : ""].filter((c) => c !== "").join(" ");
       return s("g", { class: classes },
         s("title", null, extra.edgeTitle(pe.key)), s("path", { points: pe.points }), s("circle", { class: "edge-end", cx: end[0], cy: end[1], r: 3 }));
     });
     const nodes = lay.nodes.map((p: PlacedNode) => {
       const n = byKey.get(p.key)!;
-      const classes = ["node", `t${types.indexOf(n.type) % COLOURS}`, n.starting ? "starting" : "", extra.goals.has(p.key) ? "goal" : "", p.key === selected ? "selected" : ""].filter((c) => c !== "").join(" ");
-      const label = [extra.label(p.key), n.starting ? "starting" : null, extra.goals.has(p.key) ? "a goal" : null, p.more > 0 ? `${p.more} more linked not drawn` : null].filter((x) => x !== null).join(", ");
+      const classes = ["node", `t${types.indexOf(n.type) % COLOURS}`, n.starting ? "starting" : "", extra.reached.has(p.key) ? "reached" : "", extra.goals.has(p.key) ? "goal" : "", p.key === selected ? "selected" : ""].filter((c) => c !== "").join(" ");
+      const label = [extra.label(p.key), n.starting ? "starting" : null, extra.reached.has(p.key) && !n.starting ? "reached" : null, extra.goals.has(p.key) ? "a goal" : null, p.more > 0 ? `${p.more} more linked not drawn` : null].filter((x) => x !== null).join(", ");
       return s("g", { class: classes, translate: [p.x, p.y], role: "button", tabindex: p.key === first ? 0 : -1, name: label, data: { key: p.key }, aria: { pressed: String(p.key === selected) }, on: { click: () => select(p.key) } },
         s("title", null, label),
         s("rect", { width: 180, height: 26, rx: 6 }),
@@ -82,7 +82,7 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
     return s("svg", { class: "graph-svg", role: "group", name: "The graph", width: lay.width, height: lay.height, viewBox: [0, 0, lay.width, lay.height], on: { keydown: onKey } }, edges, nodes);
   };
 
-  const typeSide = (g: TypeGraph): void => {
+  const typeSide = (g: ReachGraph): void => {
     const c = state.state.catalogue;
     const sel = state.state.selected;
     const node = g.nodes.find((n) => n.key === sel);
@@ -101,15 +101,18 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
       if (st.catalogue === null) return;
       let model: LayoutModel;
       let extra: Parameters<typeof draw>[2];
-      let tg: TypeGraph | null = null;
+      let tg: ReachGraph | null = null;
       if (st.tab === "types") {
-        const plan = st.route === null ? null : st.plan?.goals.find((g) => g.key === st.route!.goal)?.routes[st.route.index] ?? null;
-        tg = typeGraph(st.catalogue, typedStarts(st), st.goals, plan);
+        // the chosen explore route; the old planner's route only when no explore route is chosen
+        const old = st.route === null ? null : st.plan?.goals.find((g) => g.key === st.route!.goal)?.routes[st.route.index] ?? null;
+        const route = st.chosen !== null ? st.explore?.routes.find((r) => r.id === st.chosen) ?? null : old;
+        tg = reachGraph(st.catalogue, exploreStarts(st), st.goals, route, st.explore?.reached ?? []);
         const edges = new Map(tg.edges.map((e) => [e.key, e]));
         model = tg;
         extra = {
-          goals: new Set(tg.goals), onRoute: new Set(tg.onRoute), label: (k) => typeTitle(k),
-          edgeTitle: (k) => (edges.get(k)?.pivots ?? []).map(pivotTitle).join(", "),
+          goals: new Set(tg.goals), onRoute: new Set(tg.onRoute), also: new Set(tg.edges.filter((e) => e.also).map((e) => e.key)),
+          reached: new Set(tg.nodes.filter((n) => n.reached).map((n) => n.key)), label: (k) => typeTitle(k),
+          edgeTitle: (k) => (edges.get(k)?.pivots ?? []).map(pivotTitle).join(", ") + (edges.get(k)?.also === true ? " (on the same row)" : ""),
         };
       } else {
         const vg: ValueGraph = st.values;
@@ -117,7 +120,7 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
         const nodes = new Map(vg.nodes.map((n) => [n.key, n]));
         model = vg;
         extra = {
-          goals: new Set(), onRoute: new Set(),
+          goals: new Set(), onRoute: new Set(), also: new Set(), reached: new Set(),
           label: (k) => `${typeTitle(nodes.get(k)?.type ?? "")} ${nodes.get(k)?.value ?? ""}`,
           edgeTitle: (k) => [...new Set((edges.get(k)?.via ?? []).map((v) => pivotTitle(v.pivot)))].join(", "),
         };
@@ -142,7 +145,7 @@ export function makeGraph(h: H, s: S, state: Store, _api: Api): HTMLElement {
   let seen: unknown[] = [];
   const changed = (): void => {
     const st = state.state;
-    const reads = [st.catalogue, st.starts, st.goals, st.route, st.plan, st.tab, st.values, st.selected];
+    const reads = [st.catalogue, st.starts, st.startTypes, st.goals, st.route, st.plan, st.explore, st.chosen, st.tab, st.values, st.selected];
     if (reads.length === seen.length && reads.every((r, i) => r === seen[i])) return;
     seen = reads;
     paint();

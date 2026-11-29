@@ -2,6 +2,7 @@
 // The page's calls to the service. The token is held in this closure and sent as a header: never in storage and never in a URL.
 import type { Catalogue } from "../catalogue/views";
 import type { GoalProposal } from "../goals/check";
+import type { ExploreLimits, ExplorePlan, ExploreSort, ExploreStart } from "../plan/explore";
 import type { Rendered } from "../plan/render";
 import type { Goal, RoutePlan, Start } from "../plan/search";
 import type { RunResult } from "../run/run";
@@ -12,6 +13,8 @@ export interface Recognised { value: string; type: string | null }
 export type RunAnswer = (Extract<RunResult, { status: "done" }> & { ok: true }) | { ok: false; status?: string; reasons: string[]; query?: string };
 export type GoalsAnswer = { ok: true; proposal: GoalProposal } | { ok: false; reasons: string[] };
 export interface RoutesInput { starts: Start[]; goals: Goal[]; window: TimeWindow }
+/** The body of POST /v1/explore: starts with or without a value, the hops taken so far, the sort and the limits. */
+export interface ExploreRequest { starts: ExploreStart[]; goals: Goal[]; window: TimeWindow; taken?: string[]; sort?: ExploreSort; limits?: Partial<ExploreLimits> }
 export interface RenderInput { pivot: string; value: string; window: TimeWindow }
 export interface RunInput extends RenderInput { why: string; pivot_hash: string }
 
@@ -20,6 +23,8 @@ export interface Api {
   catalogue(): Promise<Catalogue>;
   recognise(values: string[]): Promise<Recognised[]>;
   routes(input: RoutesInput): Promise<RoutePlan>;
+  /** Plans only: the explorer never runs a lookup. A refusal is an ApiError with its sentence. */
+  explore(input: ExploreRequest): Promise<ExplorePlan>;
   render(input: RenderInput): Promise<Rendered>;
   run(input: RunInput): Promise<RunAnswer>;
   planGoals(input: { question: string; starts: Start[] }): Promise<GoalsAnswer>;
@@ -58,6 +63,7 @@ export function makeApi(fetcher: Fetcher): Api {
     catalogue: () => call("GET", "/v1/catalogue"),
     recognise: async (values) => (await call<{ values: Recognised[] }>("POST", "/v1/recognise", { values })).values,
     routes: (input) => call("POST", "/v1/routes", input),
+    explore: (input) => call("POST", "/v1/explore", input),
     render: (input) => call("POST", "/v1/render", input),
     run: (input) => call("POST", "/v1/run", input),
     planGoals: (input) => call("POST", "/v1/plan-goals", input),

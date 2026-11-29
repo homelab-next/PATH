@@ -67,6 +67,8 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 
 .graph-svg .edge.selected path { stroke: var(--blue); }
 .graph-svg .edge.on-route path { stroke: var(--accent); stroke-width: 3; }
 .graph-svg .edge.on-route .edge-end { fill: var(--accent); }
+.graph-svg .edge.also path { stroke-dasharray: 5 3; }
+.graph-svg .node.reached rect { fill: var(--panel); }
 .graph-unreached { margin-top: 8px; }
 .run .why { min-width: 220px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important } }

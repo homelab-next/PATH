@@ -21,7 +21,7 @@ export async function mount(doc: Document, root: HTMLElement, fetcher: Fetcher):
   const real = makeApi(fetcher);
   // any call the service answers with 401 asks for the token again
   const api: Api = { ...real };
-  for (const name of ["health", "catalogue", "recognise", "routes", "render", "run", "planGoals"] as const) {
+  for (const name of ["health", "catalogue", "recognise", "routes", "explore", "render", "run", "planGoals"] as const) {
     const f = real[name] as (...a: unknown[]) => Promise<unknown>;
     (api as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => {
       try { return await f(...a); } catch (err) {

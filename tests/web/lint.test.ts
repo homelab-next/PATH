@@ -118,7 +118,7 @@ test("the svg helper writes attribute names from a fixed list, none starting wit
 });
 
 /** Type-only imports of these files are allowed: they are erased when the page is built, so nothing of them runs in the browser. */
-const TYPE_ONLY = ["src/types.ts", "src/base/canonical.ts", "src/catalogue/views.ts", "src/goals/check.ts", "src/plan/search.ts", "src/plan/render.ts", "src/run/run.ts"].map((f) => join(REPO, f));
+const TYPE_ONLY = ["src/types.ts", "src/base/canonical.ts", "src/catalogue/views.ts", "src/goals/check.ts", "src/plan/search.ts", "src/plan/explore.ts", "src/plan/render.ts", "src/run/run.ts"].map((f) => join(REPO, f));
 
 test("src/web imports only src/web, and from the service's own types only with import type", () => {
   const IMPORT = /\b(import|export)\b(\s+type\b)?[^;]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g;
