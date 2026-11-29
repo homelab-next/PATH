@@ -3,6 +3,7 @@
 // the columns a query looks a row up by, and how many background rows a day each holds.
 import type { Company } from "./company";
 import { layoutOf, type Layout, type SynthParams } from "./params";
+import { STACK_TABLES, stackProjectedBytes } from "./stack/tables";
 
 export interface ColumnSpec { name: string; sql: "TEXT" | "INTEGER"; width: number }
 export type Row = Record<string, string | number | null>;
@@ -12,8 +13,8 @@ export interface TableSpec {
   time?: string;
   /** Whether the table has a `dt` column; absent means it has one when partitioned (the generic tables). Stack tables say false. */
   dt?: boolean;
-  /** A derived table: its rows of a day are `map` of each of the base table's final rows of that day (after the sources and the transforms). */
-  derive?: { from: string; map: (row: Row, company: Company) => Row[] };
+  /** A derived table: its rows of a day are `map` of each of the base table's final rows of that day (after the sources and the transforms); `index` is the row's place in its day. */
+  derive?: { from: string; map: (row: Row, company: Company, index?: number) => Row[] };
 }
 
 /** The time column of a table. */
@@ -98,13 +99,14 @@ export const tableOf = (name: string): TableSpec => {
 /** The simulated width of one row: the sum of its columns' widths. */
 export const rowBytes = (t: TableSpec): number => t.columns.reduce((s, c) => s + c.width, 0);
 
-/** The tables of a layout, in name order: TABLES for the generic layout; the stack's tables come with the stack layout's own module (none yet). */
+/** The tables of a layout, in name order: TABLES for the generic layout, STACK_TABLES (src/synth/stack/tables.ts) for the stack. */
 export function tablesOf(layout: Layout): readonly TableSpec[] {
-  return layout === "generic" ? TABLES : [];
+  return layout === "generic" ? TABLES : STACK_TABLES;
 }
 
 /** What the lake file is projected to weigh on disk: an event table's rows a day for every day, an inventory's rows once, each row at its width, with the indexes' overhead. */
 export function projectedBytes(p: SynthParams): number {
+  if (layoutOf(p) === "stack") return stackProjectedBytes(p);
   let total = 0;
   for (const t of tablesOf(layoutOf(p))) total += t.per_day(p) * (t.partitioned ? p.days : 1) * rowBytes(t) * FILE_OVERHEAD;
   return Math.ceil(total);

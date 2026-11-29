@@ -71,7 +71,7 @@ function dayRows(t: TableSpec, day: number, company: Company, noise: Noise, sour
 /** A derived table's rows of a day: its map of each of the base's final rows of that day, checked and sorted as any table's. Never given noise, a source's rows or a transform. */
 function derivedRows(d: TableSpec, base: TableSpec, rows: Prepared[], company: Company): Prepared[] {
   const out: Prepared[] = [];
-  for (const p of rows) for (const row of d.derive!.map(asRow(base, p), company)) out.push(prepare(d, row, `the derivation from ${base.name}`));
+  rows.forEach((p, index) => { for (const row of d.derive!.map(asRow(base, p), company, index)) out.push(prepare(d, row, `the derivation from ${base.name}`)); });
   return out.sort(order);
 }
 
