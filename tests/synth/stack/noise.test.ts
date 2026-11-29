@@ -202,7 +202,8 @@ test("the projection's rows a day are the background's rows a day, table by tabl
       : t.name === "wazuh_alerts" ? queueRows(n).filter((r) => Number(r.rule_level) >= 3).length
         : t.derive !== undefined ? queueRows(n).flatMap((r) => deriveOcsf(t.name, r)).length : 0;
   for (const t of tablesOf("stack")) {
-    if (t.name === "waf_requests") continue;
+    // the requests and the change rows (one to three CIs a change, and the covering changes) are projected at their average; itsm.test.ts counts the changes
+    if (t.name === "waf_requests" || t.name === "itsm_change_request") continue;
     const per = t.partitioned
       ? days.map((dt, n) => (t.name === "ocsf_vulnerability_finding" && n % 7 !== 0 ? null : (all(`SELECT count(*) AS n FROM ${t.name} WHERE substr(${t.time}, 1, 10) = ?`, dt)[0]!.n as number) - queued(t, n))).filter((x) => x !== null)
       : [all(`SELECT count(*) AS n FROM ${t.name}`)[0]!.n];

@@ -11,6 +11,7 @@ import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
 import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
+import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
@@ -121,7 +122,9 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     if (opts.queue === false) leaveOutQueue(company);
     const placed = placeStorylines(stories, company);
     const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
-    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...mess.transforms] });
+    // the stack's change numbers run over the period, the storylines' changes and the background's alike
+    const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet])] : [];
+    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...numbers, ...mess.transforms] });
 
     for (const rel of copies) {
       mkdirSync(join(root, rel, ".."), { recursive: true });

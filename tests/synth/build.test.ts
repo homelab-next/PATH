@@ -231,7 +231,7 @@ test("a stack build copies the stack catalogue, places the eleven stack storylin
   for (const t of st.tables) expect({ t: t.name, rows: t.rows > 0 }).toEqual({ t: t.name, rows: true });
   expect(files(st.root)).toEqual(files(SYNTH_CATALOGUE_STACK));
   expect(stRegistry.problems).toEqual([]);
-  expect(stRegistry.sources().map((x) => x.id).sort()).toEqual(["honeypot", "ocsf", "safeline", "wazuh-agents", "wazuh-alerts", "wazuh-archive"]);
+  expect(stRegistry.sources().map((x) => x.id).sort()).toEqual(["honeypot", "itsm", "ocsf", "safeline", "wazuh-agents", "wazuh-alerts", "wazuh-archive"]);
   expect(st.storylines.map((s) => s.id)).toEqual(ELEVEN);
   expect(st.left_out).toEqual([]);
   const health = files(st.truth).filter((f) => f.startsWith("source-health-")).map((f) => f.slice(0, -5));

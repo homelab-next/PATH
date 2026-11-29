@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The thirteen tables of the stack layout: names, sources, time columns, columns with their widths, keys, the derived
+// The fifteen tables of the stack layout: names, sources, time columns, columns with their widths, keys, the derived
 // tables with their base, and the projected size that guards a stack build before anything is written.
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -28,6 +28,8 @@ const SPEC: [string, string, string | null, string, string, string | null][] = [
   ["honeypot", "honeypot_events", "event_time", "event_time T24, ingested_at T24, source T10, honeypot_host T14, peer_ip T15, event_type T16, src_ip T15, dest_ip T15, src_port I5, dest_port I5, proto T4, alert_signature T64, alert_category T32, alert_severity I1, http_hostname T32, http_url T64, http_method T6, http_status I3, http_user_agent T60, dns_query T40, raw T200, http_content_type T24, payload T32, payload_len I5, cred_username T16, cred_password T16", "src_ip, peer_ip", null],
   ["safeline", "safeline_attack_events", "event_time", "event_time T24, id I8, ip T15, protocol I2, host T32, dst_port I5, updated_at I10, start_at I10, end_at I10, deny_count I6, pass_count I6, finished I1, country T12, province T12, city T12", "ip, host", null],
   ["safeline", "waf_requests", "event_time", "event_time T24, request_id T32, event_id I8, client_ip T15, host T32, dst_port I5, method T6, uri T120, rule_id T12, attack_type T20, risk_level T8, action T6, payload T32, user_agent T60", "client_ip, event_id", null],
+  ["itsm", "itsm_change_request", "opened_at", "opened_at T24, number T10, type T9, state T12, approval T12, short_description T80, requested_by T16, assigned_to T16, cmdb_ci T14, start_date T24, end_date T24, closed_at T24", "number, cmdb_ci, requested_by", null],
+  ["itsm", "itsm_cmdb_ci", null, "name T14, ip_address T15, mac_address T17, sys_class_name T24, business_criticality T20, used_for T12, support_group T24, owned_by T16, install_status T12, u_internet_facing I1, u_data_class T12", "name, ip_address, mac_address", null],
   ["wazuh-agents", "wazuh_agents", null, "agent_id T4, agent_name T14, agent_ip T15, mac T17, os_name T20, os_platform T8, agent_group T16, site T6, status T16", "agent_name, agent_ip, mac", null],
 ];
 const cols = (s: string) => s.split(",").map((x) => x.trim()).map((x) => {
@@ -36,12 +38,12 @@ const cols = (s: string) => s.split(",").map((x) => x.trim()).map((x) => {
 });
 const list = (s: string) => s.split(",").map((x) => x.trim());
 
-test("tablesOf(stack) is the thirteen tables of global-constraints, in name order, with their sources, time columns, widths, keys and bases", () => {
+test("tablesOf(stack) is the fifteen tables of global-constraints, in name order, with their sources, time columns, widths, keys and bases", () => {
   const tables = tablesOf("stack");
-  expect(tables.length).toBe(13);
+  expect(tables.length).toBe(15);
   const names = tables.map((t) => t.name);
   expect(names).toEqual([...SPEC.map((s) => s[1])].sort());
-  expect(new Set(tables.map((t) => t.source))).toEqual(new Set(["wazuh-archive", "wazuh-alerts", "ocsf", "honeypot", "safeline", "wazuh-agents"]));
+  expect(new Set(tables.map((t) => t.source))).toEqual(new Set(["wazuh-archive", "wazuh-alerts", "ocsf", "honeypot", "safeline", "wazuh-agents", "itsm"]));
   for (const [source, name, time, columns, keys, from] of SPEC) {
     const t = tables.find((x) => x.name === name)!;
     expect({ name, source: t.source }).toEqual({ name, source });

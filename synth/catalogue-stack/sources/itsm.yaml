@@ -1,0 +1,50 @@
+kind: source
+id: itsm
+title: ITSM (changes and CMDB)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The IT service desk's change requests and configuration items, as an ITSM exports its change and CI tables. Modelled: the owner's stack has no ITSM and none of its tools holds these tables; they are here so that a change that authorises an alerted activity, and a host's criticality, are in the data."
+answers:
+  - "was there an approved change on this host when the alert fired"
+  - "which changes did this account request or carry out"
+  - "how critical is this host, who owns it, is it internet-facing"
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Modelled, not read from the owner's stack. A change is found by when it was opened, which is one to three days before its work for a routine change (a standing change was opened on the period's first day): widen the window back to find the change that covers an event. One row per change and affected CI, so a change on three servers is three rows sharing a number. The CMDB holds hosts by the name they were registered under; a host renamed since is under its old name, not the agent list's. No JSON columns here (json_extract_scalar on Trino is not needed)."
+tables:
+  - name: itsm_change_request
+    about: "One row per change request and affected configuration item; modelled on an ITSM's change table (change_request) as exported."
+    time_column: opened_at
+    guarded: true
+    large_columns: []
+    columns:
+      - { name: opened_at, meaning: "When the change was opened, in UTC.", reveals: "The lake partitions on its UTC day; an emergency change is opened after its work began." }
+      - { name: number, meaning: "The change's number, CHG and seven digits.", reveals: "The rows of one change share it; numbers rise with opened_at." }
+      - { name: type, meaning: "standard, normal or emergency.", reveals: "An emergency change was raised in a hurry, often after the fact." }
+      - { name: state, meaning: "scheduled, implement, review, closed or canceled, at the end of the period.", reveals: "A change still in implement covers work that is going on." }
+      - { name: approval, meaning: "approved, requested or rejected.", reveals: "Only an approved change authorises the work it describes." }
+      - { name: short_description, meaning: "What the change is for, in a line.", reveals: "Says what activity is expected; an alert on that activity, on that CI, in its window, is authorised." }
+      - { name: requested_by, type: account, meaning: "The account that raised the change.", reveals: "Usually an administrator; a change raised by the account that then acts on it is worth a second look." }
+      - { name: assigned_to, type: account, meaning: "The account that carries the change out.", reveals: "The account expected in the logs during the window." }
+      - { name: cmdb_ci, type: host, meaning: "The configuration item the row is about: a host's name in the CMDB.", reveals: "The host the work is on; look it up with host_to_ci." }
+      - { name: start_date, meaning: "When the planned work starts, in UTC.", reveals: "An event before it is not covered by this change." }
+      - { name: end_date, meaning: "When the planned work ends, in UTC.", reveals: "An event at or after it is not covered by this change." }
+      - { name: closed_at, meaning: "When the change was closed, in UTC; empty while it is open.", reveals: "A change closed before an event does not cover it." }
+  - name: itsm_cmdb_ci
+    about: "One row per configuration item (every host and infrastructure agent); modelled on an ITSM's CI table (cmdb_ci) as exported."
+    time_column: null
+    columns:
+      - { name: name, type: host, meaning: "The host's name as registered.", reveals: "A host renamed since keeps its old name here." }
+      - { name: ip_address, type: address, meaning: "The host's address.", reveals: "As registered; the agent list holds the address now." }
+      - { name: mac_address, type: mac, meaning: "The host's MAC address.", reveals: "As registered." }
+      - { name: sys_class_name, meaning: "The CI's class: cmdb_ci_win_server, cmdb_ci_linux_server, cmdb_ci_computer or cmdb_ci_netgear.", reveals: "A server or a workstation, and on which platform." }
+      - { name: business_criticality, meaning: "1 - most critical, 2 - somewhat critical, 3 - less critical or 4 - not critical.", reveals: "A compromise of a 1 or 2 is an incident to respond to, not only to investigate." }
+      - { name: used_for, meaning: "What the CI is used for (Production).", reveals: "The same for every CI here." }
+      - { name: support_group, meaning: "The team that supports the CI.", reveals: "Who to ask about the host." }
+      - { name: owned_by, type: account, meaning: "The account that owns the CI: a workstation's user, a server's service owner.", reveals: "The person to ask whether an activity on the host was expected." }
+      - { name: install_status, meaning: "Installed.", reveals: "The same for every CI here." }
+      - { name: u_internet_facing, meaning: "1 when the CI is reachable from the internet (the DMZ), else 0.", reveals: "An internet-facing host takes outside traffic by design." }
+      - { name: u_data_class, meaning: "restricted, confidential, internal or public: the most sensitive data the CI holds.", reveals: "A restricted or confidential CI raises the stakes of a transfer out." }

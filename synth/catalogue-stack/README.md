@@ -113,3 +113,25 @@ entities' types completes at five; the worst single-goal plan at five hops takes
 At the default six hops every pair still returns routes, but at six hops 5 of 272 single-goal plans stop at the step cap
 (a goal with few minimal routes makes the search exhaustive); such a plan says it is incomplete. Merging pivots of
 one source or dropping a yield is how the catalogue is kept inside the gate; the caps are never raised.
+
+## The ITSM source (v0.7.0)
+
+`sources/itsm.yaml` adds a seventh source, `itsm`, free (weight 0), over two tables named as an ITSM exports its change
+and CI tables. Both are modelled: the owner's stack has no ITSM, and none of its tools holds them. They are here so that
+an approved change that authorises an alerted activity, and a host's criticality, are in the data.
+
+- `itsm_change_request` (partitioned on `opened_at`): one row per change and affected CI, numbered `CHG0010001` onward
+  by time over the period. Every day a night's server patching (standard, approved, requested by an administrator and
+  carried out by another; 5 in 100 are emergency changes, opened after their work began), and a change covering every
+  row of a queue line that a change authorises: opened one to three days before it, on its host, its window holding it;
+  a standing line (the deployment key from outside, the backup's upload) has one change for the whole period. A change
+  is found by when it was opened: widen the window back to find the change that covers an event.
+- `itsm_cmdb_ci` (not partitioned): one row per host and infrastructure agent, with its class, criticality (`1 - most
+  critical` to `4 - not critical`: domain, database, file and backup servers 1 or 2; the DMZ, the manager and the
+  sensors 2; other servers 2 or 3; workstations 3 or 4), owner, support group, internet exposure (the DMZ only) and data
+  class. A host renamed since is under its old name.
+
+`pivots-queue.yaml` adds one route pivot, `host_to_ci` (host to the CI's owner; criticality, exposure and data class are
+noted columns). With it the catalogue has 54 route pivots. Every single-goal plan between two distinct types still
+completes at five hops; the worst single-goal plan at five hops takes 91,314 steps (the cap is 100,000), and
+at six hops 6 of 272 single-goal plans stop at the step cap.

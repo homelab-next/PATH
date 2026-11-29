@@ -1,0 +1,26 @@
+kind: pivots
+# The pivots the stack's modelled ITSM source adds (slice 18): a host's configuration item in the CMDB. The ITSM is free (weight: 0).
+pivots:
+  - id: host_to_ci
+    title: "The host's configuration item in the CMDB"
+    answers: "how critical is this host, who owns it, is it internet-facing, what data does it hold"
+    from: host
+    to: account
+    source: itsm
+    query: "select name, ip_address, mac_address, sys_class_name, business_criticality, used_for, support_group, owned_by, install_status, u_internet_facing, u_data_class from itsm_cmdb_ci where name = {value}"
+    weight: 0
+    empty_means: not-seen
+    yields: { owned_by: account }
+    columns:
+      owned_by:
+        means: "The account that owns the CI."
+        reveals: "The person to ask whether an activity on the host was expected."
+      business_criticality:
+        means: "The CI's criticality, 1 - most critical to 4 - not critical."
+        reveals: "A compromise of a 1 or 2 is an incident to respond to, not only to investigate."
+      u_internet_facing:
+        means: "1 when the CI is reachable from the internet."
+        reveals: "An internet-facing host takes outside traffic by design."
+      u_data_class:
+        means: "The most sensitive data the CI holds."
+        reveals: "A restricted or confidential CI raises the stakes of a transfer out."

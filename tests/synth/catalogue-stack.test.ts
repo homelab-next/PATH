@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// pivot v0.6.0, Task 3: the stack layout's catalogue over a TINY stack lake. Six sources over thirteen tables, field notes on every
+// pivot v0.6.0, Task 3, and v0.7.0 (slice 18, the modelled ITSM source and its CMDB pivot): the stack layout's catalogue over a
+// TINY stack lake. Seven sources over fifteen tables, field notes on every
 // column, JSON paths reached with json_extract under typed aliases, routes across the archive, the alert index, OCSF, the honeypot and
 // the WAF, profile pivots for source health. Loaded from a trusted copy of the root, over a lake built in a fresh temporary folder.
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -29,7 +30,27 @@ import { stackWorld, type StackWorld } from "../../src/synth/stack/world";
 const P: SynthParams = { ...TINY_PARAMS, layout: "stack" };
 const STACK = tablesOf("stack");
 const TYPES = ["address", "account", "domain", "host", "mac", "hash", "url", "access_point", "cve", "technique", "community_id", "zeek_uid", "process_guid", "signature", "rule", "agent", "waf_event", "source"];
-const COSTS: Record<string, number> = { "wazuh-archive": 0.002, "wazuh-alerts": 0.001, ocsf: 0.001, honeypot: 0, safeline: 0, "wazuh-agents": 0 };
+const COSTS: Record<string, number> = { "wazuh-archive": 0.002, "wazuh-alerts": 0.001, ocsf: 0.001, honeypot: 0, safeline: 0, "wazuh-agents": 0, itsm: 0 };
+/** The pivots slice 18 adds (pivots-queue.yaml). */
+const QUEUE_PIVOTS = ["host_to_ci"];
+/** Every file of the stack catalogue at v0.6.2 (4f648f3) and its sha256: each but the README keeps its bytes. */
+const V062: Record<string, string> = {
+  "README.md": "477395a5510047ed8ccbee3d6cedb5bd1617acb1b6f11de0a4e604b61f535fd0",
+  "inventories/unifi-blocks.yaml": "b8fc5a9ae3aa3cee9be08b9ee7c534e07dbd62a9fa19de02433e58c294bf0dde",
+  "inventories/wazuh-agents.yaml": "ffe1351d0bbcf0ceb5c488ef05a59a840b546717bcd4df01a68e88b82fb0c53a",
+  "inventories/zeek-dns-corp.yaml": "264e3685a836b8eb31944ab92d8469317c94853471c4363f78ec095531fb0902",
+  "inventories/zeek-dns-guest.yaml": "e2a559664ea31497f4f3209e65aa9331a47c805c968a86f27ce63d6f35ee922c",
+  "pivots.yaml": "e0587e77662e3b2837b99536d8b1feb5f8cd4264d0a7d8d495b6cb02189a5065",
+  "playbooks/address-triage.yaml": "8caaa913c44ee2a67deff36c1b3863e90b7bc53d1f117045a18e801f824c3354",
+  "playbooks/host-triage.yaml": "b0a80104a64c1b495062fa3bb3155faec977dd6bfcef8df5564d6c18d241b245",
+  "sources/honeypot.yaml": "6b3effe61f5595d782ca5bfeab6373c6236986841cdcc48036e2f0c7277a6d00",
+  "sources/ocsf.yaml": "50d8ff25fb07b93a9720b7931f04962e46bc0b990a8fc16e4dbcec28b6149e75",
+  "sources/safeline.yaml": "f43a36d9b2836085ae754d11d42dcaa246fc06f96926a11cac125b0c2a5d5fa7",
+  "sources/wazuh-agents.yaml": "8f2ef319dd15164f3aa42f685b77763a51b92d7b7724dee15894093ac2b0af90",
+  "sources/wazuh-alerts.yaml": "229ac81643a58e82325e653ab12b4c3999fabe1e0a122934005aeb9de1db954f",
+  "sources/wazuh-archive.yaml": "910a8e2bf396288343fab5ffd24c245052d7c0e06cfc7a00278be358e662ef9e",
+  "types.yaml": "b311ef56f6c90ad39b401323afbbf662450ba854c1ea247e7287fb49d9f9daf5",
+};
 const ROUTES = [
   "address_to_agent", "address_to_unifi_client", "address_blocked_from", "address_blocked_to", "address_conns_out", "address_conns_in", "address_to_dns_queries",
   "address_to_suricata_alerts", "address_to_honeypot", "address_to_waf_events", "address_to_waf_requests", "address_to_web_requests", "address_to_ssh_logins",
@@ -39,7 +60,7 @@ const ROUTES = [
   "domain_to_dns_clients", "domain_to_sysmon_dns", "domain_to_tls_sessions", "domain_to_web_requests", "domain_to_waf_events", "domain_to_firewall_blocks",
   "mac_to_agent", "mac_to_unifi_clients", "access_point_to_clients", "community_id_to_flows", "zeek_uid_to_dns", "process_guid_to_children",
   "process_guid_to_network", "signature_to_alerts", "rule_to_alerts", "technique_to_alerts", "cve_to_hosts", "waf_event_to_requests", "url_to_web_requests",
-  "agent_to_host",
+  "agent_to_host", ...QUEUE_PIVOTS,
 ];
 const SEEDS = ["host_to_agent", "address_to_agent", "account_to_windows_logons", "account_to_ssh_logins", "address_to_waf_events", "address_to_honeypot", "host_to_processes", "host_to_firewall_blocks", "host_to_vulns"];
 const OCSF = STACK.filter((t) => t.source === "ocsf").map((t) => t.name);
@@ -104,7 +125,7 @@ function values(): Record<string, string> {
 
 test("the stack catalogue loads from a trusted root over a tiny stack lake with no problems", () => {
   expect(registry.problems).toEqual([]);
-  expect(registry.sources().length).toBe(6);
+  expect(registry.sources().length).toBe(7);
   expect(registry.types().map((t) => t.id)).toEqual(TYPES);
   expect(registry.pivots().filter((p) => p.profile !== true).map((p) => p.id).sort()).toEqual([...ROUTES].sort());
   expect(registry.inventories().map((i) => i.id).sort()).toEqual(["unifi-blocks", "wazuh-agents", "zeek-dns-corp", "zeek-dns-guest"]);
@@ -135,10 +156,10 @@ test("it is refused from a root that is not trusted", () => {
   expect(r.playbooks()).toEqual([]);
   const errors = r.problems.map((p) => p.error);
   // each source is refused, the archive first for its extract rules
-  expect(errors.filter((e) => e === "a fakeathena source is accepted only from a trusted root" || e.startsWith("source ")).length).toBe(6);
+  expect(errors.filter((e) => e === "a fakeathena source is accepted only from a trusted root" || e.startsWith("source ")).length).toBe(7);
 });
 
-test("six sources hold the thirteen stack tables, each listing exactly its table's columns in order, with its time column and guard", () => {
+test("seven sources hold the fifteen stack tables, each listing exactly its table's columns in order, with its time column and guard", () => {
   const sources = registry.sources();
   expect(sources.map((s) => s.id).sort()).toEqual([...new Set(STACK.map((t) => t.source))].sort());
   for (const s of sources) {
@@ -167,7 +188,7 @@ test("six sources hold the thirteen stack tables, each listing exactly its table
     // the Trino name (R4), except the archive's (C4) and the tables the owner's lake does not hold
     if (t.source === "ocsf") expect(table.about).toContain(`ocsf.${t.name.slice(5)}`);
     if (t.name === "honeypot_events") expect(table.about).toContain("honeypot.events");
-    if (t.name === "waf_requests" || t.name === "wazuh_agents") expect(table.about.toLowerCase()).toContain("modelled");
+    if (t.name === "waf_requests" || t.name === "wazuh_agents" || t.source === "itsm") expect(table.about.toLowerCase()).toContain("modelled");
     if (t.name === "wazuh_alerts") expect(table.about).toContain("OpenSearch");
   }
   const archive = registry.source("wazuh-archive")!.tables[0]!;
@@ -374,8 +395,8 @@ test("no profile pivot is a route", () => {
 });
 
 test("a pivot on a free source is free and one on a costly source is costly; no free pivot reads a costly table", () => {
-  const doc = Bun.YAML.parse(readFileSync(join(SYNTH_CATALOGUE_STACK, "pivots.yaml"), "utf8")) as { pivots: Record<string, unknown>[] };
-  const stated = new Map(doc.pivots.map((p) => [p.id as string, p]));
+  const docs = ["pivots.yaml", "pivots-queue.yaml"].map((f) => Bun.YAML.parse(readFileSync(join(SYNTH_CATALOGUE_STACK, f), "utf8")) as { pivots: Record<string, unknown>[] });
+  const stated = new Map(docs.flatMap((d) => d.pivots).map((p) => [p.id as string, p]));
   const costlyTables = registry.sources().filter((s) => s.cost.weight > 0).flatMap((s) => s.tables.map((t) => t.name));
   for (const p of registry.pivots()) {
     expect(stated.get(p.id)!.empty_means).toBeDefined();
@@ -417,7 +438,7 @@ test("the README is a readme manifest with a field reference per decoder and the
 
 test("no manifest holds an address outside the documentation ranges, a home path, a URL host that is not an example name or a tool-named host", () => {
   const all = files(SYNTH_CATALOGUE_STACK);
-  expect(all.length).toBe(1 + 1 + 6 + 1 + 4 + 2);
+  expect(all.length).toBe(1 + 1 + 7 + 2 + 4 + 2);
   const hits: string[] = [];
   const docRange = (q: string): boolean => /^(?:127\.0\.0\.1|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$/.test(q);
   const hostOk = (h: string): boolean => /^(?:localhost|127\.0\.0\.1|(?:.+\.)?example\.(?:com|net|org)|.+\.example)$/.test(h);
@@ -430,4 +451,55 @@ test("no manifest holds an address outside the documentation ranges, a home path
     });
   }
   expect(hits).toEqual([]);
+});
+
+test("every v0.6.2 catalogue file but the README keeps its bytes; the queue adds only new files", () => {
+  const now = files(SYNTH_CATALOGUE_STACK).sort();
+  for (const [f, sha] of Object.entries(V062)) {
+    if (f === "README.md") continue;
+    expect({ f, sha: new Bun.CryptoHasher("sha256").update(readFileSync(join(SYNTH_CATALOGUE_STACK, f))).digest("hex") }).toEqual({ f, sha });
+  }
+  expect(now.filter((f) => !(f in V062))).toEqual(["pivots-queue.yaml", "sources/itsm.yaml"]);
+});
+
+test("the ITSM source is modelled and free, and lists both tables' columns in order, each with a meaning and a reveals", () => {
+  const s = registry.source("itsm")!;
+  expect(s.purpose.toLowerCase()).toContain("modelled");
+  expect(s.purpose).toContain("change");
+  expect(s.quality.toLowerCase()).toContain("modelled");
+  expect(s.cost).toEqual({ weight: 0, unit: "USD" });
+  expect(s.adhoc).toBe(false);
+  expect(s.tables.map((t) => t.name)).toEqual(["itsm_change_request", "itsm_cmdb_ci"]);
+  for (const t of s.tables) {
+    expect(t.columns.map((c) => c.name)).toEqual(STACK.find((x) => x.name === t.name)!.columns.map((c) => c.name));
+    for (const c of t.columns) expect({ c: c.name, ok: c.meaning !== "" && (c.reveals ?? "") !== "" }).toEqual({ c: c.name, ok: true });
+  }
+  expect(s.tables[0]!.time_column).toBe("opened_at");
+  expect(s.tables[1]!.time_column).toBeNull();
+  for (const id of QUEUE_PIVOTS.filter((x) => registry.pivot(x)!.source === "itsm")) expect(pivotWeight(registry.pivot(id)!, s)).toBe(0);
+});
+
+test("host_to_ci renders, passes the guard's checks and returns the host's CI on the tiny lake, free, its criticality and exposure noted", async () => {
+  const observables = new Observables(registry.types());
+  const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
+  const deps: PlanDeps = { registry, pool, observables };
+  const host = company.hosts.find((h) => h.role === "server")!.name;
+  const p = registry.pivot("host_to_ci")!;
+  const source = registry.source(p.source)!;
+  expect(p.source).toBe("itsm");
+  expect(pivotWeight(p, source)).toBe(0);
+  expect(p.yields).toEqual({ owned_by: "account" });
+  expect(p.needs_window).toBe(false);
+  for (const c of ["business_criticality", "u_internet_facing", "u_data_class"]) expect({ c, noted: (p.columns?.[c]?.means ?? "") !== "" }).toEqual({ c, noted: true });
+  const sql = p.query.replace(PLACEHOLDER, (_m, n: string) => renderLiteral(n, host));
+  expect(() => assertReadOnly(sql)).not.toThrow();
+  expect(checkGuardrails(sql, [])).toEqual([]);
+  try {
+    const prepared = await prepare(deps, { pivot: p.id, value: host, window: { from: iso(dayStart(P, 0)), to: iso(dayStart(P, P.days)) } });
+    if (!("rendered" in prepared)) throw new Error(prepared.reasons.join("; "));
+    const out = await prepared.connector.run(prepared.req);
+    expect(out.rows.length).toBe(1);
+  } finally {
+    pool.closeAll();
+  }
 });

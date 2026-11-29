@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// The thirteen tables of the stack layout, in six sources, as the owner's lake names them (Trino's `<schema>.<table>`
-// written `<schema>_<table>`): their columns with the simulated width of each, their keys, their own time columns (no
-// `dt`), the seven tables derived from the archive, and the rows a day each holds, from the background's lines.
+// The fifteen tables of the stack layout, in seven sources, as the owner's lake names them (Trino's `<schema>.<table>`
+// written `<schema>_<table>`; the ITSM's two are modelled, named as an ITSM exports them): their columns with the simulated
+// width of each, their keys, their own time columns (no `dt`), the seven tables derived from the archive, and the rows a day each holds.
 import { makeCompany, type Company } from "../company";
 import type { SynthParams } from "../params";
 import type { ColumnSpec, TableSpec } from "../tables";
 import { deriveAlert, deriveOcsf } from "./derive";
 import { LINES, lineLevel, noisePlan, SCAN_EVERY, worldOf } from "./noise";
+import { itsmRowsADay } from "./itsm";
 import { QUEUE_LINES, queueQuota } from "./queue-noise";
 
 const T = (name: string, width: number): ColumnSpec => ({ name, sql: "TEXT", width });
@@ -58,6 +59,8 @@ export function stackRowsADay(p: SynthParams): Record<string, number> {
     waf_requests: Math.round(counts.safeline! * 10.5),
     ocsf_vulnerability_finding: counts.vulnerability!,
     wazuh_agents: worldOf(c).agents.length,
+    itsm_change_request: itsmRowsADay(c).changes,
+    itsm_cmdb_ci: itsmRowsADay(c).cmdb,
   };
   for (const [t, lines] of Object.entries(DERIVED_LINES)) out[t] = sum(lines);
   // the false positives are Sysmon 1 rows that carry a custom rule: alerts and findings
@@ -83,6 +86,8 @@ export function stackQueueRows(p: SynthParams): Record<string, number> {
   for (const l of QUEUE_LINES) {
     const n = queueQuota(c, l);
     for (const [t, k] of Object.entries(QUEUE_ROWS[l.name]!)) out[t] = (out[t] ?? 0) + n * k;
+    // a covered line's changes: one a row, or one for the period on each of its hosts (at most its members, or one)
+    if (l.covered && n > 0) out.itsm_change_request = (out.itsm_change_request ?? 0) + (l.standing ? 3 : n);
   }
   return out;
 }
@@ -149,6 +154,16 @@ const ALL: TableSpec[] = [
     [T("event_time", 24), T("request_id", 32), I("event_id", 8), T("client_ip", 15), T("host", 32), I("dst_port", 5), T("method", 6), T("uri", 120), T("rule_id", 12),
       T("attack_type", 20), T("risk_level", 8), T("action", 6), T("payload", 32), T("user_agent", 60)],
     ["client_ip", "event_id"]),
+  table("itsm", "itsm_change_request", "opened_at",
+    [T("opened_at", 24), T("number", 10), T("type", 9), T("state", 12), T("approval", 12), T("short_description", 80), T("requested_by", 16), T("assigned_to", 16),
+      T("cmdb_ci", 14), T("start_date", 24), T("end_date", 24), T("closed_at", 24)],
+    ["number", "cmdb_ci", "requested_by"]),
+  {
+    source: "itsm", name: "itsm_cmdb_ci", partitioned: false, dt: false,
+    columns: [T("name", 14), T("ip_address", 15), T("mac_address", 17), T("sys_class_name", 24), T("business_criticality", 20), T("used_for", 12), T("support_group", 24),
+      T("owned_by", 16), T("install_status", 12), I("u_internet_facing", 1), T("u_data_class", 12)],
+    keys: ["name", "ip_address", "mac_address"], per_day: perDay("itsm_cmdb_ci"),
+  },
   {
     source: "wazuh-agents", name: "wazuh_agents", partitioned: false, dt: false,
     columns: [T("agent_id", 4), T("agent_name", 14), T("agent_ip", 15), T("mac", 17), T("os_name", 20), T("os_platform", 8), T("agent_group", 16), T("site", 6), T("status", 16)],
@@ -156,7 +171,7 @@ const ALL: TableSpec[] = [
   },
 ];
 
-/** The thirteen stack tables, in name order. */
+/** The fifteen stack tables, in name order. */
 export const STACK_TABLES: readonly TableSpec[] = Object.freeze([...ALL].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)));
 
 const width = (t: TableSpec): number => t.columns.reduce((s, c) => s + c.width, 0);

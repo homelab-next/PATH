@@ -12,6 +12,7 @@ import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row, TableSpec } from "../tables";
 import { renderKind, RULES, type Fields, type KindContext } from "./kinds";
+import { changeRows, cmdbRows } from "./itsm";
 import { queueLineRows } from "./queue-noise";
 import { isWindowsHost, stackWorld, type Agent, type StackWorld } from "./world";
 
@@ -509,6 +510,9 @@ export function stackNoise(table: TableSpec, day: number, company: Company): Row
     case "waf_requests": return safeline(company, day).flatMap((a) => a.requests);
     case "ocsf_vulnerability_finding": return vulnerabilities(company, day);
     case "wazuh_agents": return agents(company);
+    // the modelled ITSM: the background's changes of the day, numbered over the period, and the CMDB
+    case "itsm_change_request": return changeRows(company, day);
+    case "itsm_cmdb_ci": return cmdbRows(company);
     default: throw new Error(`no noise is made for stack table ${table.name}`);
   }
 }
