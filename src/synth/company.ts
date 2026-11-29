@@ -30,6 +30,8 @@ const SERVICE_WORDS = ["files", "mail", "cdn", "api", "portal", "sync", "login",
 const KINDS: External["kind"][] = ["saas", "cdn", "storage", "mail", "unknown"];
 const CORP_NET = 20;
 const GUEST_NET = 200;
+/** The stack layout's DMZ network (site 0 only, by the stack world's use of it). */
+const DMZ_NET = 100;
 const PER_NET = 250;
 
 /**
@@ -37,8 +39,8 @@ const PER_NET = 250;
  * A network holds numbers 1 to 250; a larger `n` goes on into the next network up, so a site of many hosts still has
  * an address for each.
  */
-export function internalAddress(site: Site, net: "corp" | "guest", n: number): string {
-  const base = net === "corp" ? site.corp_net : site.guest_net;
+export function internalAddress(site: Site, net: "corp" | "guest" | "dmz", n: number): string {
+  const base = net === "corp" ? site.corp_net : net === "guest" ? site.guest_net : DMZ_NET;
   return [10, site.index + 1, base + Math.floor((n - 1) / PER_NET), ((n - 1) % PER_NET) + 1].join(".");
 }
 

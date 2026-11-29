@@ -199,3 +199,23 @@ test("scanOf prices a table the plan opened even when the text does not name it"
   expect(withPlan.bytes_scanned).toBeGreaterThan(text.bytes_scanned);
   expect(scanOf("select ts from alpha where ts >= $from", win(DAYS[0]!, "2026-10-02"), CATALOG, PLAIN, ["alpha"])).toEqual(text);
 });
+
+test("a table with widths (format 2) is priced by the widths of the columns named; without widths, by their count as before", () => {
+  const day = win("2026-10-01T00:00:00.000Z", "2026-10-02T00:00:00.000Z");
+  const WIDE: Pick<LakeCatalog, "tables" | "partitions"> = {
+    tables: [{ name: "wide", columns: ["event_timestamp", "agent_name", "data_json"], row_bytes: 738, partitioned: true, widths: [24, 14, 700] }],
+    partitions: [{ table: "wide", dt: "2026-10-01", rows: 10, bytes: DAY_BYTES }],
+  };
+  const json = scanOf("select data_json from wide where event_timestamp >= $from", day, WIDE, PLAIN);
+  expect(json.bytes_scanned).toBe(Math.ceil(DAY_BYTES * (24 + 700) / 738));
+  const lean = scanOf("select agent_name from wide", day, WIDE, PLAIN);
+  expect(lean.bytes_scanned).toBe(Math.ceil(DAY_BYTES * 14 / 738));
+  const star = scanOf("select * from wide", day, WIDE, PLAIN);
+  expect(star.bytes_scanned).toBe(DAY_BYTES);
+  // naming no column costs the smallest column's share, as the count share costs one column's
+  const none = scanOf("select count(1) from wide", day, WIDE, PLAIN);
+  expect(none.bytes_scanned).toBe(Math.ceil(DAY_BYTES * 14 / 738));
+  // the same table without widths: the count share exactly as today
+  const counted = { ...WIDE, tables: [{ name: "wide", columns: ["event_timestamp", "agent_name", "data_json"], row_bytes: 738, partitioned: true }] };
+  expect(scanOf("select data_json from wide where event_timestamp >= $from", day, counted, PLAIN).bytes_scanned).toBe(Math.ceil(DAY_BYTES * 2 / 3));
+});

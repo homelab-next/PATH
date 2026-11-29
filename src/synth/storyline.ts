@@ -9,9 +9,9 @@ import { sha256Hex } from "../base/hash";
 import { internalAddress, type Company, type Site } from "./company";
 import type { DayTransform, RowSource } from "./lake";
 import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
-import { dayStart, dtOf, iso } from "./params";
+import { dayStart, dtOf, iso, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
-import { TABLES, type Row, type TableSpec } from "./tables";
+import { TABLES, tablesOf, type Row, type TableSpec } from "./tables";
 import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
@@ -192,8 +192,9 @@ function parseOffset(c: Checker, x: unknown, path: string): number {
   return d * DAY + hh * H + mm * 60 * S + ss * S;
 }
 
-/** Parses and checks one manifest; throws StorylineError naming the file's id and what is wrong. */
-export function parseStoryline(text: string): Storyline {
+/** Parses and checks one manifest against the tables of a layout (generic by default); throws StorylineError naming the file's id and what is wrong. */
+export function parseStoryline(text: string, layout: Layout = "generic"): Storyline {
+  const lakeTables = tablesOf(layout);
   let raw: unknown;
   try { raw = Bun.YAML.parse(text); } catch (e) { throw new StorylineError(`storyline (no id): the manifest is not YAML: ${(e as Error).message}`); }
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
@@ -274,7 +275,7 @@ export function parseStoryline(text: string): Storyline {
     const path = `events[${i}]`;
     const e = c.obj(x, path);
     c.keys(e, path, ["table", "at", "repeat", "row"]);
-    const table = TABLES.find((tb) => tb.name === e.table);
+    const table = lakeTables.find((tb) => tb.name === e.table);
     if (table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
     const at_ms = parseOffset(c, e.at, path);
     let repeat: RepeatSpec | null = null;
@@ -330,7 +331,7 @@ export function parseStoryline(text: string): Storyline {
       t.check(value, `${path}.value`, none);
       if (!Array.isArray(q.tables) || q.tables.length === 0) c.fail(`${path}.tables must be a list of one or more tables`);
       const tables = q.tables.map((name) => {
-        const tb = TABLES.find((x) => x.name === name);
+        const tb = lakeTables.find((x) => x.name === name);
         if (tb === undefined) c.fail(`${path} names table ${String(name)}, which is not a table of the lake`);
         if (!tb.partitioned) c.fail(`${path} names table ${tb.name}, which has no days`);
         return tb.name;
@@ -472,13 +473,13 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Every *.yaml of the folder, by id with `<`; two with one id is an error. */
-export function loadStorylines(dir: string): Storyline[] {
+/** Every *.yaml of the folder, by id with `<`, checked against the tables of the layout (generic by default); two with one id is an error. */
+export function loadStorylines(dir: string, layout: Layout = "generic"): Storyline[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort(byString);
   const seen = new Map<string, string>();
   const out: Storyline[] = [];
   for (const f of files) {
-    const s = parseStoryline(readFileSync(join(dir, f), "utf8"));
+    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout);
     const before = seen.get(s.id);
     if (before !== undefined) throw new StorylineError(`storyline ${s.id}: two storylines have this id (${before}, ${f})`);
     seen.set(s.id, f);

@@ -59,6 +59,15 @@ export function scanOf(sql: string, window: TimeWindow, catalog: Pick<LakeCatalo
       tableBytes += p.bytes;
       partitions += 1;
     }
+    if (t.widths !== undefined && t.widths.length === t.columns.length && t.widths.length > 0) {
+      // format 2: the share is the named columns' widths over the row's (at least the narrowest column's), so a wide JSON column costs what it weighs
+      const total = t.widths.reduce((a, w) => a + w, 0);
+      const namedWidth = star ? total
+        : t.columns.reduce((a, c, i) => a + (new RegExp(`(?<![\\w$])${escapeRe(c.toLowerCase())}(?![\\w$])`).test(s) ? t.widths![i]! : 0), 0);
+      const share = Math.min(Math.max(namedWidth, Math.min(...t.widths)), total);
+      bytesScanned += total === 0 ? 0 : Math.ceil(tableBytes * share / total);
+      continue;
+    }
     const all = Math.max(t.columns.length, 1);
     bytesScanned += Math.ceil(tableBytes * Math.min(Math.max(named, 1), all) / all);
   }

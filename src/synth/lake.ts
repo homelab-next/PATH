@@ -8,8 +8,8 @@ import { canonical, type Json } from "../base/canonical";
 import type { Company } from "./company";
 import { writeLakeCatalog, type LakePartition } from "./format";
 import { noiseRows } from "./noise";
-import { dayStart, iso } from "./params";
-import { rowBytes, TABLES, type Row, type TableSpec } from "./tables";
+import { dayStart, iso, layoutOf } from "./params";
+import { hasDt, rowBytes, tablesOf, timeOf, type Row, type TableSpec } from "./tables";
 
 /** Rows a caller adds to the noise (the storylines'). */
 export interface RowSource { name: string; rows(table: TableSpec, day: number, company: Company): Row[] }
@@ -21,21 +21,24 @@ const TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 interface Prepared { values: (string | number | null)[]; ts: string; key: string }
 
-/** A row as the table stores it: every column in order, `dt` computed from `ts`, nothing the table does not have. */
+/** A row as the table stores it: every column in order, `dt` (where the table has one) computed from the time column, nothing the table does not have. */
 function prepare(t: TableSpec, row: Row, from: string): Prepared {
+  const dt = hasDt(t);
+  // a row may carry a dt the table computes itself (the generic tables, as before); a table that says it has none refuses one
   for (const k of Object.keys(row)) {
-    if (k !== "dt" && !t.columns.some((c) => c.name === k)) throw new Error(`${t.name} has no column ${k} (a row from ${from})`);
+    if (!(t.dt !== false && k === "dt") && !t.columns.some((c) => c.name === k)) throw new Error(`${t.name} has no column ${k} (a row from ${from})`);
   }
+  const time = timeOf(t);
   let ts = "";
   if (t.partitioned) {
-    const v = row.ts;
+    const v = row[time];
     if (typeof v !== "string" || !TS.test(v) || !Number.isFinite(Date.parse(v)) || iso(Date.parse(v)) !== v) {
-      throw new Error(`${t.name} row from ${from} has no ts written YYYY-MM-DDTHH:MM:SS.mmmZ`);
+      throw new Error(`${t.name} row from ${from} has no ${time} written YYYY-MM-DDTHH:MM:SS.mmmZ`);
     }
     ts = v;
   }
   const values = t.columns.map((c): string | number | null => {
-    if (c.name === "dt") return ts.slice(0, 10);
+    if (dt && c.name === "dt") return ts.slice(0, 10);
     const v = row[c.name];
     if (v === undefined || v === null) return null;
     if (c.sql === "INTEGER" ? !(typeof v === "number" && Number.isSafeInteger(v)) : typeof v !== "string") {
@@ -49,55 +52,108 @@ function prepare(t: TableSpec, row: Row, from: string): Prepared {
 }
 
 const order = (a: Prepared, b: Prepared): number => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+const asRow = (t: TableSpec, p: Prepared): Row => Object.fromEntries(t.columns.map((c, i) => [c.name, p.values[i]!]));
+
+type Noise = (table: TableSpec, day: number, company: Company) => Row[];
 
 /** The rows of one table's day: the noise, each source's rows, then each transform in order. */
-function dayRows(t: TableSpec, day: number, company: Company, sources: RowSource[], transforms: DayTransform[]): Prepared[] {
-  const tagged: { row: Row; from: string }[] = noiseRows(t, day, company).map((row) => ({ row, from: "the noise" }));
+function dayRows(t: TableSpec, day: number, company: Company, noise: Noise, sources: RowSource[], transforms: DayTransform[]): Prepared[] {
+  const tagged: { row: Row; from: string }[] = noise(t, day, company).map((row) => ({ row, from: "the noise" }));
   for (const s of sources) for (const row of s.rows(t, day, company)) tagged.push({ row, from: `source ${s.name}` });
   let rows = tagged.map((x) => prepare(t, x.row, x.from)).sort(order);
   for (const x of transforms) {
-    const asRows = rows.map((p): Row => Object.fromEntries(t.columns.map((c, i) => [c.name, p.values[i]!])));
+    const asRows = rows.map((p) => asRow(t, p));
     rows = x.apply(t, day, asRows, company).map((row) => prepare(t, row, `transform ${x.name}`)).sort(order);
   }
   return rows;
 }
 
-const quote = (name: string): string => `"${name}"`;
+/** A derived table's rows of a day: its map of each of the base's final rows of that day, checked and sorted as any table's. Never given noise, a source's rows or a transform. */
+function derivedRows(d: TableSpec, base: TableSpec, rows: Prepared[], company: Company): Prepared[] {
+  const out: Prepared[] = [];
+  for (const p of rows) for (const row of d.derive!.map(asRow(base, p), company)) out.push(prepare(d, row, `the derivation from ${base.name}`));
+  return out.sort(order);
+}
 
-/** Writes the lake of a company to `file`, which must not exist. Returns its content digest and each table's totals. */
-export function buildLake(file: string, company: Company, opts: { sources?: RowSource[]; transforms?: DayTransform[] } = {}): LakeBuild {
+const quote = (name: string): string => `"${name}"`;
+const byName = (a: TableSpec, b: TableSpec): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/**
+ * Writes the lake of a company to `file`, which must not exist. Returns its content digest and each table's totals.
+ * `tables` defaults to the tables of the company's layout; `noise` to the background rows of the generic tables.
+ */
+export function buildLake(file: string, company: Company, opts: { sources?: RowSource[]; transforms?: DayTransform[]; tables?: readonly TableSpec[]; noise?: Noise } = {}): LakeBuild {
   if (existsSync(file)) throw new Error(`${file} already exists`);
   const sources = opts.sources ?? [];
   const transforms = opts.transforms ?? [];
+  const noise = opts.noise ?? noiseRows;
   const p = company.params;
+  const tables = [...(opts.tables ?? tablesOf(layoutOf(p)))].sort(byName);
+  const named = new Map(tables.map((t) => [t.name, t]));
+  const derivedOf = new Map<string, TableSpec[]>();
+  for (const t of tables) {
+    if (t.derive === undefined) continue;
+    const base = named.get(t.derive.from);
+    if (base === undefined || base.derive !== undefined) throw new Error(`${t.name} is derived from ${t.derive.from}, which is not a table of the lake${base === undefined ? "" : " but a derived one"}`);
+    derivedOf.set(base.name, [...(derivedOf.get(base.name) ?? []), t]);
+  }
+  // the stack layout's catalog carries each column's width (format 2); the generic layout's is format 1, as before
+  const widths = layoutOf(p) === "stack";
   const db = new Database(file, { create: true, readwrite: true });
   try {
     db.run("PRAGMA page_size = 4096");
     db.run("PRAGMA journal_mode = OFF");
     db.run("PRAGMA synchronous = OFF");
 
-    const partitions: LakePartition[] = [];
-    const totals: LakeBuild["tables"] = [];
-    for (const t of TABLES) {
+    const inserts = new Map<string, ReturnType<Database["prepare"]>>();
+    const counts = new Map<string, Map<string, number>>();
+    const daysOf = (t: TableSpec): number[] => (t.partitioned ? Array.from({ length: p.days }, (_, n) => n) : [0]);
+    const insertAll = (t: TableSpec, rows: Prepared[]): void => {
+      const insert = inserts.get(t.name)!;
+      const c = counts.get(t.name)!;
+      for (const row of rows) {
+        insert.run(...row.values);
+        const dt = row.ts.slice(0, 10);
+        c.set(dt, (c.get(dt) ?? 0) + 1);
+      }
+    };
+    const open = (t: TableSpec): void => {
       db.run(`CREATE TABLE ${quote(t.name)} (${t.columns.map((c) => `${quote(c.name)} ${c.sql}`).join(", ")})`);
-      const insert = db.prepare(`INSERT INTO ${quote(t.name)} (${t.columns.map((c) => quote(c.name)).join(", ")}) VALUES (${t.columns.map(() => "?").join(", ")})`);
-      const counts = new Map<string, number>();
-      const days = t.partitioned ? Array.from({ length: p.days }, (_, n) => n) : [0];
-      for (const n of days) counts.set(t.partitioned ? iso(dayStart(p, n)).slice(0, 10) : "", 0);
+      inserts.set(t.name, db.prepare(`INSERT INTO ${quote(t.name)} (${t.columns.map((c) => quote(c.name)).join(", ")}) VALUES (${t.columns.map(() => "?").join(", ")})`));
+      const c = new Map<string, number>();
+      for (const n of daysOf(t)) c.set(t.partitioned ? iso(dayStart(p, n)).slice(0, 10) : "", 0);
+      counts.set(t.name, c);
+    };
+    const fill = (t: TableSpec): void => {
+      const derived = derivedOf.get(t.name) ?? [];
       db.transaction(() => {
-        for (const n of days) {
-          for (const row of dayRows(t, n, company, sources, transforms)) {
-            insert.run(...row.values);
-            const dt = row.ts.slice(0, 10);
-            counts.set(dt, (counts.get(dt) ?? 0) + 1);
-          }
+        for (const n of daysOf(t)) {
+          const rows = dayRows(t, n, company, noise, sources, transforms);
+          insertAll(t, rows);
+          // the base's rows of the day are held only while the day's derived rows are written
+          for (const d of derived) insertAll(d, derivedRows(d, t, rows, company));
         }
       })();
-      insert.finalize();
+    };
+
+    if (derivedOf.size === 0) {
+      // created and filled one table at a time, in name order, as before derived tables existed
+      for (const t of tables) { open(t); fill(t); }
+    } else {
+      // every table created in name order first, then each base filled with its derived tables, day by day
+      for (const t of tables) open(t);
+      for (const t of tables) if (t.derive === undefined) fill(t);
+    }
+    for (const ins of inserts.values()) ins.finalize();
+
+    const partitions: LakePartition[] = [];
+    const totals: LakeBuild["tables"] = [];
+    for (const t of tables) {
+      const c = counts.get(t.name)!;
       const width = rowBytes(t);
       let rows = 0, bytes = 0;
-      for (const dt of [...counts.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
-        const n = counts.get(dt)!;
+      for (const dt of [...c.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+        const n = c.get(dt)!;
         const b = n * width * p.scale;
         partitions.push({ table: t.name, dt, rows: n, bytes: b });
         rows += n;
@@ -106,15 +162,19 @@ export function buildLake(file: string, company: Company, opts: { sources?: RowS
       totals.push({ name: t.name, rows, bytes });
     }
 
-    for (const t of TABLES) {
-      if (t.partitioned) db.run(`CREATE INDEX ${quote(`${t.name}__dt`)} ON ${quote(t.name)} (dt)`);
+    for (const t of tables) {
+      const time = t.time === undefined ? "ts" : quote(t.time);
+      if (t.partitioned) {
+        if (hasDt(t)) db.run(`CREATE INDEX ${quote(`${t.name}__dt`)} ON ${quote(t.name)} (dt)`);
+        else db.run(`CREATE INDEX ${quote(`${t.name}__${timeOf(t)}`)} ON ${quote(t.name)} (${time})`);
+      }
       for (const k of t.keys) {
-        db.run(`CREATE INDEX ${quote(`${t.name}__${k}`)} ON ${quote(t.name)} (${t.partitioned ? `${quote(k)}, ts` : quote(k)})`);
+        db.run(`CREATE INDEX ${quote(`${t.name}__${k}`)} ON ${quote(t.name)} (${t.partitioned ? `${quote(k)}, ${time}` : quote(k)})`);
       }
     }
 
     const hasher = new Bun.CryptoHasher("sha256");
-    for (const t of TABLES) {
+    for (const t of tables) {
       hasher.update(canonical(t.name) + "\n");
       for (const row of db.query(`SELECT * FROM ${quote(t.name)} ORDER BY rowid`).iterate() as IterableIterator<Record<string, Json>>) {
         hasher.update(canonical(row) + "\n");
@@ -125,7 +185,10 @@ export function buildLake(file: string, company: Company, opts: { sources?: RowS
     writeLakeCatalog(db, {
       params: { ...p },
       digest,
-      tables: TABLES.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name), row_bytes: rowBytes(t), partitioned: t.partitioned })),
+      tables: tables.map((t) => ({
+        name: t.name, columns: t.columns.map((c) => c.name), row_bytes: rowBytes(t), partitioned: t.partitioned,
+        ...(widths ? { widths: t.columns.map((c) => c.width) } : {}),
+      })),
       partitions,
     });
     db.run("VACUUM");

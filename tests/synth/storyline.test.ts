@@ -97,6 +97,17 @@ test("loadStorylines gives the folder's storylines by id, and refuses two with o
   }
 });
 
+test("loadStorylines takes the layout: a generic storyline names generic tables, and the stack layout refuses them with the sentence", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pivot-story-"));
+  try {
+    writeFileSync(join(dir, "b.yaml"), SPRAY);
+    expect(loadStorylines(dir, "generic").map((s) => s.id)).toEqual(["fixture-spray"]);
+    expect(() => loadStorylines(dir, "stack")).toThrow(new StorylineError("storyline fixture-spray: events[0] names table signins, which is not a table of the lake"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---- placing: TINY_PARAMS, the two fixtures, one lake with them and one without, built once.
 
 let dir: string;

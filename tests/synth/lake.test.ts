@@ -9,7 +9,7 @@ import { internalAddress, makeCompany, type Company } from "../../src/synth/comp
 import { readLakeCatalog } from "../../src/synth/format";
 import { buildLake, type DayTransform, type LakeBuild, type RowSource } from "../../src/synth/lake";
 import { dayStart, iso, TINY_PARAMS } from "../../src/synth/params";
-import { rowBytes, TABLES, tableOf } from "../../src/synth/tables";
+import { rowBytes, TABLES, tableOf, type TableSpec } from "../../src/synth/tables";
 
 // The content digest of the noise-only lake of TINY_PARAMS: the rows, not the file's layout.
 const TINY_DIGEST = "4deb76df372f26636a5f51f6b7910d9fe23d42726d9b95c5cec9c21978228b57";
@@ -217,4 +217,85 @@ test("no file under src/synth names Math.random, Date.now or a Date made with no
     expect({ f, hit: /Math\.random|Date\.now|new Date\(\s*\)|\bDate\(\s*\)/.test(text) }).toEqual({ f, hit: false });
   }
   expect(existsSync(join(root, "noise.ts"))).toBe(true);
+});
+
+test("a table with its own time column and no dt, and a table derived from its final rows of each day, in a format 2 catalog", async () => {
+  const { checkParams } = await import("../../src/synth/params");
+  const sp = checkParams({ ...TINY_PARAMS, layout: "stack" } as never);
+  if (typeof sp === "string") throw new Error(sp);
+  const stackCo = makeCompany(sp);
+  const T = (name: string, width: number) => ({ name, sql: "TEXT" as const, width });
+  const I = (name: string, width: number) => ({ name, sql: "INTEGER" as const, width });
+  const base: TableSpec = {
+    source: "src-a", name: "base", partitioned: true, time: "event_timestamp", dt: false,
+    columns: [T("event_timestamp", 24), T("agent_name", 14), I("n", 4), T("data_json", 100)], keys: ["agent_name"], per_day: () => 0,
+  };
+  const copy: TableSpec = {
+    source: "src-b", name: "base_copy", partitioned: true, time: "time", dt: false,
+    columns: [T("time", 24), T("agent_name", 14), I("n", 4)], keys: ["agent_name"], per_day: () => 0,
+    derive: { from: "base", map: (row) => ((row.n as number) % 2 === 0 ? [{ time: row.event_timestamp, agent_name: row.agent_name, n: row.n }] : []) },
+  };
+  const at = (day: number, k: number): string => iso(dayStart(TINY_PARAMS, day) + (23 - k) * 3_600_000 + k);
+  const source: RowSource = {
+    name: "test-base",
+    rows: (t, day) => {
+      if (t.name === "base_copy") throw new Error("a derived table is never given rows by a source");
+      return Array.from({ length: 6 }, (_, k) => ({ event_timestamp: at(day, k), agent_name: `ws-${1000 + k}`, n: day * 10 + k, data_json: `{"k":${k}}` }));
+    },
+  };
+  // the transform drops n % 10 === 4 from the base; the derived rows must follow the base's final rows, and the transform never sees the derived table
+  const transform: DayTransform = {
+    name: "drop-four",
+    apply: (t, _day, rows) => {
+      if (t.name === "base_copy") throw new Error("a derived table is never transformed");
+      return rows.filter((r) => (r.n as number) % 10 !== 4);
+    },
+  };
+  const file = join(dir, "derived.sqlite");
+  const b = buildLake(file, stackCo, { tables: [copy, base], sources: [source], transforms: [transform], noise: () => [] });
+  const d = new Database(file, { readonly: true });
+  try {
+    const names = (d.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid").all() as { name: string }[]).map((r) => r.name);
+    expect(names.slice(0, 2)).toEqual(["base", "base_copy"]);
+    expect((d.query("PRAGMA table_info(base)").all() as { name: string }[]).map((c) => c.name)).toEqual(["event_timestamp", "agent_name", "n", "data_json"]);
+    expect(indexColumns(d, "base")).toContainEqual(["event_timestamp"]);
+    expect(indexColumns(d, "base")).toContainEqual(["agent_name", "event_timestamp"]);
+    expect(indexColumns(d, "base_copy")).toContainEqual(["agent_name", "time"]);
+    expect(indexColumns(d, "base").flat()).not.toContain("dt");
+    const baseRows = d.query("SELECT * FROM base ORDER BY rowid").all() as Record<string, unknown>[];
+    expect(baseRows.length).toBe(TINY_PARAMS.days * 5);
+    expect(baseRows.map((r) => r.event_timestamp as string)).toEqual(baseRows.map((r) => r.event_timestamp as string).sort());
+    const want = baseRows.filter((r) => (r.n as number) % 2 === 0).map((r) => ({ time: r.event_timestamp, agent_name: r.agent_name, n: r.n }));
+    expect(d.query("SELECT * FROM base_copy ORDER BY rowid").all()).toEqual(want);
+    const cat = readLakeCatalog(d)!;
+    expect(cat.format).toBe(2);
+    expect(cat.params).toEqual({ ...TINY_PARAMS, layout: "stack" });
+    expect(cat.tables).toEqual([
+      { name: "base", columns: ["event_timestamp", "agent_name", "n", "data_json"], row_bytes: 142, partitioned: true, widths: [24, 14, 4, 100] },
+      { name: "base_copy", columns: ["time", "agent_name", "n"], row_bytes: 42, partitioned: true, widths: [24, 14, 4] },
+    ]);
+    expect(cat.partitions.filter((p) => p.table === "base").map((p) => [p.dt, p.rows])).toEqual(days.map((dt) => [dt, 5]));
+    expect(cat.partitions.filter((p) => p.table === "base_copy").map((p) => [p.dt, p.rows, p.bytes])).toEqual(days.map((dt) => [dt, 2, 2 * 42 * TINY_PARAMS.scale]));
+    expect(b.tables.map((t) => [t.name, t.rows])).toEqual([["base", TINY_PARAMS.days * 5], ["base_copy", TINY_PARAMS.days * 2]]);
+  } finally { d.close(); }
+
+  // a row of a no-dt table with a dt, or a time not written YYYY-MM-DDTHH:MM:SS.mmmZ, is refused naming the time column
+  const bad = (row: Record<string, string | number>) => () => buildLake(join(dir, `bad-${Object.keys(row).length}-${String(row.event_timestamp).length}.sqlite`), stackCo,
+    { tables: [base], sources: [{ name: "bad", rows: (_t, day) => (day === 0 ? [row] : []) }], noise: () => [] });
+  expect(bad({ event_timestamp: at(0, 1), agent_name: "x", n: 1, data_json: "{}", dt: "2026-10-01" })).toThrow("base has no column dt");
+  expect(bad({ event_timestamp: "2026-10-01 00:00:00", agent_name: "x", n: 1, data_json: "{}" })).toThrow("base row from source bad has no event_timestamp written YYYY-MM-DDTHH:MM:SS.mmmZ");
+});
+
+test("a derived table whose base is not in the list, or is itself derived, is refused", () => {
+  const T = (name: string, width: number) => ({ name, sql: "TEXT" as const, width });
+  const lone: TableSpec = { source: "s", name: "lone", partitioned: true, time: "time", dt: false, columns: [T("time", 24)], keys: [], per_day: () => 0, derive: { from: "missing", map: () => [] } };
+  expect(() => buildLake(join(dir, "lone.sqlite"), company, { tables: [lone], noise: () => [] })).toThrow("lone is derived from missing, which is not a table of the lake");
+});
+
+test("internalAddress has a dmz network, base net 100; corp and guest are unchanged", () => {
+  const [a, b] = company.sites as [Company["sites"][number], Company["sites"][number]];
+  expect(internalAddress(a, "dmz" as never, 2)).toBe(["10", "1", "100", "2"].join("."));
+  expect(internalAddress(b, "dmz" as never, 3)).toBe(["10", "2", "100", "3"].join("."));
+  expect(internalAddress(a, "corp", 11)).toBe(["10", "1", "20", "11"].join("."));
+  expect(internalAddress(a, "guest", 1)).toBe(["10", "1", "200", "1"].join("."));
 });

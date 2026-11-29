@@ -35,3 +35,19 @@ test("dayStart, dtOf and iso read days and times in UTC", () => {
   expect(dtOf(dayStart(TINY_PARAMS, 1) + 86_399_999)).toBe("2026-10-02");
   expect(iso(dayStart(TINY_PARAMS, 2) + 3_723_004)).toBe("2026-10-03T01:02:03.004Z");
 });
+
+test("layout: stack is kept, generic is dropped so nothing written changes, anything else refused with its sentence", async () => {
+  const { LAYOUTS, layoutOf } = await import("../../src/synth/params");
+  expect([...LAYOUTS]).toEqual(["generic", "stack"]);
+  expect(checkParams({ layout: "stack" } as never)).toEqual({ ...DEFAULT_PARAMS, layout: "stack" });
+  const generic = checkParams({ ...TINY_PARAMS, layout: "generic" } as never);
+  expect(generic).toEqual(TINY_PARAMS);
+  expect(Object.keys(generic as object)).toEqual(Object.keys(TINY_PARAMS));
+  expect(checkParams({ layout: "x" } as never)).toBe('layout must be one of generic, stack, not "x"');
+  expect(checkParams({ layout: 3 } as never)).toBe("layout must be one of generic, stack, not 3");
+  expect(checkParams({ layout: null } as never)).toBe("layout must be one of generic, stack, not null");
+  expect(layoutOf(TINY_PARAMS)).toBe("generic");
+  expect(layoutOf({ ...TINY_PARAMS, layout: "stack" } as never)).toBe("stack");
+  // the v0.5.0 sentence for an unknown key is unchanged
+  expect(checkParams({ colour: 1 } as never)).toBe("colour is not a parameter (seed, start, days, users, hosts, sites, volume, scale)");
+});

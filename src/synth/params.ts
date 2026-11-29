@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // The parameters a synthetic company is made from, their limits, and the days of its period.
 
-export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number }
+/** The shapes a lake can be built in: today's thirteen tables (the default), or the owner's stack. */
+export const LAYOUTS = ["generic", "stack"] as const;
+export type Layout = (typeof LAYOUTS)[number];
+
+/** `layout` is absent for the generic layout, so a generic build writes the parameters it wrote before layouts existed. */
+export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number; layout?: "stack" }
+
+/** The layout of a set of parameters: generic when the key is absent. */
+export const layoutOf = (p: SynthParams): Layout => p.layout ?? "generic";
 
 export const DEFAULT_PARAMS: SynthParams = { seed: 15, start: "2026-10-01", days: 30, users: 200, hosts: 300, sites: 3, volume: 1, scale: 50000 };
 export const TINY_PARAMS: SynthParams = { seed: 15, start: "2026-10-01", days: 4, users: 12, hosts: 16, sites: 2, volume: 0.05, scale: 50000 };
@@ -20,12 +28,17 @@ function realDay(s: unknown): s is string {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s;
 }
 
-/** The parameters with defaults filled, or the refusal: a seed that is not a safe integer of zero or more, a start that is not a real YYYY-MM-DD, a value outside its limits, an unknown key. */
-export function checkParams(given: Partial<SynthParams>): SynthParams | string {
+/**
+ * The parameters with defaults filled, or the refusal: a seed that is not a safe integer of zero or more, a start that is not a real YYYY-MM-DD, a value outside its limits,
+ * a layout that is not one of LAYOUTS, an unknown key. `layout: "generic"` is dropped (the default, so nothing written changes); `layout: "stack"` is kept.
+ */
+export function checkParams(given: Partial<Omit<SynthParams, "layout">> & { layout?: Layout }): SynthParams | string {
+  // `layout` is accepted but not listed, so the v0.5.0 sentence for an unknown key is unchanged
   for (const k of Object.keys(given)) {
-    if (!(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
+    if (k !== "layout" && !(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
   }
-  const p: SynthParams = { ...DEFAULT_PARAMS, ...given };
+  const { layout, ...rest } = given;
+  const p: SynthParams = { ...DEFAULT_PARAMS, ...rest };
   if (typeof p.seed !== "number" || !Number.isSafeInteger(p.seed) || p.seed < 0) return `seed must be a whole number of zero or more, not ${show(p.seed)}`;
   if (!realDay(p.start)) return `start must be a real day written YYYY-MM-DD, not ${JSON.stringify(p.start)}`;
   for (const k of Object.keys(PARAM_LIMITS) as (keyof typeof PARAM_LIMITS)[]) {
@@ -35,6 +48,8 @@ export function checkParams(given: Partial<SynthParams>): SynthParams | string {
     const ok = typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi && (!whole || Number.isInteger(v));
     if (!ok) return `${k} must be ${whole ? "a whole number" : "a number"} from ${lo} to ${hi}, not ${show(v)}`;
   }
+  if (layout !== undefined && !(LAYOUTS as readonly unknown[]).includes(layout)) return `layout must be one of ${LAYOUTS.join(", ")}, not ${show(layout)}`;
+  if (layout === "stack") p.layout = "stack";
   return p;
 }
 

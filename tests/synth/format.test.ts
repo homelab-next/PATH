@@ -82,3 +82,30 @@ test("readLakeCatalog writes nothing: the file's bytes are the same after it", (
   try { expect(readLakeCatalog(ro)).toEqual({ format: 1, ...CATALOG }); } finally { ro.close(); }
   expect(readFileSync(path).equals(before)).toBe(true);
 });
+
+test("a catalog whose tables have widths is format 2: _lake_tables has a widths column and it reads back; without widths it is format 1 as before", () => {
+  const WIDE: Omit<LakeCatalog, "format"> = {
+    ...CATALOG,
+    tables: [
+      { name: "assets", columns: ["host", "owner"], row_bytes: 80, partitioned: false, widths: [40, 40] },
+      { name: "dns", columns: ["ts", "host", "query", "dt"], row_bytes: 120, partitioned: true, widths: [24, 40, 46, 10] },
+    ],
+  };
+  const db = new Database(join(dir, "wide.sqlite"));
+  try {
+    writeLakeCatalog(db, WIDE);
+    expect(readLakeCatalog(db)).toEqual({ format: 2, ...WIDE });
+    expect((db.query("select value from _lake_meta where key = 'format'").get() as { value: string }).value).toBe("2");
+    const cols = (db.query("PRAGMA table_info(_lake_tables)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(["name", "columns", "row_bytes", "partitioned", "widths"]);
+    expect((db.query("select widths from _lake_tables where name = 'dns'").get() as { widths: string }).widths).toBe("[24,40,46,10]");
+    db.run("update _lake_tables set widths = '[1, 2]' where name = 'dns'");
+    expect(readLakeCatalog(db)).toBeNull();
+  } finally { db.close(); }
+  const plain = lake("plain.sqlite");
+  try {
+    const cols = (plain.query("PRAGMA table_info(_lake_tables)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(["name", "columns", "row_bytes", "partitioned"]);
+    expect(readLakeCatalog(plain)).toEqual({ format: 1, ...CATALOG });
+  } finally { plain.close(); }
+});

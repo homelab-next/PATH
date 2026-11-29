@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // The thirteen tables of the synthetic lake: one a source, their columns with the simulated width of each,
 // the columns a query looks a row up by, and how many background rows a day each holds.
-import type { SynthParams } from "./params";
+import type { Company } from "./company";
+import { layoutOf, type Layout, type SynthParams } from "./params";
 
 export interface ColumnSpec { name: string; sql: "TEXT" | "INTEGER"; width: number }
-export interface TableSpec { source: string; name: string; partitioned: boolean; columns: ColumnSpec[]; keys: string[]; per_day: (p: SynthParams) => number }
 export type Row = Record<string, string | number | null>;
+export interface TableSpec {
+  source: string; name: string; partitioned: boolean; columns: ColumnSpec[]; keys: string[]; per_day: (p: SynthParams) => number;
+  /** The time column; absent means `ts` (the generic tables). */
+  time?: string;
+  /** Whether the table has a `dt` column; absent means it has one when partitioned (the generic tables). Stack tables say false. */
+  dt?: boolean;
+  /** A derived table: its rows of a day are `map` of each of the base table's final rows of that day (after the sources and the transforms). */
+  derive?: { from: string; map: (row: Row, company: Company) => Row[] };
+}
+
+/** The time column of a table. */
+export const timeOf = (t: TableSpec): string => t.time ?? "ts";
+/** Whether a table has a `dt` column. */
+export const hasDt = (t: TableSpec): boolean => t.dt ?? t.partitioned;
 
 /** The share of workstations that are wireless, as the company is made; used only to project the WiFi table's rows. */
 const WIRELESS_SHARE = 0.35;
@@ -84,9 +98,14 @@ export const tableOf = (name: string): TableSpec => {
 /** The simulated width of one row: the sum of its columns' widths. */
 export const rowBytes = (t: TableSpec): number => t.columns.reduce((s, c) => s + c.width, 0);
 
+/** The tables of a layout, in name order: TABLES for the generic layout; the stack's tables come with the stack layout's own module (none yet). */
+export function tablesOf(layout: Layout): readonly TableSpec[] {
+  return layout === "generic" ? TABLES : [];
+}
+
 /** What the lake file is projected to weigh on disk: an event table's rows a day for every day, an inventory's rows once, each row at its width, with the indexes' overhead. */
 export function projectedBytes(p: SynthParams): number {
   let total = 0;
-  for (const t of TABLES) total += t.per_day(p) * (t.partitioned ? p.days : 1) * rowBytes(t) * FILE_OVERHEAD;
+  for (const t of tablesOf(layoutOf(p))) total += t.per_day(p) * (t.partitioned ? p.days : 1) * rowBytes(t) * FILE_OVERHEAD;
   return Math.ceil(total);
 }
