@@ -1,0 +1,68 @@
+# A synthetic stack storyline for the storyline engine's tests: one event of most kinds, so each storyline row can be
+# set beside a background row of its kind; a guid from the cast, event guids and zeek uids; two quiet values.
+kind: storyline
+id: fixture-stack-shapes
+title: One event of each kind, for the stack storyline tests
+malicious: false
+case_type: suspicious-process
+span_days: 1
+start: { earliest: 0.0, latest: 0.5, hour: 8 }
+cast:
+  u: { pick: user, where: { role: staff } }
+  srv: { pick: host, where: { role: server } }
+  ext: { pick: external_address, where: { verdict: benign } }
+  ws2: { pick: host, where: { role: workstation } }
+  proc: { pick: guid }
+quiet:
+  - { value: "{{ws2.name}}", tables: [wazuh_events], days: [0, 0] }
+  - { value: "{{ws2.ip}}", tables: [wazuh_events], days: [0, 0] }
+events:
+  - { kind: winsec.logon, at: "+00:01:00", on: "{{u.host}}", fields: { target_user: "{{u.account}}", logon_type: "2" } }
+  - { kind: winsec.logon_failed, at: "+00:02:00", on: "{{u.host}}", fields: { target_user: "{{u.account}}", logon_type: "2" } }
+  - { kind: winsec.logoff, at: "+00:03:00", on: "{{u.host}}", fields: { target_user: "{{u.account}}" } }
+  - { kind: winsec.special_logon, at: "+00:04:00", on: "{{u.host}}", fields: { subject_user: "{{u.account}}" } }
+  - { kind: winsec.group_member_added, at: "+00:05:00", on: "{{u.host}}", fields: { subject_user: "{{u.account}}", member: "{{u.account}}", group: Backup Operators } }
+  - kind: sysmon.process_create
+    at: "+00:06:00"
+    on: "{{u.host}}"
+    fields: { image: 'C:\Programs\Example\writer.exe', command_line: 'C:\Programs\Example\writer.exe /open', parent_image: 'C:\System\shell.exe', guid: "{{proc.value}}", parent_guid: "{{event.guid}}", user: "{{u.account}}" }
+  - { kind: sysmon.network_connect, at: "+00:07:00", on: "{{u.host}}", fields: { image: 'C:\Programs\Example\writer.exe', guid: "{{proc.value}}", dst_ip: "{{ext.address}}", dst_port: 443, user: "{{u.account}}" } }
+  - { kind: sysmon.file_create, at: "+00:08:00", on: "{{u.host}}", fields: { image: 'C:\Programs\Example\writer.exe', target_filename: 'C:\Data\{{u.account}}\notes.txt', user: "{{u.account}}" } }
+  - { kind: sysmon.registry_set, at: "+00:09:00", on: "{{u.host}}", fields: { image: 'C:\Programs\Example\writer.exe', target_object: 'HKU\Example\Software\Run\helper', user: "{{u.account}}" } }
+  - { kind: sysmon.dns_query, at: "+00:10:00", on: "{{u.host}}", fields: { image: 'C:\Programs\Example\writer.exe', query_name: "{{ext.domain}}", user: "{{u.account}}" } }
+  - { kind: auditd.execve, at: "+00:11:00", on: "{{srv.name}}", fields: { user: "{{u.account}}", exe: /opt/example/bin/report, argv: "/opt/example/bin/report --daily", cwd: /opt/example } }
+  - { kind: auditd.file_write, at: "+00:12:00", on: "{{srv.name}}", fields: { user: "{{u.account}}", exe: /opt/example/bin/report, file: /opt/example/etc/report.conf } }
+  - { kind: sshd.accepted, at: "+00:13:00", on: "{{srv.name}}", fields: { user: "{{u.account}}", ip: "{{u.ip}}" } }
+  - { kind: sshd.failed, at: "+00:14:00", on: "{{srv.name}}", fields: { user: "{{u.account}}", ip: "{{u.ip}}" } }
+  - { kind: sudo.command, at: "+00:15:00", on: "{{srv.name}}", fields: { user: "{{u.account}}", command: /opt/example/bin/report --restart } }
+  - { kind: syscheck.modified, at: "+00:16:00", on: "{{srv.name}}", fields: { file: /opt/example/etc/report.conf } }
+  - { kind: syscheck.added, at: "+00:17:00", on: "{{srv.name}}", fields: { file: /opt/example/etc/report.d/extra.conf } }
+  - { kind: sensor.connection, at: "+00:18:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: "{{ext.address}}", dst_port: 443 } }
+  - { kind: sensor.dns, at: "+00:19:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: 198.51.100.53, query: "{{ext.domain}}" } }
+  - { kind: sensor.tls, at: "+00:20:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: "{{ext.address}}", sni: "{{ext.domain}}" } }
+  - { kind: sensor.http, at: "+00:21:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: "{{ext.address}}", dst_port: 80, host: "{{ext.domain}}", url: /download } }
+  - { kind: suricata.alert, at: "+00:22:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: "{{ext.address}}", signature: SYNTH POLICY example tool download, severity: 3 } }
+  - { kind: caddy.access, at: "+00:23:00", on: dmz-web01, fields: { remote_ip: "{{ext.address}}", uri: /index.html } }
+  - { kind: unifi.blocked, at: "+00:24:00", on: "{{u.host}}", fields: { src_ip: "{{u.ip}}", dst_ip: "{{ext.address}}", dst_port: 443 } }
+  - { kind: unifi.wifi_connected, at: "+00:25:00", on: "{{u.host}}", fields: { client_host: "{{u.host}}" } }
+  - { kind: unifi.admin_login, at: "+00:26:00", on: gw-a01, fields: { admin: "{{u.account}}", src_ip: "{{u.ip}}" } }
+  - table: waf_requests
+    at: "+00:27:00"
+    row: { request_id: "{{event.uid}}", event_id: 99000001, client_ip: "{{ext.address}}", host: www.corp.example, dst_port: 443, method: GET, uri: /index.html, rule_id: synth-1000, attack_type: none, risk_level: low, action: pass, payload: "<synthetic-payload-001>", user_agent: ExampleBrowser/4.2 (Examplix 12) }
+  - table: safeline_attack_events
+    at: "+00:27:00"
+    row: { id: 99000001, ip: "{{ext.address}}", protocol: 2, host: www.corp.example, dst_port: 443, deny_count: 0, pass_count: 1, finished: 1, country: Exampleland, province: Northshire, city: Sampleton }
+task:
+  title: What ran on {{u.host}}
+  question: What did {{u.host}} run, and where did it connect?
+  starting: [{ type: host, value: "{{u.host}}" }]
+  window: { before_days: 0, after_days: 0 }
+  want: process
+  seed_route: [host_to_processes]
+truth:
+  summary: "{{u.account}} used {{u.host}} and {{srv.name}} for ordinary work."
+  entities:
+    - { role: user, type: account, value: "{{u.account}}" }
+    - { role: workstation, type: host, value: "{{u.host}}" }
+  findings:
+    - { claim: "{{u.host}} ran an ordinary writer and connected to {{ext.domain}}", likelihood: likely, confidence: moderate }

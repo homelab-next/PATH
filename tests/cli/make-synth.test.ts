@@ -15,6 +15,16 @@ function synth(...args: string[]): { code: number; out: string; err: string } {
   return { code: r.exitCode ?? -1, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
+/**
+ * The temp folder's entries, less the test HOME when all it holds is Bun's own cache (Bun caches the transpiled form of
+ * a large source file under $HOME/.bun): nothing of the script's.
+ */
+function entries(): string[] {
+  const home = join(dir, "home");
+  const bunOnly = existsSync(home) && readdirSync(home).every((x) => x === ".bun");
+  return readdirSync(dir).filter((x) => !(x === "home" && bunOnly)).sort();
+}
+
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "make-synth-")); });
 afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 
@@ -23,7 +33,7 @@ test("the script builds a tiny company, prints the digest and exits 0; a refusal
   const r = synth(out, "--seed", "15", "--start", "2026-10-01", "--days", "4", "--users", "12", "--hosts", "16", "--sites", "2", "--volume", "0.05", "--scale", "50000", "--only", "smart-tv,vpn-travel");
   expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
   expect(readdirSync(out).sort()).toEqual(["lake.sqlite", "root", "truth"]);
-  expect(readdirSync(dir).sort()).toEqual(["tiny"]);
+  expect(entries()).toEqual(["tiny"]);
   expect(r.out).toMatch(/digest [0-9a-f]{64}/);
   expect(r.out).toContain(join(out, "lake.sqlite"));
   expect(r.out).toContain(join(out, "root"));
@@ -47,5 +57,5 @@ test("the script builds a tiny company, prints the digest and exits 0; a refusal
     expect({ bad, code: h.code }).toEqual({ bad, code: 2 });
     expect(h.err).toContain("usage: bun run synth <dir>");
   }
-  expect(readdirSync(dir).sort()).toEqual(["tiny"]);
+  expect(entries()).toEqual(["tiny"]);
 }, 120_000);

@@ -1,0 +1,52 @@
+# A synthetic stack storyline for the storyline engine's tests: a trap hit, then a password spray over SSH from a
+# documentation-range address, one success and a command from /tmp. Its archive rows are written by event kind.
+kind: storyline
+id: fixture-stack-spray
+title: A synthetic SSH password spray from outside, for the stack storyline tests
+malicious: true
+case_type: suspicious-signin
+span_days: 2
+start: { earliest: 0.0, latest: 0.4, hour: 1 }
+params: { attempts: 4 }
+cast:
+  attacker: { pick: external_address, where: { verdict: unknown } }
+  server: { pick: host, where: { role: server } }
+  victim: { pick: user, where: { role: staff } }
+  others: { pick: user, where: { role: staff }, count: "{{params.attempts}}", distinct_from: [victim] }
+events:
+  - table: honeypot_events
+    at: "+00:20:00"
+    row: { source: ssh-trap, honeypot_host: dmz-hp01, peer_ip: "{{attacker.address}}", event_type: login.failed, src_ip: "{{attacker.address}}", dest_port: 22, proto: tcp, cred_username: "{{victim.account}}", cred_password: synthpw-1a2b }
+  - kind: sshd.failed
+    at: "+1d 02:00:00"
+    repeat: { over: others, every_s: 30, jitter_s: 5 }
+    on: "{{server.name}}"
+    fields: { user: "{{each.account}}", ip: "{{attacker.address}}", method: password }
+  - kind: sshd.failed
+    at: "+1d 02:03:00"
+    on: "{{server.name}}"
+    fields: { user: "{{victim.account}}", ip: "{{attacker.address}}", method: password, rule: 100402 }
+  - kind: sshd.accepted
+    at: "+1d 02:05:00"
+    on: "{{server.name}}"
+    fields: { user: "{{victim.account}}", ip: "{{attacker.address}}", method: password }
+  - kind: auditd.execve
+    at: "+1d 02:10:00"
+    on: "{{server.name}}"
+    fields: { user: "{{victim.account}}", exe: /tmp/.cache/sync-helper, argv: "/tmp/.cache/sync-helper --quiet", cwd: /tmp, rule: 100310 }
+task:
+  title: SSH sign-ins from {{attacker.address}}
+  question: Who signed in over SSH from {{attacker.address}}, and did any attempt succeed?
+  starting: [{ type: address, value: "{{attacker.address}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [address_to_ssh_logins]
+truth:
+  summary: "{{attacker.address}} tried {{params.attempts}} accounts on {{server.name}} and got into {{victim.account}}, then ran a command from /tmp."
+  entities:
+    - { role: attacker, type: address, value: "{{attacker.address}}" }
+    - { role: victim, type: account, value: "{{victim.account}}" }
+    - { role: target, type: host, value: "{{server.name}}" }
+  findings:
+    - { claim: "{{attacker.address}} failed SSH sign-ins to many accounts in a few minutes", likelihood: almost certain, confidence: high }
+    - { claim: "{{victim.account}} was signed in to from {{attacker.address}}", likelihood: very likely, confidence: moderate }

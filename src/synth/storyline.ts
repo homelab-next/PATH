@@ -9,13 +9,16 @@ import { sha256Hex } from "../base/hash";
 import { internalAddress, type Company, type Site } from "./company";
 import type { DayTransform, RowSource } from "./lake";
 import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
-import { dayStart, dtOf, iso, type Layout } from "./params";
+import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
-import { TABLES, tablesOf, type Row, type TableSpec } from "./tables";
+import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
+import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
-export type Pool = (typeof POOLS)[number];
+/** The pools of a stack storyline: the generic ones and Sysmon-style GUIDs. */
+export const STACK_POOLS = [...POOLS, "guid"] as const;
+export type Pool = (typeof STACK_POOLS)[number];
 
 /** What a member of each pool offers a template, each with the longest it renders to (the bound the truth's limits are checked against). */
 const FIELDS: Record<Pool, Record<string, number>> = {
@@ -27,6 +30,7 @@ const FIELDS: Record<Pool, Record<string, number>> = {
   access_point: { name: 8, site: 8 },
   new_device: { name: 8, ip: 15, mac: 17, mac_tail: 5, vendor: 24, site: 8 },
   sha256: { value: 64 },
+  guid: { value: 38 },
 };
 /** The `where` keys of each pool, and the values each may take (null: any text; "boolean": true or false). */
 const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> = {
@@ -38,12 +42,15 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
   access_point: { site: null },
   new_device: { vendor: null, random_mac: "boolean", site: null },
   sha256: {},
+  guid: {},
 };
 const PLURAL: Record<Pool, string> = {
   user: "users", host: "hosts", site: "sites", external_address: "external addresses", external_domain: "external domains",
-  access_point: "access points", new_device: "new devices", sha256: "hashes",
+  access_point: "access points", new_device: "new devices", sha256: "hashes", guid: "guids",
 };
 const EVENT_FIELDS: Record<string, number> = { ts: 24, index: 6 };
+/** A stack event's fields add a Sysmon-style GUID and a Zeek-style uid, each drawn from the storyline's events stream. */
+const STACK_EVENT_FIELDS: Record<string, number> = { ...EVENT_FIELDS, guid: 38, uid: 18 };
 const RESERVED = new Set(["params", "each", "event"]);
 /** Vendors of devices the company does not own; each has a block of addresses of its own (an invented OUI). */
 const DEVICE_VENDORS = ["Example Screens", "Sample Gadgets", "Demo Wearables", "Placeholder Audio"];
@@ -61,7 +68,11 @@ const NAME_FIELD = /^\s*([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s*$/;
 type Literal = string | number | boolean | null;
 export interface CastSpec { pick: Pool; where: Record<string, string | boolean>; count: number | null; distinct_from: string[] }
 export interface RepeatSpec { over: string | null; count: number | null; every_s: number; jitter_s: number }
-export interface EventSpec { table: string; at: string; at_ms: number; repeat: RepeatSpec | null; row: Record<string, Literal> }
+export interface TableEventSpec { table: string; at: string; at_ms: number; repeat: RepeatSpec | null; row: Record<string, Literal> }
+export type { KindEventSpec };
+/** An event: a row of a table (both layouts), or, in a stack storyline, an event of a kind rendered on an agent. */
+export type EventSpec = TableEventSpec | KindEventSpec;
+const isKind = (e: EventSpec): e is KindEventSpec => "kind" in e;
 export interface TaskSpec { title: string; question: string; starting: { type: string; value: string }[]; window: { before_days: number; after_days: number }; want: string; seed_route: string[] }
 /** A cast member's value the noise does not write in `tables` on the storyline's days `days[0]` to `days[1]` (from its first day, inclusive). */
 export interface QuietSpec { value: string; tables: string[]; days: [number, number] }
@@ -117,7 +128,7 @@ interface TemplateScope { each: CastSpec | null; event: boolean }
 
 /** The templates of a storyline, checked against what it has, and the longest each can render to. */
 class Templates {
-  constructor(readonly c: Checker, readonly params: Record<string, string | number>, readonly cast: Record<string, CastSpec>) {}
+  constructor(readonly c: Checker, readonly params: Record<string, string | number>, readonly cast: Record<string, CastSpec>, readonly eventFields: Record<string, number> = EVENT_FIELDS) {}
 
   private fieldLength(spec: CastSpec, field: string): number {
     const base = FIELDS[spec.pick][field]!;
@@ -144,8 +155,8 @@ class Templates {
         len = this.member(scope.each, field, uses);
       } else if (root === "event") {
         if (!scope.event) this.c.fail(`${uses} event is only for an event's row`);
-        if (!Object.hasOwn(EVENT_FIELDS, field)) this.c.fail(`${uses} an event has no ${field} (${Object.keys(EVENT_FIELDS).join(", ")})`);
-        len = EVENT_FIELDS[field]!;
+        if (!Object.hasOwn(this.eventFields, field)) this.c.fail(`${uses} an event has no ${field} (${Object.keys(this.eventFields).join(", ")})`);
+        len = this.eventFields[field]!;
       } else if (Object.hasOwn(this.cast, root)) {
         const spec = this.cast[root]!;
         const one = this.member(spec, field, uses);
@@ -238,13 +249,15 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
   }
 
   const cast: Record<string, CastSpec> = {};
-  const t: Templates = new Templates(c, params, cast);
+  const stack = layout === "stack";
+  const pools: readonly string[] = stack ? STACK_POOLS : POOLS;
+  const t: Templates = new Templates(c, params, cast, stack ? STACK_EVENT_FIELDS : EVENT_FIELDS);
   for (const [name, x] of Object.entries(c.obj(o.cast, "cast"))) {
     const path = `cast ${name}`;
     if (!CAST_NAME.test(name) || RESERVED.has(name)) c.fail(`${path} is not a name a template can use`);
     const m = c.obj(x, path);
     c.keys(m, path, ["pick", "where", "count", "distinct_from"]);
-    if (!(POOLS as readonly unknown[]).includes(m.pick)) c.fail(`${path} picks ${String(m.pick)}, which is not a pool (${POOLS.join(", ")})`);
+    if (!(pools as readonly unknown[]).includes(m.pick)) c.fail(`${path} picks ${String(m.pick)}, which is not a pool (${pools.join(", ")})`);
     const pick = m.pick as Pool;
     const where: Record<string, string | boolean> = {};
     if (m.where !== undefined) {
@@ -274,9 +287,12 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
   const events: EventSpec[] = o.events.map((x, i): EventSpec => {
     const path = `events[${i}]`;
     const e = c.obj(x, path);
-    c.keys(e, path, ["table", "at", "repeat", "row"]);
-    const table = lakeTables.find((tb) => tb.name === e.table);
-    if (table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
+    const byKind = Object.hasOwn(e, "kind");
+    if (byKind && !stack) c.fail(`${path} names an event kind, which only a stack storyline may; a ${layout} storyline writes rows with table: and row:`);
+    c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields"] : ["table", "at", "repeat", "row"]);
+    const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
+    if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
+    if (stack && table !== undefined) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
     const at_ms = parseOffset(c, e.at, path);
     let repeat: RepeatSpec | null = null;
     let n = 1;
@@ -301,10 +317,18 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
     }
     const end = start.hour * H + at_ms + (repeat === null ? 0 : Math.round(((n - 1) * repeat.every_s + repeat.jitter_s) * S));
     if (end >= span_days * DAY) c.fail(`${path} ends past its span of ${span_days} ${plural(span_days, "day", "days")}`);
-    const row: Record<string, Literal> = {};
     const scope: TemplateScope = { each: repeat?.over ? cast[repeat.over]! : null, event: true };
+    if (byKind) {
+      const k = parseKindEvent(c, (text, where) => { t.check(text, where, scope); }, e, path);
+      return { kind: k.kind, at: e.at as string, at_ms, repeat, on: k.on, fields: k.fields };
+    }
+    if (table === undefined) return c.fail(`${path} names no table`);
+    const row: Record<string, Literal> = {};
+    const time = timeOf(table);
     for (const [col, v] of Object.entries(c.obj(e.row, `${path}.row`))) {
-      if (col === "ts" || col === "dt") c.fail(`${path}: the row may not give ts or dt; at gives the time`);
+      if (!stack && (col === "ts" || col === "dt")) c.fail(`${path}: the row may not give ts or dt; at gives the time`);
+      if (stack && col === time) c.fail(`${path}: the row may not give ${time}; at gives the time`);
+      if (stack) { const problem = renderedColumnProblem(col, path); if (problem !== null) c.fail(problem); }
       const spec = table.columns.find((cs) => cs.name === col);
       if (spec === undefined) c.fail(`${path}: table ${table.name} has no column ${col}`);
       if (spec.sql === "INTEGER" ? !(v === null || typeof v === "string" || whole(v, Number.MIN_SAFE_INTEGER)) : !(v === null || ["string", "number", "boolean"].includes(typeof v))) {
@@ -334,6 +358,7 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
         const tb = lakeTables.find((x) => x.name === name);
         if (tb === undefined) c.fail(`${path} names table ${String(name)}, which is not a table of the lake`);
         if (!tb.partitioned) c.fail(`${path} names table ${tb.name}, which has no days`);
+        if (stack) { const problem = quietTableProblem(tb, path); if (problem !== null) c.fail(problem); }
         return tb.name;
       });
       const d = q.days;
@@ -567,6 +592,8 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn): { cast: Record<
   const taken = new Set(drawn.used);
   const keyOf = new Map<Member, string | null>();
   const cast: Record<string, Member[]> = {};
+  // every guid of the cast is drawn from one stream, in cast order
+  let guids: Rng | null = null;
   for (const [name, spec] of Object.entries(s.cast)) {
     const r = stream(company.params.seed, `story:${s.id}:${name}`);
     const n = spec.count ?? 1;
@@ -576,6 +603,14 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn): { cast: Record<
         const d = newDevice(r, spec, company, taken);
         if (typeof d === "string") return `cast ${name}: ${d}`;
         members.push(d);
+      }
+    } else if (spec.pick === "guid") {
+      guids ??= stream(company.params.seed, `story:${s.id}:cast`);
+      for (let i = 0; i < n; i++) {
+        let v = drawGuid(guids);
+        while (taken.has(`guid:${v}`)) v = drawGuid(guids);
+        taken.add(`guid:${v}`);
+        members.push({ value: v });
       }
     } else if (spec.pick === "sha256") {
       for (let i = 0; i < n; i++) {
@@ -692,22 +727,35 @@ function networkOf(row: Row, company: Company): string {
   return "";
 }
 
-function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company): { row: Row; ms: number }[] {
-  const table: TableSpec = TABLES.find((t) => t.name === e.table)!;
+function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company): { table: string; row: Row; ms: number }[] {
+  const stack = layoutOf(company.params) === "stack";
+  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params)).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
   const n = e.repeat === null ? 1 : over !== null ? over.length : e.repeat.count!;
-  const out: { row: Row; ms: number }[] = [];
+  const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
+  const guid = stack && usesEventField(texts, "guid"), uid = stack && usesEventField(texts, "uid");
+  const fail = (what: string): never => { throw new StorylineError(`storyline ${s.id}: ${what}`); };
+  const out: { table: string; row: Row; ms: number }[] = [];
   for (let k = 0; k < n; k++) {
     const jitter = e.repeat !== null && e.repeat.jitter_s > 0 ? r.int(0, Math.round(e.repeat.jitter_s * S)) : 0;
     const ms = startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)) + jitter;
-    const event = { ts: iso(ms), index: String(k) };
+    const event: Member = { ts: iso(ms), index: String(k) };
+    if (guid) event.guid = drawGuid(r);
+    if (uid) event.uid = drawZeekUid(r);
+    const each = over?.[k] ?? null;
+    if (isKind(e)) {
+      for (const row of kindEventRows(fail, `events[${i}]`, e, ms, (v) => render(v, s, cast, each, event), company, r)) out.push({ table: "wazuh_events", row, ms });
+      continue;
+    }
+    const tb = table!;
+    const time = timeOf(tb);
     const row: Row = {};
-    if (table.partitioned) row.ts = iso(ms);
-    for (const c of table.columns) {
-      if (c.name === "ts" || c.name === "dt" || !Object.hasOwn(e.row, c.name)) continue;
+    if (tb.partitioned) row[time] = iso(ms);
+    for (const c of tb.columns) {
+      if (c.name === time || c.name === "dt" || !Object.hasOwn(e.row, c.name)) continue;
       const v = e.row[c.name];
       if (v === null || v === undefined) continue;
-      const text = typeof v === "string" ? render(v, s, cast, over?.[k] ?? null, event) : v;
+      const text = typeof v === "string" ? render(v, s, cast, each, event) : v;
       if (c.sql === "INTEGER") {
         const num = typeof text === "number" ? text : /^\s*-?\d+\s*$/.test(String(text)) ? Number(text) : Number.NaN;
         if (!Number.isSafeInteger(num)) throw new StorylineError(`storyline ${s.id}: events[${i}].row.${c.name} is not a whole number once rendered (${String(text)})`);
@@ -716,11 +764,17 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
         row[c.name] = String(text);
       }
     }
-    for (const c of table.columns) {
-      if (c.name === "ts" || c.name === "dt" || Object.hasOwn(row, c.name)) continue;
-      row[c.name] = c.name === "site" ? siteOf(row, company) : c.name === "network" ? networkOf(row, company) : c.sql === "INTEGER" ? 0 : "";
+    if (stack) {
+      if (tb.columns.some((c) => c.name === "site") && !Object.hasOwn(row, "site")) row.site = stackSiteOf(row, company);
+      if (tb.columns.some((c) => c.name === "network") && !Object.hasOwn(row, "network")) row.network = stackNetworkOf(row, company);
+      fillStackRow(tb, row, ms, r);
+    } else {
+      for (const c of tb.columns) {
+        if (c.name === "ts" || c.name === "dt" || Object.hasOwn(row, c.name)) continue;
+        row[c.name] = c.name === "site" ? siteOf(row, company) : c.name === "network" ? networkOf(row, company) : c.sql === "INTEGER" ? 0 : "";
+      }
     }
-    out.push({ row, ms });
+    out.push({ table: tb.name, row, ms });
   }
   return out;
 }
@@ -729,7 +783,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 /** A row as a table stores it, as one string: every column, `dt` the day of `ts`. What the mess is handed, so a storyline row is known by it. */
 function storedKey(t: TableSpec, row: Row): string {
   const o: Record<string, Json> = {};
-  for (const c of t.columns) o[c.name] = c.name === "dt" ? String(row.ts ?? "").slice(0, 10) : (row[c.name] ?? null);
+  for (const c of t.columns) o[c.name] = c.name === "dt" && t.dt !== false ? String(row[timeOf(t)] ?? "").slice(0, 10) : (row[c.name] ?? null);
   return canonical(o);
 }
 
@@ -764,21 +818,29 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     const r = stream(p.seed, `story:${s.id}:events`);
     const byTable = new Map<string, { row: Row; ms: number }[]>();
     s.events.forEach((e, i) => {
-      const list = byTable.get(e.table) ?? [];
-      list.push(...eventRows(s, i, e, startMs, cast, r, company));
-      byTable.set(e.table, list);
+      for (const x of eventRows(s, i, e, startMs, cast, r, company)) {
+        const list = byTable.get(x.table) ?? [];
+        list.push({ row: x.row, ms: x.ms });
+        byTable.set(x.table, list);
+      }
     });
     const rows = new Map<string, Row[]>();
-    const events: GroundTruth["events"] = [];
     let first = Number.POSITIVE_INFINITY, lastMs = Number.NEGATIVE_INFINITY;
+    const reached = new Map<string, { rows: number; first: number; last: number }>();
     for (const table of [...byTable.keys()].sort(byString)) {
       const xs = byTable.get(table)!.sort((a, b) => a.ms - b.ms);
       rows.set(table, xs.map((x) => x.row));
       const f = xs[0]!.ms, l = xs[xs.length - 1]!.ms;
-      events.push({ table, rows: xs.length, first: iso(f), last: iso(l) });
+      reached.set(table, { rows: xs.length, first: f, last: l });
       first = Math.min(first, f);
       lastMs = Math.max(lastMs, l);
     }
+    // a stack storyline's archive rows reach the derived tables too
+    if (layoutOf(p) === "stack") for (const [table, x] of derivedReach(rows.get("wazuh_events") ?? [], company)) reached.set(table, x);
+    const events: GroundTruth["events"] = [...reached.keys()].sort(byString).map((table) => {
+      const x = reached.get(table)!;
+      return { table, rows: x.rows, first: iso(x.first), last: iso(x.last) };
+    });
     const none = (text: string): string => render(text, s, cast, null, null);
     const firstDay = Math.floor(first / DAY) * DAY, lastDay = Math.floor(lastMs / DAY) * DAY;
     const task: PublicTask = {
@@ -805,13 +867,15 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     name: "storylines",
     rows(table: TableSpec, day: number): Row[] {
       const dt = dtOf(dayStart(p, day));
-      return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row.ts as string).slice(0, 10) === dt).map((row) => ({ ...row })));
+      const time = timeOf(table);
+      return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
     },
   };
+  const lakeTables = tablesOf(layoutOf(p));
   const kept = new Map<DropRule, Map<string, Set<string>>>(DROP_RULES.map((r) => [r, new Map()]));
   for (const pl of placed) {
     for (const [table, xs] of pl.rows) {
-      const spec = TABLES.find((x) => x.name === table)!;
+      const spec = lakeTables.find((x) => x.name === table)!;
       for (const rule of DROP_RULES) {
         if (pl.storyline.mess.includes(rule)) continue;
         const byTable = kept.get(rule)!;
@@ -829,7 +893,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const silent: { table: string; value: string; from: string; to: string }[] = [];
   for (const pl of placed) {
     for (const [table, xs] of pl.rows) {
-      const spec = TABLES.find((x) => x.name === table)!;
+      const spec = lakeTables.find((x) => x.name === table)!;
       const keys = ownRows.get(table) ?? new Set<string>();
       for (const row of xs) keys.add(storedKey(spec, row));
       ownRows.set(table, keys);
@@ -840,6 +904,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       for (const table of q.tables) silent.push({ table, value, from: dtOf(first + q.days[0] * DAY), to: dtOf(first + q.days[1] * DAY) });
     }
   }
+  const stackLayout = layoutOf(p) === "stack";
   const quiet: DayTransform = {
     name: "storylines:quiet",
     apply(table, day, rows) {
@@ -848,7 +913,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       if (here.length === 0) return rows;
       const own = ownRows.get(table.name);
       return rows.filter((row) => {
-        if (!here.some((q) => Object.values(row).some((v) => v === q.value))) return true;
+        if (!here.some((q) => (stackLayout ? stackMentions(row, q.value) : Object.values(row).some((v) => v === q.value)))) return true;
         return own?.has(storedKey(table, row)) ?? false;
       });
     },
