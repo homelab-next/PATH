@@ -100,7 +100,7 @@ test("the notes are on the archive and OCSF, with their kinds; the skew's amount
     ["wazuh-archive", "sensor-gap", "gap"], ["ocsf", "ocsf-sensor-gap", "gap"],
     ["wazuh-archive", "sensor-site-coverage", "coverage"], ["ocsf", "ocsf-sensor-site-coverage", "coverage"],
     ["wazuh-archive", "unifi-clock-skew", "skew"],
-    ["wazuh-archive", "sensor-resend-duplicates", "duplicate"],
+    ["wazuh-archive", "sensor-resend-duplicates", "duplicate"], ["ocsf", "ocsf-sensor-resend-duplicates", "duplicate"],
   ]);
   expect(note("unifi-clock-skew")).toMatchObject({ amount: 7, unit: "minutes", from: null, to: null });
   expect(note("ocsf-sensor-gap")).toMatchObject({ from: note("sensor-gap").from, to: note("sensor-gap").to });
@@ -320,7 +320,8 @@ test("duplicate: every archive row of the first site's sensor in a 4-hour window
   }
   const outside = "SELECT count(*) AS n FROM wazuh_events WHERE agent_name = ? AND (event_timestamp < ? OR event_timestamp >= ?)";
   expect(count(messy, outside, sensor, n.from!, n.to!)).toBeLessThanOrEqual(count(plain, outside, sensor, n.from!, n.to!));
-  expect(rule("duplicate").detail).toMatchObject({ note: "sensor-resend-duplicates", from: n.from, to: n.to, sensor });
+  expect(rule("duplicate").detail).toMatchObject({ note: "sensor-resend-duplicates", notes: ["ocsf-sensor-resend-duplicates", "sensor-resend-duplicates"], from: n.from, to: n.to, sensor });
+  expect(note("ocsf-sensor-resend-duplicates")).toMatchObject({ from: n.from, to: n.to, kind: "duplicate" });
 });
 
 test("no rule changes a derived table or a plain-row table; the rename alone touches the agent list", () => {

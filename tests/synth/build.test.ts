@@ -14,7 +14,7 @@ import { TABLES, tablesOf } from "../../src/synth/tables";
 import { readGroundTruth, type GroundTruth } from "../../src/synth/truth";
 
 const STACK = { ...TINY_PARAMS, layout: "stack" as const };
-const ELEVEN = ["backup-job", "crypto-miner", "firewall-beacon", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "ssh-key", "travel-ssh", "web-attack"];
+const ELEVEN = ["backup-job", "crypto-miner", "firewall-beacon", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "ssh-key", "travel-ssh", "waf-burst"];
 const NINE = ["backup-job", "cloud-key", "crypto-miner", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "vpn-travel"];
 
 let base: string;
@@ -248,7 +248,7 @@ test("a stack build copies the stack catalogue, places the eleven stack storylin
 test("a stack build's mess notes are appended to the stack's sources, and the stack catalogue itself is untouched", () => {
   const mess = JSON.parse(readFileSync(join(st.truth, "mess.json"), "utf8")) as { notes: { source: string; id: string }[] };
   expect(mess.notes.map((n) => `${n.source}:${n.id}`).sort()).toEqual([
-    "ocsf:ocsf-sensor-gap", "ocsf:ocsf-sensor-site-coverage", "wazuh-archive:sensor-gap", "wazuh-archive:sensor-resend-duplicates",
+    "ocsf:ocsf-sensor-gap", "ocsf:ocsf-sensor-resend-duplicates", "ocsf:ocsf-sensor-site-coverage", "wazuh-archive:sensor-gap", "wazuh-archive:sensor-resend-duplicates",
     "wazuh-archive:sensor-site-coverage", "wazuh-archive:unifi-clock-skew",
   ]);
   for (const n of mess.notes) expect(stRegistry.source(n.source)!.quality_notes.map((q) => q.id)).toContain(n.id);

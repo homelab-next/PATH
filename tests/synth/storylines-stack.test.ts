@@ -35,7 +35,7 @@ const ELEVEN: Record<string, { case_type: string; malicious: boolean }> = {
   "smart-tv": { case_type: "unknown-device", malicious: false },
   "ssh-key": { case_type: "suspicious-signin", malicious: true },
   "travel-ssh": { case_type: "suspicious-signin", malicious: false },
-  "web-attack": { case_type: "web-attack", malicious: true },
+  "waf-burst": { case_type: "web-attack", malicious: true },
   "firewall-beacon": { case_type: "blocked-connection", malicious: true },
 };
 const IDS = Object.keys(ELEVEN).sort();
@@ -264,7 +264,7 @@ const CHAINS: Record<string, [string, string, "empty"?][]> = {
     ["address_conns_in", "attacker"],
   ],
   "travel-ssh": [["account_to_ssh_logins", "start"], ["account_to_linux_commands", "traveller"]],
-  "web-attack": [["address_to_waf_events", "start"], ["waf_event_to_requests", "attack-event"], ["address_to_web_requests", "scanner"], ["address_to_honeypot", "scanner"]],
+  "waf-burst": [["address_to_waf_events", "start"], ["waf_event_to_requests", "attack-event"], ["address_to_web_requests", "scanner"], ["address_to_honeypot", "scanner"]],
   "firewall-beacon": [["host_to_firewall_blocks", "start"], ["host_to_processes", "workstation"], ["host_to_agent", "workstation"], ["address_conns_out", "workstation-address"]],
 };
 
@@ -443,16 +443,16 @@ test("travel-ssh: three days of public-key sign-ins from the hotel's address, no
   for (const d of days) expect({ d, rows: all("SELECT count(*) AS n FROM wazuh_events WHERE agent_name = ? AND substr(event_timestamp, 1, 10) = ?", ws, d)[0]!.n }).toEqual({ d, rows: 0 });
 });
 
-test("web-attack: SafeLine denied 140 requests and passed 3, which Caddy answered 404, 404 and 400; the trap saw the address first", () => {
-  const scanner = entity("web-attack", "scanner");
-  const id = Number(entity("web-attack", "attack-event"));
+test("waf-burst: SafeLine denied 140 requests and passed 3, which Caddy answered 404, 404 and 400; the trap saw the address first", () => {
+  const scanner = entity("waf-burst", "scanner");
+  const id = Number(entity("waf-burst", "attack-event"));
   const ev = all("SELECT deny_count, pass_count, host FROM safeline_attack_events WHERE id = ?", id);
-  expect(ev).toEqual([{ deny_count: 140, pass_count: 3, host: entity("web-attack", "site") }]);
+  expect(ev).toEqual([{ deny_count: 140, pass_count: 3, host: entity("waf-burst", "site") }]);
   const reqs = all("SELECT action, attack_type, payload FROM waf_requests WHERE event_id = ? AND client_ip = ?", id, scanner);
   expect(reqs.filter((r) => r.action === "deny").length).toBe(140);
   expect(reqs.filter((r) => r.action === "pass").length).toBe(3);
   expect(new Set(reqs.map((r) => r.attack_type))).toEqual(new Set(["sqli", "xss", "path_traversal"]));
-  const web = all("SELECT http_response_code FROM ocsf_http_activity WHERE src_endpoint_ip = ? AND http_request_host = ? AND http_request_uri IN ('/catalog/item?id=301', '/help/search?q=302', '/static/app.js?v=303') ORDER BY time", scanner, entity("web-attack", "site"));
+  const web = all("SELECT http_response_code FROM ocsf_http_activity WHERE src_endpoint_ip = ? AND http_request_host = ? AND http_request_uri IN ('/catalog/item?id=301', '/help/search?q=302', '/static/app.js?v=303') ORDER BY time", scanner, entity("waf-burst", "site"));
   expect(web.map((r) => r.http_response_code)).toEqual([404, 404, 400]);
   expect(all("SELECT 1 FROM honeypot_events WHERE src_ip = ?", scanner).length).toBeGreaterThan(0);
 });

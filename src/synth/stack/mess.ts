@@ -309,8 +309,12 @@ export function makeStackMess(company: Company, opts: MessOptions = {}): Mess {
     const from = iso(fromMs), to = iso(fromMs + 4 * HOUR);
     const sensor = world.sensors[0]!.name;
     const id = "sensor-resend-duplicates";
-    notes.push({ source: "wazuh-archive", id, text: `${sensor} sent every row between the two times twice; a copy differs only in ingested_at, so count rows distinct without ingested_at there.`, from, to, kind: "duplicate" });
-    const detail: Record<string, Json> = { layout: "stack", sources: ["ocsf", "wazuh-archive"], note: id, from, to, sensor, minutes_later: RESEND_MS / MINUTE };
+    // OCSF maps the archive's rows, the copies too, so the window is declared on OCSF as well, from the same drawn window.
+    notes.push(
+      { source: "wazuh-archive", id, text: `${sensor} sent every row between the two times twice; a copy differs only in ingested_at, so count rows distinct without ingested_at there.`, from, to, kind: "duplicate" },
+      { source: "ocsf", id: `ocsf-${id}`, text: `Activity mapped from ${sensor}'s rows between the two times is there twice; a copy differs only in ingested_at, so count rows distinct without it.`, from, to, kind: "duplicate" },
+    );
+    const detail: Record<string, Json> = { layout: "stack", sources: ["ocsf", "wazuh-archive"], note: id, notes: [`ocsf-${id}`, id], from, to, sensor, minutes_later: RESEND_MS / MINUTE };
     const count = counter(detail, "doubled");
     record.push({ rule: "duplicate", declared: true, table: ARCHIVE, detail });
     transforms.push({

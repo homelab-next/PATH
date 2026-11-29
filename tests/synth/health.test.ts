@@ -5,7 +5,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Registry } from "../../src/catalogue/registry";
 import { buildSynth, type SynthBuild } from "../../src/synth/build";
+import { SYNTH_CATALOGUE_STACK } from "../../src/synth/paths";
 import { makeCompany } from "../../src/synth/company";
 import { SOURCE_HEALTH_DAYS, SOURCE_HEALTH_TASKS_MAX, sourceHealthTruths } from "../../src/synth/health";
 import { makeMess, type MessRecord } from "../../src/synth/mess";
@@ -282,4 +284,37 @@ test("stack: items are keyed by the stack's sources, sorted; each claim names it
 test("stack: the truths are a pure function of the company, and the generic truths are unchanged by the stack's", () => {
   expect(JSON.stringify(truthsOf(STACK_FULL).truths)).toBe(JSON.stringify(stackFull.truths));
   for (const t of full.truths) for (const k of keysOf(t)) expect(k).toMatch(/^(proxy|dns|flows|wifi|assets|dhcp)\|/);
+});
+
+// ---- v0.6.2: every stack health item has what produces it: a quality note of its source and kind for a declared rule (with
+// the same window when the item has one), the inventories a rule names, or, for a rule left to find, a profile pivot of its source.
+
+test("stack: every health-truth item has a producing note, inventory or profile; ocsf|duplicate has its own note, from the drawn window", () => {
+  const registry = Registry.load([{ path: SYNTH_CATALOGUE_STACK, trusted: true, credentials: [] }]);
+  const profiled = new Set(registry.pivots().filter((p) => p.profile === true).map((p) => p.source));
+  const inventories = new Set(registry.inventories().map((i) => i.id));
+  const cause: Record<string, string> = { gap: "gap", coverage: "coverage", skew: "skew", rename: "rename", random_mac: "random-mac", dns_guest: "partial", duplicate: "duplicate" };
+  for (const p of [STACK_TINY, STACK_FULL]) {
+    const company = makeCompany(p);
+    const mess = makeMess(company);
+    for (const t of sourceHealthTruths(company, mess.record)) {
+      for (const item of itemsOf(t)) {
+        const [source, kind] = item.key.split("|") as [string, string];
+        const rule = mess.record.find((r) => cause[r.rule] === kind)!;
+        expect(rule).toBeDefined();
+        let producer: string | undefined;
+        if (!rule.declared) producer = profiled.has(source) ? "profile" : undefined;
+        else if (Array.isArray(rule.detail.declared_by)) producer = (rule.detail.declared_by as string[]).every((id) => inventories.has(id)) ? "inventory" : undefined;
+        else {
+          const n = mess.notes.find((x) => x.source === source && x.kind === kind);
+          if (n !== undefined && (item.interval === undefined || (n.from! <= item.interval.from && n.to! >= item.interval.to))) producer = "note";
+        }
+        expect({ key: item.key, producer }).toEqual({ key: item.key, producer: expect.any(String) });
+      }
+    }
+    const dup = mess.record.find((r) => r.rule === "duplicate")!.detail as { from: string; to: string };
+    const ocsf = mess.notes.find((n) => n.source === "ocsf" && n.kind === "duplicate");
+    expect(ocsf).toMatchObject({ id: "ocsf-sensor-resend-duplicates", from: dup.from, to: dup.to, kind: "duplicate" });
+    expect(ocsf!.text).toContain("ingested_at");
+  }
 });

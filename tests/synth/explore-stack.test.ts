@@ -28,7 +28,7 @@ const STORYLINES: Record<string, { start: string; entities: string[] }> = {
   "smart-tv": { start: "address", entities: ["mac", "domain", "host", "access_point"] },
   "ssh-key": { start: "account", entities: ["address", "host"] },
   "travel-ssh": { start: "account", entities: ["address", "host"] },
-  "web-attack": { start: "address", entities: ["waf_event", "url", "domain", "signature"] },
+  "waf-burst": { start: "address", entities: ["waf_event", "url", "domain", "signature"] },
   "firewall-beacon": { start: "host", entities: ["hash", "address", "mac", "rule", "process_guid"] },
 };
 

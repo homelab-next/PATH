@@ -634,14 +634,15 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn, startMs: number)
         members.push({ value: v });
       }
     } else if (spec.pick === "waf_event") {
-      // numbered as the background numbers that day's attack events, above the numbers the background uses
+      // numbered as the background numbers that day's attack events: the next numbers of the day's series, right after the
+      // background's, so the series has no hole a reader could see (a number drawn higher would leave one)
       const first = s.events.find((e): e is TableEventSpec => !isKind(e) && e.table === "safeline_attack_events")!;
       const day = Math.floor((startMs + first.at_ms - dayStart(company.params, 0)) / DAY);
-      const lo = safelineNoiseCount(company);
+      let next = safelineNoiseCount(company);
       for (let i = 0; i < n; i++) {
-        let v = safelineEventId(day, r.int(lo, 999));
-        for (let tries = 0; taken.has(`waf:${v}`) && tries < 1000; tries++) v = safelineEventId(day, r.int(lo, 999));
-        if (taken.has(`waf:${v}`)) return `cast ${name}: no SafeLine attack event number is left on its day`;
+        while (next < 1000 && taken.has(`waf:${safelineEventId(day, next)}`)) next++;
+        if (next >= 1000) return `cast ${name}: no SafeLine attack event number is left on its day`;
+        const v = safelineEventId(day, next++);
         taken.add(`waf:${v}`);
         members.push({ id: String(v) });
       }

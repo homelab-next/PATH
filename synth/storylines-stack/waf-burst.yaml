@@ -3,7 +3,7 @@
 # 404 and 400: nothing is compromised. The requests carry markers only, never a working string. Every name and address in it
 # is drawn from the invented company when the lake is built.
 kind: storyline
-id: web-attack
+id: waf-burst
 title: A synthetic scanner's injection attempts that the WAF stopped
 malicious: true
 case_type: web-attack

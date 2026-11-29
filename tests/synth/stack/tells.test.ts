@@ -88,8 +88,20 @@ test("no column's value shape separates a storyline's rows from the background r
           if (s.nulls > 0 && b.nulls === 0) tells.push(`${id}: ${name}.${c.name} is null where the background never is`);
         }
         if (s.values === 0 || b.values === 0) continue;
+        if (numbered(t, c.name) && b.min < 10_000_000) {
+          if (s.min < b.min || s.max > b.max) tells.push(`${id}: ${name}.${c.name} runs ${s.min}..${s.max}, outside the background's ${b.min}..${b.max}`);
+          continue;
+        }
         if (numbered(t, c.name)) {
-          if (s.min < b.min || s.max > b.max) tells.push(`${id}: ${name}.${c.name} runs ${s.min}..${s.max}, outside the background's series ${b.min}..${b.max}`);
+          // SafeLine's event ids: a day's series (10,000,000 + day * 1000 + i) runs from i = 0 with no hole: every number below a storyline's on its
+          // day is the background's or a storyline's, and its day is one the background numbers
+          const seen = new Set([...bg, ...rows].map((r) => Number(r[c.name])));
+          const days = new Set(bg.map((r) => Math.floor((Number(r[c.name]) - 10_000_000) / 1000)));
+          for (const v of new Set(rows.map((r) => Number(r[c.name])))) {
+            const day = Math.floor((v - 10_000_000) / 1000);
+            const hole = Array.from({ length: v - (10_000_000 + day * 1000) }, (_, i) => 10_000_000 + day * 1000 + i).find((x) => !seen.has(x));
+            if (!days.has(day) || hole !== undefined) tells.push(`${id}: ${name}.${c.name} ${v} is not the next of its day's series (${hole ?? "no such day"} is missing)`);
+          }
           continue;
         }
         if (s.numbers || !identifier(bg, c.name)) continue;
@@ -123,8 +135,8 @@ test("a storyline's times carry milliseconds and seconds as the background's do:
   expect(tells).toEqual([]);
 });
 
-test("web-attack's SafeLine event and its requests are shaped as the background's: an id of the day's series, 32-hex request ids, an end at its last request, varied URIs", () => {
-  const rows = storyRows.get("web-attack")!;
+test("waf-burst's SafeLine event and its requests are shaped as the background's: an id of the day's series, 32-hex request ids, an end at its last request, varied URIs", () => {
+  const rows = storyRows.get("waf-burst")!;
   const [event] = rows.get("safeline_attack_events")!;
   const requests = rows.get("waf_requests")!.filter((r) => r.event_id === event!.id);
   expect(requests.length).toBe(143);
