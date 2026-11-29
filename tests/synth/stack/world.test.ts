@@ -35,7 +35,7 @@ for (const [label, p] of [["TINY", TINY_PARAMS], ["DEFAULT", DEFAULT_PARAMS]] as
     const c = makeCompany(p);
     const w = stackWorld(c);
     const infra = ["sec-mgr01", ...w.sensors.map((s) => s.name), "dmz-waf01", "dmz-web01", "dmz-hp01"];
-    const names = [...c.hosts.map((h) => h.name), ...infra];
+    const names = [...w.hosts.map((h) => h.name), ...infra];
     expect(new Set(w.agents.map((x) => x.name))).toEqual(new Set(names));
     expect(w.agents.length).toBe(names.length);
     expect(w.agents.some((x) => x.name.startsWith("gw-"))).toBe(false);
@@ -60,7 +60,7 @@ for (const [label, p] of [["TINY", TINY_PARAMS], ["DEFAULT", DEFAULT_PARAMS]] as
     const c = makeCompany(p);
     const w = stackWorld(c);
     for (const ag of w.agents) {
-      const h = c.hosts.find((x) => x.name === ag.name);
+      const h = w.hosts.find((x) => x.name === ag.name);
       const windows = h !== undefined && (h.role === "workstation" || WINDOWS_SERVER.test(h.name));
       expect(ag.platform).toBe(windows ? "windows" : "linux");
     }
@@ -85,6 +85,23 @@ for (const [label, p] of [["TINY", TINY_PARAMS], ["DEFAULT", DEFAULT_PARAMS]] as
     const free = [250, 251, 252, 253, 254].map((n) => `203.0.113.${n}`).filter((a) => !ext.has(a));
     expect(w.edge).toEqual(free.slice(0, 2));
     for (const e of w.edge) expect(ext.has(e)).toBe(false);
+  });
+
+  test(`${label}: the stack has a Windows server: the company's, or (ruling C5) a stack-only file server at site-a's corp number 4`, () => {
+    const c = makeCompany(p);
+    const w = stackWorld(c);
+    const own = c.hosts.filter((h) => h.role === "server" && WINDOWS_SERVER.test(h.name));
+    expect(w.hosts.slice(0, c.hosts.length)).toEqual(c.hosts);
+    if (own.length > 0) {
+      expect(w.hosts).toEqual(c.hosts);
+    } else {
+      const extra = w.hosts.slice(c.hosts.length);
+      expect(extra.map((h) => [h.name, h.ip, h.site, h.role, h.owner, h.wireless])).toEqual([["srv-file01", internalAddress(c.sites[0]!, "corp", 4), c.sites[0]!.id, "server", "s.deploy", false]]);
+      const ag = w.agents.find((x) => x.name === "srv-file01")!;
+      expect([ag.platform, ag.group, ag.status, ag.mac]).toEqual(["windows", "windows-servers", "active", extra[0]!.mac]);
+    }
+    expect(w.agents.some((x) => x.platform === "windows" && x.role === "server")).toBe(true);
+    expect(w.agents.some((x) => x.name === "srv-file01" && x.platform === "windows")).toBe(true);
   });
 
   test(`${label}: stackWorld is pure: the company is unchanged and two worlds are equal`, () => {

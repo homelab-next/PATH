@@ -10,7 +10,7 @@ start: { earliest: 0.0, latest: 0.4, hour: 1 }
 params: { attempts: 4 }
 cast:
   attacker: { pick: external_address, where: { verdict: unknown } }
-  server: { pick: host, where: { role: server } }
+  server: { pick: host, where: { role: server, platform: linux } }
   victim: { pick: user, where: { role: staff } }
   others: { pick: user, where: { role: staff }, count: "{{params.attempts}}", distinct_from: [victim] }
 events:

@@ -1,0 +1,70 @@
+# A synthetic benign look-alike in the stack's shape: a member of staff on a trip signs in over SSH to the DMZ web front from a
+# hotel's outside address on three days, with their own key, and runs an ordinary status command with sudo. It looks like a
+# stolen key until the method, the timing and the silent workstation at home say otherwise. Every name in it is invented.
+kind: storyline
+id: travel-ssh
+title: A synthetic member of staff signing in over SSH while travelling, benign
+malicious: false
+case_type: suspicious-signin
+span_days: 3
+start: { earliest: 0, latest: 0.25, hour: 7 }
+# The server is the web front in the DMZ, the one host staff reach over SSH from outside.
+params: { server: dmz-web01 }
+# The traveller's workstation stays at home, switched off: the noise writes no event for it, and no sensor or firewall row
+# names its address, on the three days. Its site's sensor is connected (the coverage gap is at the last site), so the silence
+# is an absence, not a gap.
+quiet:
+  - { value: "{{traveller.host}}", tables: [wazuh_events], days: [0, 2] }
+  - { value: "{{traveller.ip}}", tables: [wazuh_events], days: [0, 2] }
+cast:
+  traveller: { pick: user, where: { role: staff, site: site-a } }
+  away: { pick: external_address, where: { kind: unknown, verdict: unknown } }
+events:
+  - kind: sshd.accepted
+    at: "+00:40:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 600 }
+    on: "{{params.server}}"
+    fields: { user: "{{traveller.account}}", ip: "{{away.address}}", method: publickey }
+  - kind: sudo.command
+    at: "+01:10:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 600 }
+    on: "{{params.server}}"
+    fields: { user: "{{traveller.account}}", command: /opt/example/bin/service-status --all }
+task:
+  title: SSH sign-ins as {{traveller.account}} from an outside address
+  question: Why is {{traveller.account}} signing in over SSH from an address outside the company, and is the account compromised?
+  starting: [{ type: account, value: "{{traveller.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [account_to_ssh_logins]
+truth:
+  summary: "Benign: {{traveller.account}} was travelling. For three days the account signed in over SSH to {{params.server}} from {{away.address}}, a hotel's address, with a public key and no failed attempt, and ran a status command with sudo; {{traveller.host}}, its workstation, was silent at home on those days."
+  entities:
+    - { role: traveller, type: account, value: "{{traveller.account}}" }
+    - { role: travel-address, type: address, value: "{{away.address}}" }
+    - { role: server, type: host, value: "{{params.server}}" }
+    - { role: workstation, type: host, value: "{{traveller.host}}" }
+  findings:
+    - { claim: "{{traveller.account}} signed in over SSH to {{params.server}} from {{away.address}} on three consecutive days", likelihood: almost certain, confidence: high }
+    - { claim: "Every sign-in of {{traveller.account}} from {{away.address}} used a public key, and none failed", likelihood: almost certain, confidence: high }
+    - { claim: "After each sign-in {{traveller.account}} ran only /opt/example/bin/service-status with sudo", likelihood: very likely, confidence: moderate }
+    - { claim: "{{traveller.host}}, the traveller's workstation, wrote no event on the three days of the sign-ins", likelihood: very likely, confidence: moderate }
+    - { claim: "The sign-ins from {{away.address}} are an intruder using the account", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the traveller's account, the address abroad and the server signed in to. Left out: workstation, the
+  # traveller's own machine, which stayed at home silent; it is context (an absence), not a party to the sign-ins.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{traveller.account}}"
+        - "address:{{away.address}}"
+        - "host:{{params.server}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:40:00", to: "+2d 01:10:00" }, slack_ms: 900000 }

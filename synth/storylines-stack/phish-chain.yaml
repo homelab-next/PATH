@@ -1,0 +1,119 @@
+# A synthetic storyline in the stack's shape: a workstation downloads a lure document; the office writer opens it and starts a
+# script host, which beacons to an outside address every ten minutes; a credential tool runs, and the user's account signs
+# in over the network to two more Windows hosts, where a stager runs. Sysmon, integrity monitoring, Windows Security, the
+# sensor and three custom detection rules each hold a piece. Every name, address and hash in it is drawn from the invented
+# company when the lake is built.
+kind: storyline
+id: phish-chain
+title: A synthetic phishing chain, from a downloaded document to two more hosts
+malicious: true
+case_type: suspicious-process
+span_days: 2
+start: { earliest: 0.1, latest: 0.6, hour: 8 }
+cast:
+  ws: { pick: host, where: { role: workstation, site: site-a } }
+  lure: { pick: external_domain }
+  c2: { pick: external_address, where: { kind: unknown } }
+  attachment: { pick: sha256 }
+  script: { pick: sha256 }
+  credtool: { pick: sha256 }
+  stager: { pick: sha256 }
+  writer: { pick: guid }
+  scripthost: { pick: guid }
+  first: { pick: host, where: { role: workstation }, distinct_from: [ws] }
+  second: { pick: host, where: { role: workstation }, distinct_from: [ws, first] }
+events:
+  - kind: sensor.http
+    at: "+00:10:00"
+    on: "{{ws.name}}"
+    fields: { src_ip: "{{ws.ip}}", dst_ip: "{{lure.address}}", dst_port: 80, host: "{{lure.domain}}", url: /invoice/view, method: GET, status: 200 }
+  - kind: sysmon.file_create
+    at: "+00:10:20"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Programs\ExampleBrowser\examplebrowser.exe', target_filename: 'C:\Profiles\{{ws.owner}}\Downloads\invoice-0425.docm', user: "{{ws.owner}}" }
+  - kind: syscheck.added
+    at: "+00:10:21"
+    on: "{{ws.name}}"
+    fields: { file: 'C:\Profiles\{{ws.owner}}\Downloads\invoice-0425.docm', sha256: "{{attachment.value}}", mode: realtime }
+  - kind: sysmon.process_create
+    at: "+00:14:00"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Programs\ExampleOffice\writer.exe', command_line: '"C:\Programs\ExampleOffice\writer.exe" /n C:\Profiles\{{ws.owner}}\Downloads\invoice-0425.docm', guid: "{{writer.value}}", user: "{{ws.owner}}" }
+  - kind: sysmon.process_create
+    at: "+00:14:20"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\System\scripthost.exe', command_line: 'scripthost.exe //B C:\Temp\upd.js', parent_image: 'C:\Programs\ExampleOffice\writer.exe', parent_guid: "{{writer.value}}", guid: "{{scripthost.value}}", sha256: "{{script.value}}", user: "{{ws.owner}}", rule: 100210 }
+  - kind: sysmon.dns_query
+    at: "+00:19:58"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\System\scripthost.exe', guid: "{{scripthost.value}}", query_name: "{{c2.domain}}", query_results: "::ffff:{{c2.address}};", user: "{{ws.owner}}" }
+  - kind: sysmon.network_connect
+    at: "+00:20:00"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\System\scripthost.exe', guid: "{{scripthost.value}}", dst_ip: "{{c2.address}}", dst_port: 443, dst_hostname: "{{c2.domain}}", user: "{{ws.owner}}" }
+  - kind: sensor.connection
+    at: "+00:20:00"
+    repeat: { count: 36, every_s: 600 }
+    on: "{{ws.name}}"
+    fields: { src_ip: "{{ws.ip}}", dst_ip: "{{c2.address}}", dst_port: 443, bytes_out: 1840, bytes_in: 920, pkts_out: 6, pkts_in: 5, duration_s: 0.4, conn_state: SF }
+  - kind: sysmon.process_create
+    at: "+04:10:00"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Temp\credsnatch.exe', command_line: 'C:\Temp\credsnatch.exe --dump --out C:\Temp\c.bin', parent_image: 'C:\System\scripthost.exe', parent_guid: "{{scripthost.value}}", sha256: "{{credtool.value}}", user: "{{ws.owner}}", rule: 100212 }
+  - { kind: winsec.logon, at: "+05:00:00", on: "{{first.name}}", fields: { target_user: "{{ws.owner}}", logon_type: "3", ip: "{{ws.ip}}", workstation: "{{ws.name}}" } }
+  - kind: sysmon.process_create
+    at: "+05:02:00"
+    on: "{{first.name}}"
+    fields: { image: 'C:\Temp\stager.exe', command_line: 'C:\Temp\stager.exe --collect', parent_image: 'C:\System\remote-exec.exe', sha256: "{{stager.value}}", user: "{{ws.owner}}", rule: 100211 }
+  - { kind: winsec.logon, at: "+05:40:00", on: "{{second.name}}", fields: { target_user: "{{ws.owner}}", logon_type: "3", ip: "{{ws.ip}}", workstation: "{{ws.name}}" } }
+  - kind: sysmon.process_create
+    at: "+05:42:00"
+    on: "{{second.name}}"
+    fields: { image: 'C:\Temp\stager.exe', command_line: 'C:\Temp\stager.exe --collect', parent_image: 'C:\System\remote-exec.exe', sha256: "{{stager.value}}", user: "{{ws.owner}}", rule: 100211 }
+task:
+  title: An office document started a script host on {{ws.name}}
+  question: Sysmon saw writer.exe start a script host on {{ws.name}}. What started it, and did anything follow?
+  starting: [{ type: host, value: "{{ws.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: host
+  seed_route: [host_to_processes]
+truth:
+  summary: "{{ws.name}} fetched invoice-0425.docm ({{attachment.value}}) from {{lure.domain}}; writer.exe opened it and started a script host, which called {{c2.address}} every ten minutes; a credential tool ({{credtool.value}}) ran, and {{ws.owner}}'s account signed in from {{ws.ip}} to {{first.name}} and {{second.name}} and ran a stager on each."
+  entities:
+    - { role: workstation, type: host, value: "{{ws.name}}" }
+    - { role: workstation-address, type: address, value: "{{ws.ip}}" }
+    - { role: victim, type: account, value: "{{ws.owner}}" }
+    - { role: attachment, type: hash, value: "{{attachment.value}}" }
+    - { role: beacon, type: address, value: "{{c2.address}}" }
+    - { role: credential-tool, type: hash, value: "{{credtool.value}}" }
+    - { role: second-host, type: host, value: "{{first.name}}" }
+    - { role: third-host, type: host, value: "{{second.name}}" }
+  findings:
+    - { claim: "The document {{attachment.value}}, fetched from {{lure.domain}}, was opened on {{ws.name}} by writer.exe, which started scripthost.exe", likelihood: almost certain, confidence: high }
+    - { claim: "{{ws.ip}} connected to {{c2.address}} on port 443 every ten minutes after the script host started, a beacon", likelihood: very likely, confidence: high }
+    - { claim: "A credential tool, {{credtool.value}}, ran on {{ws.name}} under the script host about four hours after the document", likelihood: very likely, confidence: moderate }
+    - { claim: "{{ws.owner}}'s account signed in from {{ws.ip}} to {{first.name}} and {{second.name}}, and the same stager ran on each", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all eight of its entities (the workstation, its address and owner, the document, the beacon, the
+  # credential tool, the two hosts reached); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{ws.name}}"
+        - "address:{{ws.ip}}"
+        - "account:{{ws.owner}}"
+        - "hash:{{attachment.value}}"
+        - "address:{{c2.address}}"
+        - "hash:{{credtool.value}}"
+        - "host:{{first.name}}"
+        - "host:{{second.name}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:10:00", to: "+05:50:00" }, slack_ms: 900000 }

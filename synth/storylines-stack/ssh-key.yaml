@@ -1,0 +1,85 @@
+# A synthetic storyline in the stack's shape: a developer commits the deploy account's SSH key on a workstation and tries it
+# once from there; a day and a half later the key signs in at night from an outside address to the build server, which archives a
+# repository and sends it to that address. Sysmon, sshd (and its OCSF image), auditd and the sensor each hold a piece.
+# Every name and address in it is drawn from the invented company when the lake is built; s.deploy is the company's deploy account.
+kind: storyline
+id: ssh-key
+title: A synthetic leaked deploy key used over SSH from outside
+malicious: true
+case_type: suspicious-signin
+span_days: 3
+start: { earliest: 0.1, latest: 0.7, hour: 10 }
+params: { account: s.deploy }
+cast:
+  dev: { pick: user, where: { role: staff, site: site-a } }
+  attacker: { pick: external_address, where: { kind: unknown } }
+  build: { pick: host, where: { role: server, platform: linux } }
+  vcs: { pick: sha256 }
+events:
+  - kind: sysmon.process_create
+    at: "+00:00:00"
+    on: "{{dev.host}}"
+    fields: { image: 'C:\Programs\ExampleVCS\vcs.exe', command_line: 'vcs.exe commit -a -m "deploy: add {{params.account}} key to config\deploy_key"', sha256: "{{vcs.value}}", user: "{{dev.account}}" }
+  - kind: sshd.accepted
+    at: "+00:03:00"
+    on: "{{build.name}}"
+    fields: { user: "{{params.account}}", ip: "{{dev.ip}}", method: publickey }
+  - kind: sshd.accepted
+    at: "+1d 17:10:00"
+    on: "{{build.name}}"
+    fields: { user: "{{params.account}}", ip: "{{attacker.address}}", method: publickey }
+  - kind: auditd.execve
+    at: "+1d 17:12:00"
+    on: "{{build.name}}"
+    fields: { user: "{{params.account}}", exe: /usr/bin/tar, argv: "tar czf /tmp/.r/app.tgz /opt/example/repos/app", cwd: /opt/example/repos }
+  - kind: sensor.connection
+    at: "+1d 17:15:00"
+    on: "{{build.name}}"
+    fields: { src_ip: "{{build.ip}}", dst_ip: "{{attacker.address}}", dst_port: 22, bytes_out: 850000000, bytes_in: 40000, pkts_out: 600000, pkts_in: 9000, duration_s: 310, conn_state: SF }
+task:
+  title: SSH sign-ins as {{params.account}} from an outside address
+  question: sshd shows {{params.account}} signing in at night from an address it does not use. How did that happen, and what left the company?
+  starting: [{ type: account, value: "{{params.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [account_to_ssh_logins]
+truth:
+  summary: "{{dev.account}} committed {{params.account}}'s key on {{dev.host}} ({{dev.ip}}) with vcs.exe and tried it once from there on {{build.name}}; a day and a half later {{attacker.address}}, an outside address the account had never used, signed in with the key at night, archived /opt/example/repos/app and sent about 850 MB back to itself."
+  entities:
+    - { role: service-account, type: account, value: "{{params.account}}" }
+    - { role: attacker, type: address, value: "{{attacker.address}}" }
+    - { role: build-server, type: host, value: "{{build.name}}" }
+    - { role: build-address, type: address, value: "{{build.ip}}" }
+    - { role: developer, type: account, value: "{{dev.account}}" }
+    - { role: workstation, type: host, value: "{{dev.host}}" }
+    - { role: workstation-address, type: address, value: "{{dev.ip}}" }
+    - { role: commit-tool, type: hash, value: "{{vcs.value}}" }
+  findings:
+    - { claim: "{{params.account}} signed in over SSH to {{build.name}} from {{attacker.address}}, an address it had not used before, at night", likelihood: almost certain, confidence: high }
+    - { claim: "After that sign-in {{build.name}} archived a repository and sent about 850 MB to {{attacker.address}}", likelihood: almost certain, confidence: high }
+    - { claim: "{{params.account}}'s key was typed into a commit on {{dev.host}} by {{dev.account}} a day and a half before, and used once from {{dev.ip}}", likelihood: very likely, confidence: moderate }
+    - { claim: "The key used from {{attacker.address}} leaked from that commit", likelihood: likely, confidence: low }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: the deploy account, the attacker, the build server and its address, the developer and the developer's
+  # workstation and address. Left out: commit-tool (vcs.exe's hash), the company's ordinary commit tool, context rather than a
+  # party to the theft.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{params.account}}"
+        - "address:{{attacker.address}}"
+        - "host:{{build.name}}"
+        - "address:{{build.ip}}"
+        - "account:{{dev.account}}"
+        - "host:{{dev.host}}"
+        - "address:{{dev.ip}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+1d 17:15:00" }, slack_ms: 900000 }

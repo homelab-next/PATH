@@ -84,7 +84,9 @@ test("tables a stack storyline may not write, hand-written JSON and kinds in a g
   refused(spray((o) => { o.events[0].row.full_log = "x"; }), `events[0].row.full_log is a JSON or log column, which is never written by hand: ${use}`);
   refused(spray((o) => { o.events[0].row.event_time = "2026-10-01T00:00:00.000Z"; }), "events[0]: the row may not give event_time; at gives the time");
   refused(spray((o) => { o.quiet = [{ value: "{{server.name}}", tables: ["ocsf_authentication"], days: [0, 0] }]; }), "quiet[0] names table ocsf_authentication, which is derived from wazuh_events: quiet wazuh_events and its derived rows follow");
-  refused(spray((o) => { o.cast.tool = { pick: "guid" }; }), "cast tool picks guid, which is not a pool (user, host, site, external_address, external_domain, access_point, new_device, sha256)", "generic");
+  refused(spray((o) => { delete o.cast.server.where.platform; o.cast.tool = { pick: "guid" }; }), "cast tool picks guid, which is not a pool (user, host, site, external_address, external_domain, access_point, new_device, sha256)", "generic");
+  // a host's platform is the stack's: a generic storyline may not pick by it
+  refused(spray(() => {}), "cast server.where has an unknown key platform", "generic");
   // a generic storyline: a kind event, event guids and uids are the stack's
   const generic = JSON.stringify(Bun.YAML.parse(readFileSync(join(FIXTURES, "fixture-spray.yaml"), "utf8")));
   const g = (f: (o: any) => void): string => { const o = JSON.parse(generic); f(o); return JSON.stringify(o); };

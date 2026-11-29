@@ -12,7 +12,9 @@ import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
-import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
+import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
+import { worldOf } from "./stack/noise";
+import { isWindowsHost } from "./stack/world";
 import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
@@ -44,6 +46,9 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
   sha256: {},
   guid: {},
 };
+/** A stack storyline may also pick a host by its platform, as the stack's agents run Windows or Linux. */
+const STACK_HOST_WHERE: Record<string, readonly string[] | null | "boolean"> = { ...WHERE.host, platform: ["windows", "linux"] };
+const whereOf = (pick: Pool, stack: boolean): Record<string, readonly string[] | null | "boolean"> => (stack && pick === "host" ? STACK_HOST_WHERE : WHERE[pick]);
 const PLURAL: Record<Pool, string> = {
   user: "users", host: "hosts", site: "sites", external_address: "external addresses", external_domain: "external domains",
   access_point: "access points", new_device: "new devices", sha256: "hashes", guid: "guids",
@@ -262,9 +267,10 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
     const where: Record<string, string | boolean> = {};
     if (m.where !== undefined) {
       const w = c.obj(m.where, `${path}.where`);
-      c.keys(w, `${path}.where`, Object.keys(WHERE[pick]));
+      const keys = whereOf(pick, stack);
+      c.keys(w, `${path}.where`, Object.keys(keys));
       for (const [k, v] of Object.entries(w)) {
-        const allowed = WHERE[pick][k]!;
+        const allowed = keys[k]!;
         if (allowed === "boolean" ? typeof v !== "boolean" : typeof v !== "string" || (allowed !== null && !allowed.includes(v))) {
           c.fail(`${path}.where.${k} must be ${allowed === "boolean" ? "true or false" : allowed === null ? "text" : `one of ${allowed.join(", ")}`}`);
         }
@@ -535,8 +541,13 @@ function candidates(pool: Pool, company: Company): Candidate[] {
         return [{ key: `user:${u.account}`, member: { account: u.account, mailbox: u.mailbox, name: u.name, site: u.site, host: h.name, ip: h.ip }, where: { role: u.role, site: u.site } }];
       });
     }
-    case "host":
+    case "host": {
+      // a stack company's hosts are its world's (a stack-only server among them), each with its platform
+      if (layoutOf(company.params) === "stack") {
+        return worldOf(company).hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site, platform: isWindowsHost(h) ? "windows" : "linux" } }));
+      }
       return company.hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site } }));
+    }
     case "site":
       return company.sites.map((s) => ({ key: null, member: { id: s.id }, where: {} }));
     case "external_address":
@@ -552,7 +563,8 @@ function candidates(pool: Pool, company: Company): Candidate[] {
 class Drawn {
   readonly used = new Set<string>();
   constructor(readonly company: Company) {
-    for (const h of company.hosts) { this.used.add(`devname:${h.name}`); this.used.add(`mac:${h.mac}`); }
+    const hosts = layoutOf(company.params) === "stack" ? worldOf(company).hosts : company.hosts;
+    for (const h of hosts) { this.used.add(`devname:${h.name}`); this.used.add(`mac:${h.mac}`); }
   }
 }
 
@@ -790,7 +802,8 @@ function storedKey(t: TableSpec, row: Row): string {
 /**
  * Places each storyline, draws its cast and renders its rows and its truth. One longer than the period is in `left_out`.
  * `keep` is for the mess (makeMess's `keep`): true for a storyline's row, so a drop rule leaves it, unless that storyline names the rule.
- * `hosts` is for the mess too (makeMess's `hosts`): every company host a cast holds, as a host or as a user's workstation.
+ * `hosts` is for the mess too (makeMess's `hosts`): every company host a cast holds, as a host or as a user's workstation;
+ * in the stack layout, every host a cast picks and every company host a storyline's rows (a cell or a JSON leaf) or quiet name.
  * `quiet` takes out of a day's rows those that name a quiet member's value (in any column) on its quiet days, except the
  * storylines' own rows; a build runs it before the mess.
  */
@@ -888,7 +901,16 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const keep: KeepRow = (rule, table, row) => kept.get(rule)?.get(table.name)?.has(storedKey(table, row)) ?? false;
   const own = new Set(company.hosts.map((h) => h.name));
   const hosts = new Set<string>();
-  for (const pl of placed) for (const members of Object.values(pl.cast)) for (const m of members) for (const v of Object.values(m)) if (own.has(v)) hosts.add(v);
+  if (layoutOf(p) !== "stack") {
+    for (const pl of placed) for (const members of Object.values(pl.cast)) for (const m of members) for (const v of Object.values(m)) if (own.has(v)) hosts.add(v);
+  } else {
+    // a stack storyline holds a host it picks, and a host its rows or its quiet name; a user's workstation its rows never name stays free for the mess
+    for (const pl of placed) {
+      for (const [name, members] of Object.entries(pl.cast)) if (pl.storyline.cast[name]!.pick === "host") for (const m of members) if (own.has(m.name!)) hosts.add(m.name!);
+      for (const xs of pl.rows.values()) for (const row of xs) for (const v of stackLeaves(row)) if (own.has(v)) hosts.add(v);
+      for (const q of pl.storyline.quiet) { const v = render(q.value, pl.storyline, pl.cast, null, null); if (own.has(v)) hosts.add(v); }
+    }
+  }
   const ownRows = new Map<string, Set<string>>();
   const silent: { table: string; value: string; from: string; to: string }[] = [];
   for (const pl of placed) {

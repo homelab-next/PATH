@@ -108,8 +108,9 @@ test("every OCSF row of the six derived tables is the image of one archive row, 
   }
 });
 
-test("the vulnerability scan has rows on scan days only (day % 7 = 0), on company hosts, with invented CVEs and product", () => {
-  const hosts = new Map(company.hosts.map((h) => [h.name, h]));
+test("the vulnerability scan has rows on scan days only (day % 7 = 0), on the stack's hosts, with invented CVEs and product", () => {
+  // the stack's hosts: the company's, and the stack-only Windows server when the company has none (ruling C5)
+  const hosts = new Map(world.hosts.map((h) => [h.name, h]));
   days.forEach((dt, n) => {
     const rows = all("SELECT * FROM ocsf_vulnerability_finding WHERE substr(time, 1, 10) = ?", dt);
     expect({ dt, some: rows.length > 0 }).toEqual({ dt, some: n % 7 === 0 });
@@ -120,7 +121,7 @@ test("the vulnerability scan has rows on scan days only (day % 7 = 0), on compan
       expect(hosts.get(String(r.resource_name))?.ip).toBe(String(r.resource_ip));
     }
   });
-  expect(all("SELECT count(*) AS n FROM ocsf_vulnerability_finding")[0]!.n).toBe(Math.max(1, Math.round(3 * P.hosts * P.volume)));
+  expect(all("SELECT count(*) AS n FROM ocsf_vulnerability_finding")[0]!.n).toBe(Math.max(1, Math.round(3 * world.hosts.length * P.volume)));
 });
 
 test("wazuh_agents lists every agent once, no gateway, the last site's sensor never connected", () => {

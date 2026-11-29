@@ -9,7 +9,7 @@ span_days: 1
 start: { earliest: 0.0, latest: 0.5, hour: 8 }
 cast:
   u: { pick: user, where: { role: staff } }
-  srv: { pick: host, where: { role: server } }
+  srv: { pick: host, where: { role: server, platform: linux } }
   ext: { pick: external_address, where: { verdict: benign } }
   ws2: { pick: host, where: { role: workstation } }
   proc: { pick: guid }

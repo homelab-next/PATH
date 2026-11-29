@@ -1,0 +1,84 @@
+# A synthetic storyline in the stack's shape: an outside scanner trips the web honeypot, and the next night sends a burst of
+# injection-shaped requests to the company's portal. SafeLine denies 140 of them and passes three, which Caddy answers 404,
+# 404 and 400: nothing is compromised. The requests carry markers only, never a working string. Every name and address in it
+# is drawn from the invented company when the lake is built.
+kind: storyline
+id: web-attack
+title: A synthetic scanner's injection attempts that the WAF stopped
+malicious: true
+case_type: web-attack
+span_days: 2
+start: { earliest: 0.1, latest: 0.7, hour: 2 }
+params: { event: 90000101, site: portal.corp.example, agent: SampleScanner/3.0 }
+cast:
+  scanner: { pick: external_address, where: { kind: unknown, verdict: suspicious } }
+events:
+  - table: honeypot_events
+    at: "+00:00:00"
+    row: { source: web-trap, honeypot_host: dmz-hp01, peer_ip: "{{scanner.address}}", event_type: http.request, src_ip: "{{scanner.address}}", src_port: 40122, dest_port: 80, proto: tcp, http_url: /admin/console, http_method: GET, http_status: 404, http_user_agent: "{{params.agent}}", http_content_type: text/html, payload: "<synthetic-payload-201>", payload_len: 48, raw: '{"dest_port":80,"eventid":"http.request","src_ip":"{{scanner.address}}"}' }
+  - table: safeline_attack_events
+    at: "+1d 00:00:00"
+    row: { id: "{{params.event}}", ip: "{{scanner.address}}", protocol: 2, host: "{{params.site}}", dst_port: 443, deny_count: 140, pass_count: 3, finished: 1, country: Exampleland, province: Northshire, city: Farworth }
+  - table: waf_requests
+    at: "+1d 00:00:05"
+    repeat: { count: 60, every_s: 8 }
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/search?q={{event.index}}", rule_id: synth-2101, attack_type: sqli, risk_level: high, action: deny, payload: "<synthetic-payload-301>", user_agent: "{{params.agent}}" }
+  - table: waf_requests
+    at: "+1d 00:08:05"
+    repeat: { count: 50, every_s: 8 }
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/products/view?ref={{event.index}}", rule_id: synth-2102, attack_type: xss, risk_level: medium, action: deny, payload: "<synthetic-payload-302>", user_agent: "{{params.agent}}" }
+  - table: waf_requests
+    at: "+1d 00:15:00"
+    repeat: { count: 30, every_s: 8 }
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/files/view?path={{event.index}}", rule_id: synth-2103, attack_type: path_traversal, risk_level: high, action: deny, payload: "<synthetic-payload-303>", user_agent: "{{params.agent}}" }
+  - table: waf_requests
+    at: "+1d 00:19:10"
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/catalog/item?id=301", rule_id: synth-2101, attack_type: sqli, risk_level: low, action: pass, payload: "<synthetic-payload-311>", user_agent: "{{params.agent}}" }
+  - table: waf_requests
+    at: "+1d 00:19:20"
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/help/search?q=302", rule_id: synth-2102, attack_type: xss, risk_level: low, action: pass, payload: "<synthetic-payload-312>", user_agent: "{{params.agent}}" }
+  - table: waf_requests
+    at: "+1d 00:19:30"
+    row: { request_id: "{{event.uid}}", event_id: "{{params.event}}", client_ip: "{{scanner.address}}", host: "{{params.site}}", dst_port: 443, method: GET, uri: "/static/app.js?v=303", rule_id: synth-2103, attack_type: path_traversal, risk_level: low, action: pass, payload: "<synthetic-payload-313>", user_agent: "{{params.agent}}" }
+  - { kind: caddy.access, at: "+1d 00:19:11", on: dmz-web01, fields: { remote_ip: "{{scanner.address}}", host: "{{params.site}}", method: GET, uri: "/catalog/item?id=301", status: 404, user_agent: "{{params.agent}}" } }
+  - { kind: caddy.access, at: "+1d 00:19:21", on: dmz-web01, fields: { remote_ip: "{{scanner.address}}", host: "{{params.site}}", method: GET, uri: "/help/search?q=302", status: 404, user_agent: "{{params.agent}}" } }
+  - { kind: caddy.access, at: "+1d 00:19:31", on: dmz-web01, fields: { remote_ip: "{{scanner.address}}", host: "{{params.site}}", method: GET, uri: "/static/app.js?v=303", status: 400, user_agent: "{{params.agent}}" } }
+task:
+  title: WAF denials for {{scanner.address}}
+  question: SafeLine denied a burst of requests from {{scanner.address}} to the web front in the night. What was tried, did anything get through, and was anything compromised?
+  starting: [{ type: address, value: "{{scanner.address}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: url
+  seed_route: [address_to_waf_events]
+truth:
+  summary: "{{scanner.address}} tripped the web honeypot, and the next night SafeLine logged attack event {{params.event}} from it against {{params.site}}: 143 injection-shaped requests (SQL injection, cross-site scripting, path traversal), 140 denied and three passed, which Caddy answered 404, 404 and 400. Nothing was compromised."
+  entities:
+    - { role: scanner, type: address, value: "{{scanner.address}}" }
+    - { role: attack-event, type: waf_event, value: "{{params.event}}" }
+    - { role: site, type: domain, value: "{{params.site}}" }
+    - { role: passed-url, type: url, value: "https://{{params.site}}/catalog/item?id=301" }
+  findings:
+    - { claim: "SafeLine's attack event {{params.event}} from {{scanner.address}} against {{params.site}} denied 140 requests and passed 3", likelihood: almost certain, confidence: high }
+    - { claim: "The requests from {{scanner.address}} were shaped as SQL injection, cross-site scripting and path traversal, from one scanner's user agent", likelihood: almost certain, confidence: high }
+    - { claim: "The three requests that passed, among them https://{{params.site}}/catalog/item?id=301, were answered 404, 404 and 400 by Caddy", likelihood: almost certain, confidence: high }
+    - { claim: "{{scanner.address}} had tripped the web honeypot the night before", likelihood: almost certain, confidence: high }
+    - { claim: "Nothing on {{params.site}} was compromised by the requests from {{scanner.address}}", likelihood: very likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid). Hostile in intent, stopped in effect.
+  # The entities scored: all four of its entities (the scanner, the attack event, the site and the passed request); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "address:{{scanner.address}}"
+        - "waf_event:{{params.event}}"
+        - "domain:{{params.site}}"
+        - "url:https://{{params.site}}/catalog/item?id=301"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+1d 00:19:31" }, slack_ms: 900000 }

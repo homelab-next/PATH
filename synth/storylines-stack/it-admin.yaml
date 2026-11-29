@@ -1,0 +1,82 @@
+# A synthetic benign look-alike in the stack's shape: an administrator's routine deployment signs in to five workstations
+# over the network and runs a script host with an encoded command line on each within an hour, then checks one Linux
+# server with sudo. The same deployment ran the day before. Every name, host and hash in it is invented.
+kind: storyline
+id: it-admin
+title: A synthetic routine deployment by an administrator, benign
+malicious: false
+case_type: suspicious-process
+span_days: 2
+start: { earliest: 0, latest: 0.5, hour: 10 }
+params: { linux: dmz-waf01 }
+cast:
+  admin: { pick: user, where: { role: admin } }
+  first: { pick: host, where: { role: workstation, site: site-b } }
+  others: { pick: host, where: { role: workstation, site: site-b }, count: 4, distinct_from: [first] }
+  script: { pick: sha256 }
+  agent: { pick: sha256 }
+events:
+  # The day before and the day of the task: the same deployment, the same hashes, on the same workstations.
+  - { kind: winsec.logon, at: "+00:04:50", on: "{{first.name}}", fields: { target_user: "{{admin.account}}", logon_type: "3", ip: "{{admin.ip}}", workstation: "{{admin.host}}" } }
+  - { kind: winsec.special_logon, at: "+00:04:51", on: "{{first.name}}", fields: { subject_user: "{{admin.account}}" } }
+  - kind: sysmon.process_create
+    at: "+00:05:00"
+    on: "{{first.name}}"
+    fields: &script { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', sha256: "{{script.value}}", user: "{{admin.account}}" }
+  - kind: sysmon.process_create
+    at: "+00:05:40"
+    on: "{{first.name}}"
+    fields: &agent { image: 'C:\Programs\ExampleDeploy\patch-check.exe', command_line: "patch-check.exe --report https://deploy.corp.example/agents/report", parent_image: 'C:\Programs\ExampleDeploy\scriptrun.exe', sha256: "{{agent.value}}", user: "{{admin.account}}" }
+  - { kind: winsec.logon, at: "+00:09:50", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: { target_user: "{{admin.account}}", logon_type: "3", ip: "{{admin.ip}}", workstation: "{{admin.host}}" } }
+  - { kind: sysmon.process_create, at: "+00:10:00", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: *script }
+  - { kind: sysmon.process_create, at: "+00:11:30", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: *agent }
+  - { kind: winsec.logon, at: "+1d 00:04:50", on: "{{first.name}}", fields: { target_user: "{{admin.account}}", logon_type: "3", ip: "{{admin.ip}}", workstation: "{{admin.host}}" } }
+  - { kind: winsec.special_logon, at: "+1d 00:04:51", on: "{{first.name}}", fields: { subject_user: "{{admin.account}}" } }
+  - { kind: sysmon.process_create, at: "+1d 00:05:00", on: "{{first.name}}", fields: *script }
+  - { kind: sysmon.process_create, at: "+1d 00:05:40", on: "{{first.name}}", fields: *agent }
+  - { kind: winsec.logon, at: "+1d 00:09:50", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: { target_user: "{{admin.account}}", logon_type: "3", ip: "{{admin.ip}}", workstation: "{{admin.host}}" } }
+  - { kind: sysmon.process_create, at: "+1d 00:10:00", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: *script }
+  - { kind: sysmon.process_create, at: "+1d 00:11:30", repeat: { over: others, every_s: 600, jitter_s: 0 }, on: "{{each.name}}", fields: *agent }
+  # The Linux side of the same run: a report through sudo.
+  - { kind: sudo.command, at: "+1d 00:52:00", on: "{{params.linux}}", fields: { user: "{{admin.account}}", command: /opt/example/bin/patch-check --report } }
+  - { kind: auditd.execve, at: "+1d 00:52:01", on: "{{params.linux}}", fields: { user: root, exe: /opt/example/bin/patch-check, argv: /opt/example/bin/patch-check --report, cwd: /opt/example } }
+task:
+  title: Encoded commands on {{first.name}}
+  question: Why did {{first.name}} run a script host with an encoded command line, and is it a threat?
+  starting: [{ type: host, value: "{{first.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [host_to_processes]
+truth:
+  summary: "Benign: {{admin.account}}, an administrator, signed in over the network from {{admin.host}} and ran a routine deployment on five workstations ({{first.name}}, {{others.name}}) within an hour, then ran its report on {{params.linux}} with sudo. The command line is encoded but fetches from the company's own deploy.corp.example, and the same two hashes ran the day before."
+  entities:
+    - { role: first-host, type: host, value: "{{first.name}}" }
+    - { role: admin, type: account, value: "{{admin.account}}" }
+    - { role: script, type: hash, value: "{{script.value}}" }
+    - { role: agent, type: hash, value: "{{agent.value}}" }
+    - { role: linux-server, type: host, value: "{{params.linux}}" }
+  findings:
+    - { claim: "{{admin.account}} is an administrator, and its network logons came from {{admin.ip}}, its own workstation", likelihood: almost certain, confidence: high }
+    - { claim: "{{script.value}} ran as {{admin.account}} on {{first.name}} and four other workstations within an hour", likelihood: almost certain, confidence: high }
+    - { claim: "The encoded command lines {{admin.account}} ran fetch from deploy.corp.example, the company's own deployment host", likelihood: very likely, confidence: moderate }
+    - { claim: "{{script.value}} and {{agent.value}} ran on the same workstations the day before", likelihood: almost certain, confidence: high }
+    - { claim: "The script runs on {{first.name}} and the other workstations are hostile", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the first host, the admin and the two hashes. Left out: linux-server, where the report ran, context
+  # rather than the question. The four other workstations are a cast list the truth's entities do not name.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{first.name}}"
+        - "account:{{admin.account}}"
+        - "hash:{{script.value}}"
+        - "hash:{{agent.value}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:04:50", to: "+1d 00:52:01" }, slack_ms: 900000 }

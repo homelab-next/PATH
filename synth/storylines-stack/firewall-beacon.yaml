@@ -1,0 +1,81 @@
+# A synthetic storyline in the stack's shape: a new binary written to a temp folder on a workstation tries to reach one
+# outside address every five minutes for two hours. The gateway's policy blocks every try: UniFi logs each block with the
+# workstation's hostname and MAC, and the sensor sees each connection rejected. Sysmon and a custom detection rule hold the
+# rest. Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: firewall-beacon
+title: A synthetic beacon that the firewall blocked every time
+malicious: true
+case_type: blocked-connection
+span_days: 1
+start: { earliest: 0.1, latest: 0.8, hour: 9 }
+params: { port: 4443 }
+cast:
+  ws: { pick: host, where: { role: workstation, site: site-a } }
+  c2: { pick: external_address, where: { kind: unknown } }
+  implant: { pick: sha256 }
+  proc: { pick: guid }
+events:
+  - kind: sysmon.file_create
+    at: "+00:00:00"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Programs\ExampleBrowser\examplebrowser.exe', target_filename: 'C:\Temp\updsvc.exe', user: "{{ws.owner}}" }
+  - kind: sysmon.process_create
+    at: "+00:01:00"
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Temp\updsvc.exe', command_line: '"C:\Temp\updsvc.exe" --background', parent_image: 'C:\System\shell.exe', guid: "{{proc.value}}", sha256: "{{implant.value}}", user: "{{ws.owner}}", rule: 100211 }
+  - kind: sysmon.network_connect
+    at: "+00:02:00"
+    repeat: { count: 24, every_s: 300 }
+    on: "{{ws.name}}"
+    fields: { image: 'C:\Temp\updsvc.exe', guid: "{{proc.value}}", dst_ip: "{{c2.address}}", dst_port: "{{params.port}}", user: "{{ws.owner}}" }
+  - kind: unifi.blocked
+    at: "+00:02:00"
+    repeat: { count: 24, every_s: 300 }
+    on: "{{ws.name}}"
+    fields: { src_ip: "{{ws.ip}}", client_host: "{{ws.name}}", dst_ip: "{{c2.address}}", dst_port: "{{params.port}}", dst_domain: "{{c2.domain}}", risk: high }
+  - kind: sensor.connection
+    at: "+00:02:00"
+    repeat: { count: 24, every_s: 300 }
+    on: "{{ws.name}}"
+    fields: { src_ip: "{{ws.ip}}", dst_ip: "{{c2.address}}", dst_port: "{{params.port}}", conn_state: REJ }
+task:
+  title: Blocked connections from {{ws.name}}
+  question: The firewall blocked {{ws.name}} from reaching one outside address again and again. What on it is trying, and is it a threat?
+  starting: [{ type: host, value: "{{ws.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: hash
+  seed_route: [host_to_firewall_blocks]
+truth:
+  summary: "A new binary, C:\\Temp\\updsvc.exe ({{implant.value}}), written by the browser on {{ws.name}} ({{ws.ip}}, {{ws.mac}}), tried {{c2.address}} on port {{params.port}} every five minutes for two hours; the gateway blocked each try and the sensor saw each connection rejected, so nothing reached {{c2.domain}}."
+  entities:
+    - { role: workstation, type: host, value: "{{ws.name}}" }
+    - { role: workstation-address, type: address, value: "{{ws.ip}}" }
+    - { role: workstation-mac, type: mac, value: "{{ws.mac}}" }
+    - { role: beacon, type: address, value: "{{c2.address}}" }
+    - { role: implant, type: hash, value: "{{implant.value}}" }
+  findings:
+    - { claim: "UniFi blocked {{ws.name}} ({{ws.mac}}) from reaching {{c2.address}} on port {{params.port}} 24 times, five minutes apart", likelihood: almost certain, confidence: high }
+    - { claim: "The tries came from updsvc.exe ({{implant.value}}), started from a temp folder on {{ws.name}} a minute before the first", likelihood: almost certain, confidence: high }
+    - { claim: "Every connection from {{ws.ip}} to {{c2.address}} was rejected; no data was exchanged", likelihood: very likely, confidence: high }
+    - { claim: "{{implant.value}} is a beacon trying to reach a controller at {{c2.address}}", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all five of its entities (the workstation, its address and MAC, the beacon's address, the binary); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{ws.name}}"
+        - "address:{{ws.ip}}"
+        - "mac:{{ws.mac}}"
+        - "address:{{c2.address}}"
+        - "hash:{{implant.value}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+01:57:00" }, slack_ms: 900000 }

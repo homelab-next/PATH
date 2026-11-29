@@ -49,8 +49,9 @@ beforeAll(() => {
   plain = new Database(buildLake(join(dir, "plain.sqlite"), company).file, { readonly: true });
   // the fixture keep: one row each drop rule would take, chosen from the plain lake
   const gap = bare.notes.find((n) => n.id === "sensor-gap")!;
-  const inGap = all(plain, `SELECT * FROM wazuh_events WHERE ${SENSOR_ROW()} AND event_timestamp >= ? AND event_timestamp < ? ORDER BY rowid`, gap.from!, gap.to!);
   const last = world.sensors[world.sensors.length - 1]!.name;
+  // a row only the gap takes: not one of the last site's, which the coverage rule takes as well
+  const inGap = all(plain, `SELECT * FROM wazuh_events WHERE ${SENSOR_ROW()} AND agent_name <> ? AND event_timestamp >= ? AND event_timestamp < ? ORDER BY rowid`, last, gap.from!, gap.to!);
   const ofLast = all(plain, `SELECT * FROM wazuh_events WHERE agent_name = ? AND ${SENSOR_ROW()} ORDER BY rowid`, last);
   kept.set("gap", new Set(inGap.slice(0, 1).map(key)));
   kept.set("coverage", new Set(ofLast.slice(0, 1).map(key)));

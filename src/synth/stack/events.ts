@@ -141,6 +141,25 @@ function leafIs(x: unknown, value: string): boolean {
   if (typeof x === "object") return Object.values(x as Record<string, unknown>).some((v) => leafIs(v, value));
   return String(x) === value;
 }
+/** Every value a stack row holds: its cells, and the leaves of its JSON cells. */
+export function stackLeaves(row: Row): Set<string> {
+  const out = new Set<string>();
+  const walk = (x: unknown): void => {
+    if (x === null || x === undefined) return;
+    if (typeof x === "object") { for (const v of Object.values(x as Record<string, unknown>)) walk(v); return; }
+    out.add(String(x));
+  };
+  for (const [k, v] of Object.entries(row)) {
+    if (v === null || v === undefined) continue;
+    out.add(String(v));
+    if (typeof v !== "string" || !JSON_COLUMNS.has(k)) continue;
+    const t = v.trimStart();
+    if (!(t.startsWith("{") || t.startsWith("["))) continue;
+    try { walk(JSON.parse(v)); } catch { /* not JSON: the cell itself is its value */ }
+  }
+  return out;
+}
+
 /** Whether a stack row names `value`: a column equal to it, or a leaf of a JSON cell equal to it. Never a substring. */
 export function stackMentions(row: Row, value: string): boolean {
   for (const [k, v] of Object.entries(row)) {

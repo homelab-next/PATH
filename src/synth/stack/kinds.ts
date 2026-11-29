@@ -99,7 +99,7 @@ function indexOf(ctx: KindContext): Index {
   if (ix === undefined) {
     const c = ctx.company;
     ix = {
-      agent: new Map(ctx.world.agents.map((a) => [a.name, a])), host: new Map(c.hosts.map((h) => [h.name, h])), hostByIp: new Map(c.hosts.map((h) => [h.ip, h])),
+      agent: new Map(ctx.world.agents.map((a) => [a.name, a])), host: new Map(ctx.world.hosts.map((h) => [h.name, h])), hostByIp: new Map(ctx.world.hosts.map((h) => [h.ip, h])),
       site: new Map(c.sites.map((s) => [s.id, s])), sensor: new Map(ctx.world.sensors.map((s) => [s.site, s])),
       gateway: new Map(ctx.world.gateways.map((g) => [g.name, g])), gatewayBySite: new Map(ctx.world.gateways.map((g) => [g.site, g])),
       known: new Set(c.users.map((u) => u.account)), admin: (c.users.find((u) => u.role === "admin") ?? c.users[0]!).account,

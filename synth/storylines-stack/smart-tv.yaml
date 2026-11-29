@@ -1,0 +1,87 @@
+# A synthetic benign look-alike in the stack's shape: a visitor's smart display joins the guest WiFi. It is in no agent
+# list and the gateway blocks its discovery traffic into the corporate network; it looks like an unknown device until UniFi's
+# client events, its DNS names and its steady streams say what it is. Every name, vendor and domain in it is invented.
+kind: storyline
+id: smart-tv
+title: A synthetic smart display on the guest network, benign
+malicious: false
+case_type: unknown-device
+span_days: 2
+start: { earliest: 0, latest: 0.5, hour: 18 }
+cast:
+  device: { pick: new_device, where: { vendor: Demo Displays, site: site-a } }
+  ap: { pick: access_point, where: { site: site-a } }
+  update: { pick: external_address, where: { kind: cdn, verdict: benign } }
+  stream: { pick: external_address, where: { kind: cdn, verdict: benign } }
+  lan: { pick: host, where: { role: server, platform: windows } }
+events:
+  - kind: unifi.wifi_connected
+    at: "+00:00:20"
+    repeat: { count: 2, every_s: 86400, jitter_s: 30 }
+    on: gw-a01
+    fields: { client_mac: "{{device.mac}}", src_ip: "{{device.ip}}", client_alias: tv-lounge, ap: "{{ap.name}}", ssid: Example-Guest, channel: 36 }
+  - kind: sensor.dns
+    at: "+00:01:00"
+    repeat: { count: 4, every_s: 10800, jitter_s: 30 }
+    on: sensor-a01
+    fields: { src_ip: "{{device.ip}}", dst_ip: 198.51.100.53, query: update.demodisplays.example, qtype: A, answer: "{{update.address}}" }
+  - kind: sensor.dns
+    at: "+00:02:00"
+    repeat: { count: 4, every_s: 10800, jitter_s: 30 }
+    on: sensor-a01
+    fields: { src_ip: "{{device.ip}}", dst_ip: 198.51.100.53, query: stream.demodisplays.example, qtype: A, answer: "{{stream.address}}" }
+  - kind: sensor.connection
+    at: "+00:03:00"
+    repeat: { count: 4, every_s: 10800, jitter_s: 20 }
+    on: sensor-a01
+    fields: { src_ip: "{{device.ip}}", dst_ip: "{{update.address}}", dst_port: 443, bytes_out: 2000, bytes_in: 40000, duration_s: 2.5, conn_state: SF }
+  - kind: sensor.connection
+    at: "+00:04:00"
+    repeat: { count: 20, every_s: 1800, jitter_s: 20 }
+    on: sensor-a01
+    fields: { src_ip: "{{device.ip}}", dst_ip: "{{stream.address}}", dst_port: 443, bytes_out: 30000, bytes_in: 2400000, duration_s: 1790, conn_state: SF }
+  - kind: unifi.blocked
+    at: "+00:05:00"
+    repeat: { count: 3, every_s: 3600, jitter_s: 20 }
+    on: gw-a01
+    fields: { src_ip: "{{device.ip}}", dst_ip: "{{lan.ip}}", dst_port: 1900, proto: udp, client_mac: "{{device.mac}}", client_alias: tv-lounge }
+task:
+  title: An unknown device at {{device.ip}}
+  question: What is the device at {{device.ip}} on the guest network, and is its traffic a threat?
+  starting: [{ type: address, value: "{{device.ip}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: mac
+  seed_route: [address_to_unifi_client]
+truth:
+  summary: "Benign: {{device.ip}} is a {{device.vendor}} smart display, alias tv-lounge ({{device.mac}}), on the guest WiFi at {{device.site}} through {{ap.name}}. It has no agent; it looked up its vendor's update and streaming services and streamed from them steadily, and the gateway blocked its discovery traffic to {{lan.name}} ({{lan.ip}})."
+  entities:
+    - { role: address, type: address, value: "{{device.ip}}" }
+    - { role: device, type: mac, value: "{{device.mac}}" }
+    - { role: access-point, type: access_point, value: "{{ap.name}}" }
+    - { role: update-domain, type: domain, value: update.demodisplays.example }
+    - { role: streaming-domain, type: domain, value: stream.demodisplays.example }
+    - { role: streaming-address, type: address, value: "{{stream.address}}" }
+  findings:
+    - { claim: "UniFi saw {{device.mac}} join the guest WiFi at {{ap.name}} with {{device.ip}}, its alias tv-lounge", likelihood: almost certain, confidence: high }
+    - { claim: "Neither {{device.ip}} nor {{device.mac}} is in the agent list", likelihood: almost certain, confidence: high }
+    - { claim: "{{device.ip}} looked up update.demodisplays.example and stream.demodisplays.example and streamed from {{stream.address}} every half hour", likelihood: very likely, confidence: moderate }
+    - { claim: "The gateway blocked {{device.ip}}'s discovery traffic from the guest network to {{lan.ip}} on port 1900, as its policy says", likelihood: almost certain, confidence: high }
+    - { claim: "The traffic of the device at {{device.ip}} is hostile", likelihood: very unlikely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the device by its address, its MAC and the access point it joined. Left out: the update and streaming
+  # domains and the streaming address, the vendor's services it talked to, context rather than the device asked about.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "address:{{device.ip}}"
+        - "mac:{{device.mac}}"
+        - "access_point:{{ap.name}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:20", to: "+1d 00:00:20" }, slack_ms: 900000 }

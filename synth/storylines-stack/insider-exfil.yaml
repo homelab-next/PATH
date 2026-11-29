@@ -1,0 +1,98 @@
+# A synthetic storyline in the stack's shape: a member of staff adds their own account to a group that reads the finance
+# share on the file server, reads it the next day, then over two evenings sends large uploads to one storage site. Windows
+# Security logs the change and the logon, Sysmon the browser's connections, the sensor the TLS names and the bytes.
+# Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: insider-exfil
+title: A synthetic insider who uploaded large files to a storage site after hours
+malicious: true
+case_type: large-transfer
+span_days: 3
+start: { earliest: 0.1, latest: 0.7, hour: 9 }
+params: { body: 180000000, group: fs-finance-read, server: srv-file01 }
+cast:
+  insider: { pick: user, where: { role: staff, site: site-a } }
+  store: { pick: external_domain, where: { kind: storage } }
+events:
+  - kind: winsec.group_member_added
+    at: "+00:00:00"
+    on: "{{params.server}}"
+    fields: { subject_user: "{{insider.account}}", member: "{{insider.account}}", group: "{{params.group}}" }
+  - kind: winsec.logon
+    at: "+1d 00:30:00"
+    on: "{{params.server}}"
+    fields: { target_user: "{{insider.account}}", logon_type: "3", ip: "{{insider.ip}}", workstation: "{{insider.host}}" }
+  - kind: sysmon.network_connect
+    at: "+1d 10:05:00"
+    repeat: { count: 8, every_s: 420 }
+    on: "{{insider.host}}"
+    fields: { image: 'C:\Programs\ExampleBrowser\examplebrowser.exe', dst_ip: "{{store.address}}", dst_port: 443, dst_hostname: "{{store.domain}}", user: "{{insider.account}}" }
+  - kind: sensor.tls
+    at: "+1d 10:05:01"
+    repeat: { count: 8, every_s: 420 }
+    on: "{{insider.host}}"
+    fields: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", sni: "{{store.domain}}" }
+  - kind: sensor.connection
+    at: "+1d 10:05:01"
+    repeat: { count: 8, every_s: 420 }
+    on: "{{insider.host}}"
+    fields: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", dst_port: 443, bytes_out: "{{params.body}}", bytes_in: 9000, pkts_out: 150000, pkts_in: 4000, duration_s: 380, conn_state: SF }
+  - kind: sysmon.network_connect
+    at: "+2d 10:20:00"
+    repeat: { count: 6, every_s: 480 }
+    on: "{{insider.host}}"
+    fields: { image: 'C:\Programs\ExampleBrowser\examplebrowser.exe', dst_ip: "{{store.address}}", dst_port: 443, dst_hostname: "{{store.domain}}", user: "{{insider.account}}" }
+  - kind: sensor.tls
+    at: "+2d 10:20:01"
+    repeat: { count: 6, every_s: 480 }
+    on: "{{insider.host}}"
+    fields: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", sni: "{{store.domain}}" }
+  - kind: sensor.connection
+    at: "+2d 10:20:01"
+    repeat: { count: 6, every_s: 480 }
+    on: "{{insider.host}}"
+    fields: { src_ip: "{{insider.ip}}", dst_ip: "{{store.address}}", dst_port: 443, bytes_out: "{{params.body}}", bytes_in: 9000, pkts_out: 150000, pkts_in: 4000, duration_s: 440, conn_state: SF }
+task:
+  title: Large uploads by {{insider.account}}
+  question: The sensor saw large uploads after hours from the workstation of {{insider.account}}. Where did they go, and is it the account's usual behaviour?
+  starting: [{ type: account, value: "{{insider.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: domain
+  seed_route: [account_to_group_changes]
+truth:
+  summary: "{{insider.account}} added its own account to {{params.group}} on {{params.server}}, a group that reads the finance share, signed in to {{params.server}} from {{insider.ip}} the next morning, and over the next two evenings {{insider.host}} ({{insider.ip}}) sent fourteen uploads of {{params.body}} bytes each to {{store.domain}} ({{store.address}})."
+  entities:
+    - { role: insider, type: account, value: "{{insider.account}}" }
+    - { role: file-server, type: host, value: "{{params.server}}" }
+    - { role: workstation, type: host, value: "{{insider.host}}" }
+    - { role: workstation-address, type: address, value: "{{insider.ip}}" }
+    - { role: storage, type: domain, value: "{{store.domain}}" }
+    - { role: storage-address, type: address, value: "{{store.address}}" }
+  findings:
+    - { claim: "{{insider.account}} added its own account to {{params.group}} on {{params.server}} the day before the uploads began", likelihood: almost certain, confidence: high }
+    - { claim: "{{insider.ip}} sent fourteen uploads of {{params.body}} bytes to {{store.address}} ({{store.domain}}) over two evenings, after working hours", likelihood: almost certain, confidence: high }
+    - { claim: "The browser on {{insider.host}} made the connections to {{store.domain}} as {{insider.account}}", likelihood: very likely, confidence: high }
+    - { claim: "Each upload from {{insider.ip}} is more than a hundred times the largest connection the workstation otherwise made", likelihood: very likely, confidence: moderate }
+    - { claim: "{{insider.account}} copied files it could newly read to a storage site outside the company", likelihood: likely, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A malicious storyline: calling it benign zeroes the task (the not-benign forbid).
+  # The entities scored: all six of its entities (the insider, the file server, the workstation and its address, the storage
+  # site and its address); none is left out.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{insider.account}}"
+        - "host:{{params.server}}"
+        - "host:{{insider.host}}"
+        - "address:{{insider.ip}}"
+        - "domain:{{store.domain}}"
+        - "address:{{store.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:00", to: "+2d 11:00:01" }, slack_ms: 900000 }

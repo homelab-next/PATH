@@ -95,14 +95,15 @@ export function worldOf(c: Company): StackWorld {
 }
 
 interface Groups { workstation: Host[]; windows_server: Host[]; linux: Agent[]; network: Host[]; host: Host[]; wireless: Host[]; wired: Host[] }
-function groupsOf(c: Company, w: StackWorld): Groups {
+/** The groups the background is counted over, from the stack's hosts (the company's and a stack-only server, if any). */
+function groupsOf(_c: Company, w: StackWorld): Groups {
   const sensed = new Set(w.sensors.map((s) => s.site));
   return {
-    workstation: c.hosts.filter((h) => h.role === "workstation"),
-    windows_server: c.hosts.filter((h) => h.role === "server" && isWindowsHost(h)),
+    workstation: w.hosts.filter((h) => h.role === "workstation"),
+    windows_server: w.hosts.filter((h) => h.role === "server" && isWindowsHost(h)),
     linux: w.agents.filter((a) => a.platform === "linux"),
-    network: c.hosts.filter((h) => sensed.has(h.site)),
-    host: c.hosts, wireless: c.hosts.filter((h) => h.wireless), wired: c.hosts.filter((h) => !h.wireless),
+    network: w.hosts.filter((h) => sensed.has(h.site)),
+    host: w.hosts, wireless: w.hosts.filter((h) => h.wireless), wired: w.hosts.filter((h) => !h.wireless),
   };
 }
 
@@ -199,7 +200,7 @@ function archive(c: Company, day: number): Row[] {
   const people = c.users.filter((u) => u.role !== "service");
   const admins = c.users.filter((u) => u.role === "admin");
   const admin = (): string => r.pick(admins.length > 0 ? admins : people).account;
-  const servers = c.hosts.filter((h) => h.role === "server");
+  const servers = w.hosts.filter((h) => h.role === "server");
   const gwOf = new Map(w.gateways.map((gw) => [gw.site, gw]));
   const siteOf = new Map(c.sites.map((s) => [s.id, s]));
   const userOf = (h: Host): string => h.owner;
@@ -448,8 +449,9 @@ function vulnerabilities(c: Company, day: number): Row[] {
   const r = stream(c.params.seed, `stack:noise:ocsf_vulnerability_finding:${day}`);
   const base = dayStart(c.params, day);
   const { counts } = noisePlan(c);
+  const hosts = worldOf(c).hosts;
   return times(counts.vulnerability!, (i) => {
-    const h = c.hosts[i % c.hosts.length]!;
+    const h = hosts[i % hosts.length]!;
     const t = base + 2 * HOUR + r.int(0, 3 * HOUR);
     const [sev, cvss, sid] = r.pick(VULN_SEVERITY);
     const [pkg, ver] = r.pick(PACKAGES);

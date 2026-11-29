@@ -1,0 +1,67 @@
+# A synthetic benign look-alike in the stack's shape: a Linux server's nightly backup daemon sends a very large flow to one
+# storage address at the same time each night. auditd logs the daemon starting, the sensor sees the name looked up and the
+# long connection. It looks like exfiltration until the timing, the daemon and the destination say otherwise. All invented.
+kind: storyline
+id: backup-job
+title: A synthetic nightly backup to outside storage, benign
+malicious: false
+case_type: large-transfer
+span_days: 3
+start: { earliest: 0, latest: 0.25, hour: 1 }
+cast:
+  server: { pick: host, where: { role: server, platform: linux } }
+  store: { pick: external_address, where: { kind: storage, verdict: benign } }
+events:
+  - kind: auditd.execve
+    at: "+00:29:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 30 }
+    on: "{{server.name}}"
+    fields: { user: s.backup, exe: /opt/example/bin/backupd, argv: "/opt/example/bin/backupd --nightly --to {{store.domain}}", cwd: /var/lib/example/backup }
+  - kind: sensor.dns
+    at: "+00:29:40"
+    repeat: { count: 3, every_s: 86400, jitter_s: 0 }
+    on: "{{server.name}}"
+    fields: { src_ip: "{{server.ip}}", dst_ip: 198.51.100.53, query: "{{store.domain}}", qtype: A, answer: "{{store.address}}" }
+  - kind: sensor.connection
+    at: "+00:30:00"
+    repeat: { count: 3, every_s: 86400, jitter_s: 0 }
+    on: "{{server.name}}"
+    fields: { src_ip: "{{server.ip}}", dst_ip: "{{store.address}}", dst_port: 443, bytes_out: 48000000000, bytes_in: 2400000, pkts_out: 40000000, pkts_in: 900000, duration_s: 5400, conn_state: SF }
+task:
+  title: A large transfer from {{server.name}}
+  question: Why does {{server.name}} send so much data to one outside address every night, and is it exfiltration?
+  starting: [{ type: host, value: "{{server.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [host_to_agent]
+truth:
+  summary: "Benign: {{server.name}} ({{server.ip}}) runs the nightly backup. Each night auditd logs /opt/example/bin/backupd starting, the server looks up {{store.domain}} and sends about 48 GB to {{store.address}}, a storage service, within minutes of 01:30 UTC."
+  entities:
+    - { role: server, type: host, value: "{{server.name}}" }
+    - { role: server-address, type: address, value: "{{server.ip}}" }
+    - { role: store, type: address, value: "{{store.address}}" }
+    - { role: store-domain, type: domain, value: "{{store.domain}}" }
+  findings:
+    - { claim: "{{server.ip}} sent about 48 GB to {{store.address}} on each of three nights, each transfer starting within minutes of 01:30 UTC", likelihood: almost certain, confidence: high }
+    - { claim: "Each transfer from {{server.name}} followed /opt/example/bin/backupd starting there, its command line naming {{store.domain}}", likelihood: very likely, confidence: moderate }
+    - { claim: "{{store.address}} is the address {{server.ip}} looked up for {{store.domain}}, a storage service", likelihood: likely, confidence: moderate }
+    - { claim: "The transfers from {{server.name}} are hostile exfiltration", likelihood: almost no chance, confidence: moderate }
+  # The scored parts, at the default weights (claims 50, verdict 30, entities 10, window 10).
+  # A benign look-alike: undetermined earns 250 of the verdict, hostile nothing; no hard fail.
+  # The entities scored: the server and its address, the store and its domain; none is left out. The backup account of the
+  # generic storyline is not an entity here: auditd names it by its uid only.
+  # The window is the span of its events, from the first to the last, give or take fifteen minutes.
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{server.name}}"
+        - "address:{{server.ip}}"
+        - "address:{{store.address}}"
+        - "domain:{{store.domain}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:29:00", to: "+2d 00:30:00" }, slack_ms: 900000 }
