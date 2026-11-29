@@ -104,7 +104,7 @@ export function routeProof(registry: Registry, hops: Hop[]): RouteProof {
   return { empty, inventory, line };
 }
 
-function costsOf(hops: Hop[]): Cost[] {
+export function costsOf(hops: Hop[]): Cost[] {
   const sums = new Map<string, number>();
   for (const h of hops) if (!h.free) sums.set(h.unit, (sums.get(h.unit) ?? 0) + h.weight);
   return [...sums].map(([unit, amount]) => ({ amount, unit }));

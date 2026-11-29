@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+// The route explorer: routes from start types (a value is optional and never planned on) over a growing reached set of types. One
+// lookup reaches every type its row yields at once. Pure: it reads the registry and contacts nothing.
+import type { Observables } from "../catalogue/observables";
+import { pivotWeight } from "../catalogue/manifests";
+import type { PivotManifest, Registry } from "../catalogue/registry";
+import type { Cost, TimeWindow } from "../types";
+import { caveatsOf, costsOf, goalKey, hopFor, routeProof } from "./search";
+import type { Goal, RouteProof } from "./search";
+import type { Hop } from "./seeker";
+import { checkWindow } from "./window";
+
+export type ExploreSort = "hops" | "cost";
+export interface ExploreStart { type: string; value?: string | null }
+export interface ExploreLimits { max_hops: number; max_routes: number; max_weight: number | null; allow_unconfirmed: boolean }
+export const EXPLORE_DEFAULTS: ExploreLimits = { max_hops: 6, max_routes: 20, max_weight: null, allow_unconfirmed: false };
+export const EXPLORE_CAPS = { max_hops: 6, max_routes: 20, max_steps: 100_000, starts: 50, goals: 20, taken: 20 } as const;
+export interface ExploreInput {
+  starts: ExploreStart[]; goals: Goal[]; window: TimeWindow;
+  taken?: string[]; sort?: ExploreSort; limits?: Partial<ExploreLimits>; blocked?: ReadonlySet<string>;
+}
+/** A hop with every type its row reaches, and those of them not reached before it (both sorted). */
+export interface ExploreHop extends Hop { reaches: string[]; new: string[] }
+export interface ExploreRoute {
+  id: string; hops: ExploreHop[]; hop_count: number; weight: number; costs: Cost[]; free: boolean; needs_window: boolean;
+  /** The union of the hops' reaches, sorted. */
+  reaches: string[];
+  /** The keys of the not-yet-reached goals some hop reaches, in input goal order. */
+  goals: string[];
+  proof: RouteProof; caveats: string[];
+}
+export interface ExploreGoal { goal: Goal; key: string; status: "open" | "held" | "reached"; by: string | null; routes: string[]; reason: string | null }
+/** by: the taken pivot that first reached the type; null for a start. */
+export interface ReachedType { type: string; by: string | null }
+export interface ExplorePlaybook { playbook: string; title: string; inputs: string[]; reaches: string[]; goals: string[] }
+export interface ExplorePlan {
+  sort: ExploreSort; limits: ExploreLimits;
+  /** Start types in order of first appearance, each with its values (deduplicated, in order). */
+  starts: { type: string; values: string[] }[];
+  taken: ExploreHop[];
+  /** Starts first (input order), then by taken order, each type once. */
+  reached: ReachedType[];
+  /** Input order; a duplicate (same key) is kept once, at its first position. */
+  goals: ExploreGoal[];
+  routes: ExploreRoute[]; playbooks: ExplorePlaybook[];
+  refused: string[]; caveats: string[]; complete: boolean; steps: number;
+}
+
+/** Code-unit order, never the locale's. */
+const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The distinct types one lookup of the pivot reaches: its `to` and every type it yields, sorted. Extract rules do not count. */
+export function reachOf(p: PivotManifest): string[] {
+  return [...new Set([p.to, ...Object.values(p.yields)])].sort(byCode);
+}
+
+interface Edge { id: string; from: string; reach: string[]; reachSet: ReadonlySet<string>; inventory: string | null; weight: number }
+
+const arrives = (e: Pick<Edge, "reachSet" | "inventory">, g: Goal): boolean => (g.kind === "type" ? e.reachSet.has(g.type) : e.inventory === g.inventory);
+
+function limitsOf(given: Partial<ExploreLimits> | undefined): ExploreLimits {
+  const pick = <K extends keyof ExploreLimits>(k: K): ExploreLimits[K] => (given?.[k] === undefined ? EXPLORE_DEFAULTS[k] : given[k]) as ExploreLimits[K];
+  const l: ExploreLimits = { max_hops: pick("max_hops"), max_routes: pick("max_routes"), max_weight: pick("max_weight"), allow_unconfirmed: pick("allow_unconfirmed") === true };
+  const whole = (n: unknown, max: number): boolean => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max;
+  if (!whole(l.max_hops, EXPLORE_CAPS.max_hops)) throw new RangeError(`max_hops must be a whole number from 1 to ${EXPLORE_CAPS.max_hops}`);
+  if (!whole(l.max_routes, EXPLORE_CAPS.max_routes)) throw new RangeError(`max_routes must be a whole number from 1 to ${EXPLORE_CAPS.max_routes}`);
+  if (l.max_weight !== null && !(typeof l.max_weight === "number" && Number.isFinite(l.max_weight) && l.max_weight >= 0)) {
+    throw new RangeError("max_weight must be null or a number of at least 0");
+  }
+  return l;
+}
+
+/**
+ * Every minimal route per goal, found by iterative deepening (depth 1 .. max_hops) with a depth-first walk over candidate hops in
+ * ascending pivot id. A step is one candidate hop tried (an unused edge whose from-type is reached); the walk stops at the step cap.
+ * Per goal, routes are kept by pivot set; the first found at a depth is the least valid order of its set.
+ */
+function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort): { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean } {
+  const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
+  let steps = 0;
+  let stopped = false;
+  const reached = new Set(have);
+  const path: Edge[] = [];
+  const fresh: string[][] = [];
+  const consumers: number[] = [];
+  const owner = new Map<string, number>();
+  const used = new Set<string>();
+
+  /** Rule 4, read literally: dropping any non-final hop leaves a hop whose from-type is not reached. */
+  const minimal = (route: Edge[]): boolean => {
+    for (let i = 0; i < route.length - 1; i++) {
+      const set = new Set(have);
+      let applies = true;
+      for (let j = 0; j < route.length && applies; j++) {
+        if (j === i) continue;
+        if (!set.has(route[j]!.from)) applies = false;
+        else for (const t of route[j]!.reach) set.add(t);
+      }
+      if (applies) return false;
+    }
+    return true;
+  };
+
+  const place = (depth: number, weight: number, open: Goal[]): void => {
+    const pos = path.length;
+    const prev = pos > 0 ? path[pos - 1]! : null;
+    for (const e of edges) {
+      if (used.has(e.id) || !reached.has(e.from)) continue;
+      if (steps >= EXPLORE_CAPS.max_steps) { stopped = true; return; }
+      steps++;
+      // cut (a): a hop that applied before the previous one, with a smaller id, is tried at that earlier position instead
+      if (prev !== null && e.id < prev.id && !fresh[pos - 1]!.includes(e.from)) continue;
+      const w = weight + e.weight;
+      if (limits.max_weight !== null && w > limits.max_weight) continue;
+      if (pos === depth - 1) {
+        const at = open.filter((g) => arrives(e, g));
+        if (at.length === 0) continue;
+        const route = [...path, e];
+        if (!minimal(route)) continue;
+        const set = route.map((h) => h.id).sort(byCode).join("\0");
+        for (const g of at) {
+          const byset = found.get(goalKey(g))!;
+          if (!byset.has(set)) byset.set(set, route);
+        }
+        continue;
+      }
+      const added = e.reach.filter((t) => !reached.has(t));
+      if (added.length === 0) continue;
+      const rest = open.filter((g) => !arrives(e, g) && w < bound.get(g)!);
+      if (rest.length === 0) continue;
+      path.push(e); fresh.push(added); consumers.push(0); used.add(e.id);
+      const fed = owner.get(e.from);
+      if (fed !== undefined) consumers[fed]!++;
+      for (const t of added) { reached.add(t); owner.set(t, pos); }
+      // cut (b): each later hop starts from one type, so it can use the new types of at most one earlier hop
+      const unused = consumers.filter((c) => c === 0).length;
+      if (unused <= depth - path.length) place(depth, w, rest);
+      for (const t of added) { reached.delete(t); owner.delete(t); }
+      if (fed !== undefined) consumers[fed]!--;
+      path.pop(); fresh.pop(); consumers.pop(); used.delete(e.id);
+      if (stopped) return;
+    }
+  };
+
+  // A route found deeper has more hops than every route already found, and a weight no less than its partial route's. So a goal is not
+  // sought down a path once it holds max_routes earlier routes that outrank whatever that path could still give: under hops, as soon
+  // as it is full; under cost, once the path weighs at least its max_routes-th lightest route. Deepening ends when no goal is sought
+  // (which is not a stop).
+  const bound = new Map<Goal, number>();
+  for (let depth = 1; depth <= limits.max_hops && !stopped; depth++) {
+    for (const g of goals) {
+      const weights = [...found.get(goalKey(g))!.values()].map((r) => r.reduce((x, e) => x + e.weight, 0)).sort((a, b) => a - b);
+      const full = weights.length >= limits.max_routes;
+      bound.set(g, !full ? Infinity : sort === "hops" ? -Infinity : weights[limits.max_routes - 1]!);
+    }
+    const open = goals.filter((g) => bound.get(g)! > 0);
+    if (open.length === 0) break;
+    place(depth, 0, open);
+  }
+  return { found, steps, stopped };
+}
+
+/**
+ * Per goal, the ranked minimal routes from the start types to its first arrival, with what each hop reaches; or the reason there are
+ * none. A start of an unknown type, or with a value that is not of its type, is listed under `refused` and its type is not used.
+ * Too many starts, goals or taken hops, a limit out of range, a bad sort or a bad window is thrown as a RangeError whose message is
+ * the reason.
+ */
+export function explore(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
+  if (input.starts.length > EXPLORE_CAPS.starts) throw new RangeError(`at most ${EXPLORE_CAPS.starts} starts`);
+  if (input.goals.length > EXPLORE_CAPS.goals) throw new RangeError(`at most ${EXPLORE_CAPS.goals} goals`);
+  const taken = input.taken ?? [];
+  if (taken.length > EXPLORE_CAPS.taken) throw new RangeError(`at most ${EXPLORE_CAPS.taken} taken hops`);
+  const limits = limitsOf(input.limits);
+  const sort = input.sort ?? "hops";
+  if (sort !== "hops" && sort !== "cost") throw new RangeError("sort must be hops or cost");
+  const window = checkWindow(input.window);
+  if (typeof window === "string") throw new RangeError(window);
+  if (taken.length > 0) throw new RangeError("taken hops are not planned yet");
+  const blocked = input.blocked ?? new Set<string>();
+  const known = new Set(registry.types().map((t) => t.id));
+
+  const refused: string[] = [];
+  const byType = new Map<string, string[]>();
+  input.starts.forEach((s, i) => {
+    const value = typeof s.value === "string" && s.value !== "" ? s.value : null;
+    if (!known.has(s.type)) refused.push(`start ${i + 1}: unknown type ${s.type}`);
+    else if (value !== null && !observables.matches(s.type, value)) refused.push(`start ${i + 1}: the value is not a ${s.type}`);
+    else {
+      const values = byType.get(s.type) ?? [];
+      if (value !== null && !values.includes(value)) values.push(value);
+      byType.set(s.type, values);
+    }
+  });
+  const have = [...byType.keys()];
+
+  const goals: Goal[] = [];
+  for (const g of input.goals) if (!goals.some((x) => goalKey(x) === goalKey(g))) goals.push(g);
+  const unknown = (g: Goal): string | null =>
+    g.kind === "type" ? (known.has(g.type) ? null : `unknown type: ${g.type}`) : registry.inventory(g.inventory) === null ? `unknown inventory: ${g.inventory}` : null;
+  const searchable = goals.filter((g) => unknown(g) === null);
+
+  const edges: Edge[] = [];
+  for (const p of [...registry.pivots()].sort((a, b) => byCode(a.id, b.id))) {
+    const s = registry.source(p.source);
+    // a profile pivot counts a source's rows: it is never a route
+    if (s === null || p.profile === true || blocked.has(p.id) || (!s.confirmed && !limits.allow_unconfirmed)) continue;
+    const reach = reachOf(p);
+    edges.push({ id: p.id, from: p.from, reach, reachSet: new Set(reach), inventory: p.inventory, weight: pivotWeight(p, s) });
+  }
+  const main = have.length > 0 && searchable.length > 0 ? search(edges, have, searchable, limits, sort) : { found: new Map<string, Map<string, Edge[]>>(), steps: 0, stopped: false };
+
+  const idOf = (r: Edge[]): string => r.map((e) => e.id).join(">");
+  const weightOf = (r: Edge[]): number => r.reduce((s, e) => s + e.weight, 0);
+  const compare = (a: Edge[], b: Edge[]): number => {
+    const byHops = a.length - b.length, byWeight = weightOf(a) - weightOf(b);
+    return (sort === "hops" ? byHops || byWeight : byWeight || byHops) || byCode(idOf(a), idOf(b));
+  };
+  const kept = new Map<string, Edge[][]>();
+  for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].sort(compare).slice(0, limits.max_routes));
+
+  const routeOf = (route: Edge[]): ExploreRoute => {
+    const set = new Set(have);
+    const hops: ExploreHop[] = route.map((e) => {
+      const hop = hopFor(registry, e.id)!;
+      const added = e.reach.filter((t) => !set.has(t));
+      for (const t of e.reach) set.add(t);
+      return { ...hop, reaches: [...e.reach], new: added };
+    });
+    return {
+      id: idOf(route), hops, hop_count: hops.length, weight: weightOf(route), costs: costsOf(hops), free: hops.every((h) => h.free),
+      needs_window: hops.some((h) => h.needs_window), reaches: [...new Set(route.flatMap((e) => e.reach))].sort(byCode),
+      goals: searchable.filter((g) => route.some((e) => arrives(e, g))).map(goalKey),
+      proof: routeProof(registry, hops), caveats: caveatsOf(registry, hops, window),
+    };
+  };
+  // the union of every goal's kept routes, each once, in the same order as each goal's list
+  const routes = [...new Map([...kept.values()].flat().map((r) => [idOf(r), r])).values()].sort(compare).map(routeOf);
+
+  const pivots = registry.pivots().filter((p) => p.profile !== true);
+  const reasonFor = (g: Goal): string => {
+    const why = unknown(g);
+    if (why !== null) return why;
+    if (have.length === 0) return "no start is given";
+    if (g.kind === "type" && !pivots.some((p) => reachOf(p).includes(g.type))) return `no pivot reaches a ${g.type}`;
+    if (g.kind === "inventory" && !pivots.some((p) => p.inventory === g.inventory)) return `no pivot asks ${g.inventory}`;
+    if (main.stopped) return "no route found before the search stopped";
+    return `no route within ${limits.max_hops} hops`;
+  };
+  const outGoals: ExploreGoal[] = goals.map((goal) => {
+    const key = goalKey(goal);
+    const ids = (kept.get(key) ?? []).map(idOf);
+    const status = goal.kind === "type" && byType.has(goal.type) ? "held" : "open";
+    return { goal, key, status, by: null, routes: ids, reason: ids.length > 0 ? null : reasonFor(goal) };
+  });
+
+  return {
+    sort, limits,
+    starts: [...byType].map(([type, values]) => ({ type, values })),
+    taken: [],
+    reached: have.map((type) => ({ type, by: null })),
+    goals: outGoals, routes, playbooks: [], refused,
+    caveats: main.stopped ? [`the search stopped after ${EXPLORE_CAPS.max_steps} steps: some routes may be missing`] : [],
+    complete: !main.stopped, steps: main.steps,
+  };
+}
