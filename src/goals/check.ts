@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Json } from "../base/canonical";
+import { isPlainObject } from "../base/canonical";
 import { validate } from "../base/schema";
 import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
@@ -51,6 +52,8 @@ export function takenTypes(registry: Registry): Set<string> {
  */
 export function checkAnswer(catalogue: Catalogue, observables: Observables, question: string, answer: Json, takes?: ReadonlySet<string>):
   { goals: { goal: Goal; why: string }[]; starts: ProposedStart[]; start_types: ProposedStartType[]; dropped: DroppedItem[]; note: string } | { problems: string[] } {
+  // An answer written before v0.5.0 has no start_types: it checks as if it had none. The model is still asked for them, strictly.
+  if (isPlainObject(answer) && !("start_types" in answer)) answer = { ...answer, start_types: [] } as Json;
   const errors = validate(goalSchema(catalogue), answer);
   if (errors.length > 0) {
     const e = errors[0]!;

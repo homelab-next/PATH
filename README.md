@@ -5,7 +5,7 @@ Routes between the data you have and the answers you want.
 An analyst, or an agent working for one, holds a few values (an address, an account, a host name) and wants an answer ("is this device one of ours?", "who used this address last week?"). The data that answers it is spread over sources that each speak their own dialect.
 
 - pivot holds a catalogue of **adapters** (a source: what it is, how it is reached, what goes in and out, what it is for, its fields), **pivots** (one lookup: a value of one type in, values of another type out) and **inventories** (a list that says whether a value belongs).
-- Given starting values and goals, it returns the **routes** between them: which lookups, in which order, at what cost, and what an empty answer along each would prove.
+- Given starting values (or only their types) and goals, it returns the **routes** between them: which lookups, in which order, at what cost, and what an empty answer along each would prove. The route explorer ranks them by fewest hops or lowest cost and plans again from the hops you take (see "Explore routes").
 - By default it only plans. It renders the exact query a lookup would send (with the source named by its id where its address would be), says whether the guard allows it, and sends nothing.
 - An opt-in `run` sends one lookup, or follows routes, and writes every query to its own append-only, hash-chained log before the source is contacted. `verify` checks that log.
 - It has an HTTP API (loopback by default), a command line, and a library entry point. The service never takes query text from a caller: only pivots the catalogue's owner wrote.
@@ -96,6 +96,44 @@ bun run pivot verify
 `verify` prints one line, for example `3 entries, chain intact, head 1a2b3c4d5e6f`, and exits 1 when the chain, a gap, a double result or a kept result does not check. A chain cannot show that the end was cut off, so keep a head hash somewhere else (the service's `GET /v1/log` gives it) and check it with `pivot verify --head <hash>`. `verify` reads a copy of the file's bytes: a copy taken in the middle of a commit, or after a crash that left a journal beside the file, can fail, and passes again once the writer is idle or the log has been reopened.
 
 `run` and `follow` open the same log file as the service, which has one writer. While the service runs they are refused with `the log is in use by another process (stop the service, or call its run endpoint)`. `run` also takes `--budget <n>` for a lookup that costs something, up to the ceiling in `run.budgets`.
+
+## Explore routes
+
+The explorer answers "I have an address and an email address: what can I reach, and how, to find the users on a box?" with no value at all. It plans from **types**; a value is optional, never changes the plan, and is only echoed back.
+
+The worked example is a catalogue with three tables, one source each:
+
+| Table | Columns (type) | Pivot |
+|---|---|---|
+| `hosts` | `ip` (address), `hostname` (host), `user` (account) | `address_to_host`: from address, to host, yields `hostname` and `user` |
+| `users` | `user` (account), `mail` (email), `display` (name) | `email_to_user`: from email, to account, yields `user` and `display` |
+| `mail` | `user` (account), `mail` (email) | `account_to_email`: from account, to email |
+
+Ask with two types-only starts and one goal:
+
+```sh
+bun run pivot routes --start address --start email --goal account
+```
+
+A `--start` without `=value` is a type alone; `--start address=192.0.2.10` still works. When any start has no value, `routes` prints `{ ok, explore }`. When every start has a value it prints today's plan, and adds `explore` only when `--sort` or `--max` is given, so existing callers see the same bytes.
+
+- **Same-row reach.** One lookup reaches every type its row yields, not only its `to`. `address_to_host` reads one row of `hosts`, so it reaches `host` *and* `account` at once: the route to `account` is that single hop, and `email_to_user` is the other one-hop route (it also reaches `name`). A pivot reaches exactly its declared `yields` plus `to`. A column no pivot yields is not reached, and a join to another table is an ordinary hop: from `address` to `email` is `address_to_host>account_to_email`.
+- **Ranked routes.** Per goal, every route up to `--max` (default and cap 20), at most `--max-hops` hops (default and cap 6). `--sort hops` (the default) ranks by fewest hops, then weight, then pivot ids; `--sort cost` by weight first. A route is minimal, every middle hop reaches a type not yet reached, and the same lookups in another order are one route. A route that reaches several goals is listed once, under each of them. Playbooks whose inputs are all reached are listed beside the routes, not ranked with them.
+- **Re-plan on choice.** `taken` is the list of pivots the person chose, in order. The reached set is the starts plus every type the taken hops reach, and the routes are ranked again from there. Taking `address_to_host` above marks `account` as `reached` by `address_to_host`, and any goal still open is planned from `address`, `email`, `host` and `account`. A taken hop that does not apply is refused with a sentence.
+- **Why there is no route.** Each goal with no route says why, for example `no pivot reaches a T`, `the only routes use unconfirmed sources: …` or `no route within 6 hops`. A search that hits its step cap keeps what it found and says `complete: false`.
+
+Over HTTP the same plan is `POST /v1/explore` (a plan token is enough):
+
+```json
+{ "starts": [{ "type": "address" }, { "type": "email" }], "goals": [{ "kind": "type", "type": "account" }],
+  "taken": ["address_to_host"], "sort": "hops", "limits": { "max_hops": 6, "max_routes": 20 } }
+```
+
+It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals", "routes", "playbooks", "refused", "caveats", "complete", "steps" }`, or 400 with `{ "ok": false, "reasons": [sentence] }`. `POST /v1/routes` is unchanged. With a model configured, `POST /v1/plan-goals` turns "users on a box from an ip and an email address" into the start types `address` and `email` and the goal `account`. It lists in `dropped`, with the reason, a start type no pivot takes or a goal no route reaches.
+
+On the page (`pivot serve`), starts and goals are chips: add a start type from the catalogue (a filter narrows the buttons when there are more than twelve types), type a value onto it if you have one, remove a chip, or accept the question box's proposal. Routes are ranked under the chips, with fewest hops or cheapest. **Take first hop** or **Take route** re-plans from the new reached set; **Undo** and **Clear** step back. The type graph shows the reached set and the chosen route.
+
+**The explorer plans and shows; it never runs.** No explorer button sends a lookup. The only thing it does with a chosen route's next hop is render it read-only (`POST /v1/render`, when its from-type has a value). Running stays where it was: `pivot run` and `pivot follow`, `/v1/run` and `/v1/follow`, and the detail view's **Run** button, all unchanged, all behind `run.enabled` and the run log.
 
 ## A synthetic company
 
@@ -242,7 +280,7 @@ An empty answer is a proven negative only when the pivot's `empty_means` is `pro
 ## As a library
 
 ```ts
-import { Registry, Observables, ConnectorPool, Secrets, planRoutes, renderPivot, extractObservables } from "pivot";
+import { Registry, Observables, ConnectorPool, Secrets, planRoutes, explore, renderPivot, extractObservables } from "pivot";
 
 const registry = Registry.load([{ path: "./sample", trusted: true, credentials: [] }]);
 const observables = new Observables(registry.types());
@@ -251,10 +289,12 @@ const window = { from: null, to: null };
 const plan = planRoutes(registry, observables, {
   starts: [{ type: "address", value: "192.0.2.10" }], goals: [{ kind: "inventory", inventory: "assets" }], window,
 });
+// types alone: the explorer's ranked routes, no value needed
+const ranked = explore(registry, observables, { starts: [{ type: "address" }], goals: [{ kind: "type", type: "account" }], window, sort: "hops" });
 const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
 const query = await renderPivot({ registry, pool, observables }, { pivot: "address_to_asset", value: "192.0.2.10", window });
 pool.closeAll();
-console.log(plan.goals[0]?.routes.length, query.ok && query.text);
+console.log(plan.goals[0]?.routes.length, ranked.routes[0]?.id, query.ok && query.text);
 
 // typed values out of a free-text field, by the rules its notes carry
 const message = registry.source("wifi")!.tables[0]!.columns.find((c) => c.name === "message")!;
@@ -262,7 +302,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.4.1"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/pivot#v0.5.0"`.
 
 ## Licence
 

@@ -13,7 +13,7 @@ let s: Served;
 beforeAll(() => { s = served(); });
 afterAll(async () => { await s.stop(); });
 
-test("health says what is on", async () => { expect(await s.get("/v1/health")).toMatchObject({ ok: true, version: "0.4.1", run_enabled: false, goals_enabled: false, problems: 0 }); });
+test("health says what is on", async () => { expect(await s.get("/v1/health")).toMatchObject({ ok: true, version: "0.5.0", run_enabled: false, goals_enabled: false, problems: 0 }); });
 test("the catalogue has the five lists and no location", async () => {
   const res = await s.request("/v1/catalogue");
   const text = await res.text();
@@ -55,7 +55,7 @@ test("plan-goals without a model is 501; with a scripted one it returns the prop
   const res = await s.request("/v1/plan-goals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "is 192.0.2.10 ours?" }) });
   expect(res.status).toBe(501);
   expect(await res.json()).toEqual({ ok: false, reasons: ["no model is configured for plan-goals"] });
-  const answer: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], start_types: [], note: "" };
+  const answer: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }], starts: [], note: "" };
   const model: GoalModel = { id: "scripted", ask: async () => answer };
   const g = served({ goalModel: model });
   try {

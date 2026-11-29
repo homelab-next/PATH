@@ -36,8 +36,8 @@ beforeAll(() => {
 afterAll(() => { void counter.stop(true); rmSync(dir, { recursive: true, force: true }); });
 
 const Q = "is 192.0.2.10 one of ours, and who signed in to it?";
-const GOOD: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }, { kind: "type", id: "account", why: "sign-ins name accounts" }], starts: [{ type: "address", value: "192.0.2.10", why: "given" }], start_types: [], note: "" };
-const BAD: Json = { goals: [{ kind: "type", id: "assets", why: "x" }], starts: [], start_types: [], note: "" };
+const GOOD: Json = { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }, { kind: "type", id: "account", why: "sign-ins name accounts" }], starts: [{ type: "address", value: "192.0.2.10", why: "given" }], note: "" };
+const BAD: Json = { goals: [{ kind: "type", id: "assets", why: "x" }], starts: [], note: "" };
 
 function scripted(...answers: (Json | Error)[]): GoalModel & { asked: { system: string; user: string }[] } {
   const queue = [...answers];
@@ -53,12 +53,12 @@ test("a good answer becomes a proposal with reachability", async () => {
   expect(model.asked[0]!.system).toContain("account");
 });
 test("a goal no route reaches is marked unreachable", async () => {
-  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "verdict", why: "w" }], starts: [], start_types: [], note: "" }) }, { question: "what about the host abc-1?" });
+  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "verdict", why: "w" }], starts: [], note: "" }) }, { question: "what about the host abc-1?" });
   expect(r).toMatchObject({ ok: true, proposal: { goals: [{ key: "type:verdict", reachable: false }] } });
 });
 test("starts are the caller's, the question's, then the model's, without repeats", async () => {
   const q = "look at 192.0.2.10 and evil.example.net";
-  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "account", why: "w" }], starts: [{ type: "domain", value: "evil.example.net", why: "w" }, { type: "address", value: "192.0.2.10", why: "w" }], start_types: [], note: "" }) }, { question: q, starts: [{ type: "domain", value: "caller.example.net" }, { type: "address", value: "192.0.2.10" }, { type: "domain", value: "192.0.2.10" }] });
+  const r = await proposeGoals({ registry, observables, model: scripted({ goals: [{ kind: "type", id: "account", why: "w" }], starts: [{ type: "domain", value: "evil.example.net", why: "w" }, { type: "address", value: "192.0.2.10", why: "w" }], note: "" }) }, { question: q, starts: [{ type: "domain", value: "caller.example.net" }, { type: "address", value: "192.0.2.10" }, { type: "domain", value: "192.0.2.10" }] });
   expect(r.ok && r.proposal.starts.map((s) => `${s.type}:${s.value}:${s.from}`)).toEqual(["domain:caller.example.net:question", "address:192.0.2.10:question", "domain:evil.example.net:question"]);
 });
 test("a bad answer is asked about once, with the problems, then accepted if fixed", async () => {
@@ -102,12 +102,12 @@ const asked = (goals: string[], start_types: string[]): Json => ({
   goals: goals.map((id) => ({ kind: "type", id, why: "asked" })), starts: [], start_types: start_types.map((type) => ({ type, why: "named" })), note: "",
 });
 
-test("an answer without start_types is refused with the schema sentence and asked again", async () => {
-  const model = scripted({ goals: [{ kind: "type", id: "account", why: "w" }], starts: [], note: "" }, GOOD);
+test("an answer without start_types (written before v0.5.0) is accepted at once with start_types []", async () => {
+  const model = scripted({ goals: [{ kind: "type", id: "account", why: "w" }], starts: [], note: "" });
   const r = await proposeGoals({ registry, observables, model }, { question: Q });
   expect(r.ok).toBe(true);
-  expect(model.asked).toHaveLength(2);
-  expect(model.asked[1]!.user).toContain("Your last answer was refused: the answer does not match the schema: ");
+  expect(model.asked).toHaveLength(1);
+  expect(r.ok && r.proposal.start_types).toEqual([]);
 });
 test("the prompt asks for start types", async () => {
   const model = scripted(GOOD);

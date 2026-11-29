@@ -28,6 +28,8 @@ export { bindPivot, yielded, PivotError } from "./plan/pivots";
 export { emptyMeans, readingOf } from "./plan/proof";
 export { extractObservables, observe, readTime } from "./plan/observe";
 export type { Extracted } from "./plan/observe";
+export { explore, reachOf, EXPLORE_DEFAULTS, EXPLORE_CAPS } from "./plan/explore";
+export type { ExploreGoal, ExploreHop, ExploreInput, ExploreLimits, ExplorePlan, ExplorePlaybook, ExploreRoute, ExploreSort, ExploreStart, ReachedType } from "./plan/explore";
 export { followRoute, followRoutes } from "./plan/follow";
 export type { HopRun } from "./plan/follow";
 

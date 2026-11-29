@@ -81,5 +81,6 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 
 .chip .chip-remove { padding: 0 6px; border-radius: 999px; line-height: 1.4; }
 .chip-adds { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 8px; }
 .chip-adds .chip-add { padding: 2px 8px; font-size: 12px; border-radius: 999px; }
+.chip-adds .chip-filter { font-size: 12px; padding: 2px 6px; width: 12em; }
 .dropped { list-style: none; padding: 0; color: var(--muted); }
 .dropped li { border: 1px dashed var(--line); border-radius: var(--radius); padding: 6px 8px; margin-bottom: 6px; }

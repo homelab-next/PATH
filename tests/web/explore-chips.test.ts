@@ -217,3 +217,35 @@ test("nothing in the chips or the proposal runs a lookup", async () => {
   expect(store.state.startTypes).toEqual([]);
   expect(store.state.starts).toEqual([]);
 });
+
+test("more than 12 types: the add-start-type buttons sit behind a text filter that narrows them (a 30-type catalogue)", () => {
+  const many = catalogue();
+  const types = Array.from({ length: 30 }, (_, i) => ({ id: `t${String(i).padStart(2, "0")}`, title: i % 3 === 0 ? `Mail kind ${i}` : `Kind ${i}` }));
+  const { d, store } = setup({ ...many, types } as Catalogue);
+  d.root.append(makeStarts(d.h, d.s, store, fakeApi()));
+  const filter = d.q("input.chip-filter") as HTMLInputElement;
+  expect(filter.getAttribute("aria-label")).toBe("Filter start types");
+  const shown = (): string[] => d.all("[data-action=add-start-type]").map((b) => b.textContent ?? "");
+  expect(shown()).toHaveLength(12);
+  expect(d.q(".chip-adds .chip-more").textContent).toBe("18 more: type to narrow");
+  d.fill(filter, "mail");
+  expect(shown()).toEqual(types.filter((_, i) => i % 3 === 0).map((t) => t.title));
+  expect(d.all(".chip-adds .chip-more")).toHaveLength(0);
+  d.fill(filter, "T07");
+  expect(shown()).toEqual(["Kind 7"]);
+  d.click(d.q("[data-action=add-start-type]"));
+  expect(store.state.startTypes).toEqual(["t07"]);
+  // the filter keeps its text across a repaint
+  expect((d.q("input.chip-filter") as HTMLInputElement).value).toBe("T07");
+  expect(shown()).toEqual(["Kind 7"]);
+  d.fill(filter, "nothing like it");
+  expect(shown()).toEqual([]);
+  expect(d.text()).toContain("No type matches.");
+});
+test("with 12 types or fewer there is no filter and every type has its button", () => {
+  const types = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, title: `Kind ${i}` }));
+  const { d, store } = setup({ ...catalogue(), types } as Catalogue);
+  d.root.append(makeStarts(d.h, d.s, store, fakeApi()));
+  expect(d.all("input.chip-filter")).toHaveLength(0);
+  expect(d.all("[data-action=add-start-type]")).toHaveLength(12);
+});

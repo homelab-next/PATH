@@ -183,6 +183,45 @@ For a route, at planning time: `proof.empty` is `proven-negative` only when ever
 
 When a route is followed: a goal's outcome is `proven-negative` only when nothing was reached, some route for the goal has `proof.empty` of `proven-negative`, and on that route every hop ran on every value it had with status done and full coverage (no fan-out cap, no run cap, no failure, no budget wait). Otherwise it is `not-seen`, or `blocked` when nothing could run.
 
+### 6.5 The route explorer (v0.5.0)
+
+The owner's question is "users on a box, from an ip and an email address". The analyst holds an address and an email address, perhaps without either value to hand, and wants to know every way the catalogue can reach accounts. The search in 6.2 cannot answer that: it walks from values one type at a time and treats a lookup as an edge to its `to` type only. The explorer, `explore` in `src/plan/explore.ts`, plans from types, treats one lookup as reaching every type its row yields, ranks the alternatives by fewest hops, and plans again from the hops the person takes. It contacts nothing and runs nothing.
+
+**Reach.** `reachOf(p)` is the distinct types of `p.to` and of every value of `p.yields`, sorted. One lookup reads one row and reaches all of them at once. A pivot from address to host whose row also holds the user reaches `host` and `account` in one hop. The edges are every pivot that is not a profile, not blocked, and whose source exists and is confirmed (or unconfirmed sources are allowed). A pivot's weight is its weight as in 6.2; a free pivot weighs 0.
+
+**What a route is.** A route is a sequence of distinct pivots h1..hk, with k at most `max_hops`, over a reached set. The reached set R0 is the start types. After each hop it grows: Ri is Ri-1 together with `reachOf(hi)`. Five rules make a sequence a route for a goal:
+
+1. *Applicable.* Each hop starts from a type already reached: `hi.from` is in Ri-1.
+2. *Progress.* Every hop before the last reaches at least one type not yet reached. A hop that only finds more values of a held type can only be a final hop.
+3. *First arrival.* The last hop reaches the goal, and no earlier hop does. A type goal is reached when its type is in `reachOf(h)`. An inventory goal is reached when `h` asks that inventory.
+4. *Minimal.* No earlier hop can be dropped with the rest still applicable and still arriving first at the last hop.
+5. *Taken pivots are not used again.*
+
+The same set of pivots in another order is one route, kept in its least order, compared pivot id by pivot id in code units. Its id is those pivot ids joined by `>`.
+
+**Search.** Iterative deepening from depth 1 to `max_hops`. At each depth a depth-first walk tries candidate hops in ascending pivot id. Two cuts keep it small, and an oracle test (a brute force over every sequence of up to three pivots on the synthetic catalogue) shows that they lose no route. First: a hop placed right after hop p is skipped when it could already have gone before p and its id is smaller, because that order is found elsewhere. Second: a partial route is cut when more of its middle hops leave new types unused than there are hops left to place. A step is one candidate hop tried. The walk stops at 100 000 steps over all depths. Hitting that cap is not a refusal: the plan keeps what it found, says `complete: false` with the caveat `the search stopped after 100000 steps: some routes may be missing`, and a goal with no route gives the reason `no route found before the search stopped`. With the hops sort, deepening ends early once every goal has its full count of routes, since a longer route cannot outrank them.
+
+**Ranking.** `sort: "hops"` (the default) orders by hop count, then weight, then id. `sort: "cost"` orders by weight, then hop count, then id. Ids are compared by code units, never by locale. Each goal keeps at most `max_routes` (default and cap 20). The plan's `routes` is the union of every goal's routes, each once. A route lists in `goals` every goal not yet reached that any of its hops reaches. Each route carries its hops (each with what it `reaches` and what is `new`), its weight, its costs per unit, its caveats and its proof line, as in 6.3 and 6.4.
+
+**Re-plan, goal status and reasons.** `taken` is the list of pivot ids the person chose, in order. Each must apply to the reached set so far, or the request is refused with a sentence. `reached` lists each type with the taken pivot that first reached it (`null` for a start). A goal is `reached` when a taken hop reaches it. It is `held` when it is a type goal whose type is a start type: routes to new values of it are still sought. Otherwise it is `open`. A goal with no route says why, giving the first reason that applies: unknown type or inventory, no start, no pivot reaches it, the only routes use unconfirmed sources, the only routes are over the weight limit, the search stopped, or no route within the hop limit. Playbooks whose inputs are all reached are listed beside the routes, with what their steps reach and which goals they touch. They are not ranked with routes.
+
+**Where it shows.** `POST /v1/explore`. `pivot routes` with a `--start` that has no value, or with `--sort` or `--max`. The page's explorer: start and goal chips, ranked routes, take a hop or a route, undo, and the type graph with the reached set. `plan-goals` also proposes start types (`start_types`, a type and a why, no value) and lists in `dropped` a start type no pivot takes or a goal no route reaches from the proposal. A dropped goal stays in `goals`. An answer without `start_types` checks as if it had none.
+
+**The explorer never runs.** It plans and shows. The one thing it does with a chosen route's next hop is render it read-only. Running is the workbench's job, under its custody. pivot's own `run`, `follow`, `/v1/run`, `/v1/follow` and the detail view's Run button are unchanged and separate.
+
+#### Rulings for the explorer
+
+- **R1. A new function.** `explore` is a new pure function in its own file. `enumerate`, `planRoutes`, `cheapestSeeker` and `followRoute(s)` do not change, not even in their sort order: the old ones sort by weight then hops, the explorer by hops then weight.
+- **R2. Re-plan is a list of taken pivots,** not a bare list of types. The planner derives the reached set from the starts and the taken hops, checks that each taken hop applies, and says which hop first reached each type. Taking a route sets `taken` to its hops, taking a first hop appends one pivot, and undo removes the last.
+- **R3. The explorer reasons about types.** A middle hop must reach a type not yet reached. A hop that only finds more values of a type already reached (address to peer addresses) is offered only as a final hop to a goal of that type. The value-oriented routes through held types stay in `/v1/routes`.
+- **R4. Routes are minimal, and one set is one route.** No hop can be dropped and the route still apply and arrive. Routes over the same pivots are one route, kept in its least order. Many orderings of independent lookups are one plan, not many.
+- **R5. A route may combine starts.** A later hop may start from any start type or any type an earlier hop reached, not only from what the first hop reached. That is the owner's "ip and email as starting points".
+- **R6. Same-row reach is exactly a pivot's declared `yields`, plus `to`.** A column of a source's table that no pivot yields is not reached. A type a field note extracts from a cell's text is not reached, because it depends on what the cell holds. A join across tables is an ordinary hop.
+- **R7. Inventories and playbooks.** An inventory goal is reached by a hop whose pivot asks that inventory. An inventory pivot reaches its yields like any other. Playbooks are listed beside the routes, never ranked as routes and never expanded into hops.
+- **R8. Refuse what is out of bounds; keep what a stopped search found.** Refused with a sentence (HTTP 400, exit 1): limits above a cap, too many starts, goals or taken hops, a bad window, and a taken hop that does not apply. Hitting the step cap is not a refusal (see Search). The old `/v1/routes` keeps clamping silently.
+- **R10. `/v1/routes` does not move.** It stays byte-identical and keeps its schema, where a start needs a value. Types-only planning is the new `POST /v1/explore`. `plan-goals` gains two fields, `start_types` and `dropped`. No other endpoint changes.
+- **R11. No new field on what the workbench reads.** `catalogueOf` gains no field, because the workbench shows that object to a model and its bytes are in recorded runs. The page reads a pivot's yields from the adapters' `out` fields. `Hop` gains no field either: the explorer's hop is `ExploreHop`, which extends it.
+
 ## 7. Semantic goals
 
 `plan-goals` takes `{ question, starts? }` and returns proposed goals and starts, each with a one-line why.
@@ -263,6 +302,8 @@ What it does:
 **Multi-goal search.** (a) Run the single-goal search once per start and goal: the same paths are walked again for every goal. (b) Shortest-path per goal (Dijkstra): gives one route, and the walker wants alternatives when one runs dry. (c) **One bounded depth-first enumeration that records arrivals for every goal.** *Picked.* It is the existing algorithm with a set of goals instead of one.
 
 ## 12. Rulings
+
+These are the first version's rulings. The route explorer's are in section 6.5.
 
 - **R1. Separate project, this repository.** The owner's decision.
 - **R2. Plan by default; run is opt-in and logged to pivot's own hash-chained log.** The owner's decision.

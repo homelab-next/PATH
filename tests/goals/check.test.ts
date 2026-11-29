@@ -23,7 +23,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const Q = "is 192.0.2.10 one of ours, and who signed in to it?";
 const ans = (goal: { kind: string; id: string; why?: string }, starts: Json[] = []): Json => ({
-  goals: [{ why: "because", ...goal }], starts, start_types: [], note: "",
+  goals: [{ why: "because", ...goal }], starts, note: "",
 });
 
 test("the question's own values are recognised without a model", () => {
@@ -36,14 +36,14 @@ test("punctuation around a value is stripped and repeats are one", () => {
   ]);
 });
 test("a well-formed answer passes", () => {
-  expect(checkAnswer(c, observables, Q, { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }, { kind: "type", id: "account", why: "sign-ins name accounts" }], starts: [{ type: "address", value: "192.0.2.10", why: "given" }], start_types: [], note: "" })).toMatchObject({ goals: [{ goal: { kind: "inventory", inventory: "assets" } }, { goal: { kind: "type", type: "account" } }], starts: [{ type: "address", value: "192.0.2.10", from: "model" }] });
+  expect(checkAnswer(c, observables, Q, { goals: [{ kind: "inventory", id: "assets", why: "the asset list says what is ours" }, { kind: "type", id: "account", why: "sign-ins name accounts" }], starts: [{ type: "address", value: "192.0.2.10", why: "given" }], note: "" })).toMatchObject({ goals: [{ goal: { kind: "inventory", inventory: "assets" } }, { goal: { kind: "type", type: "account" } }], starts: [{ type: "address", value: "192.0.2.10", from: "model" }] });
 });
 test("a kind that disagrees with its id is a problem", () => {
   expect(checkAnswer(c, observables, Q, ans({ kind: "type", id: "assets" }))).toEqual({ problems: ["goal 1: assets is not a type"] });
   expect(checkAnswer(c, observables, Q, ans({ kind: "inventory", id: "account" }))).toEqual({ problems: ["goal 1: account is not an inventory"] });
 });
 test("a duplicate goal is dropped silently", () => {
-  const r = checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "a" }, { kind: "type", id: "account", why: "b" }], starts: [], start_types: [], note: "" });
+  const r = checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "a" }, { kind: "type", id: "account", why: "b" }], starts: [], note: "" });
   expect("goals" in r && r.goals).toHaveLength(1);
 });
 test("a start the question does not contain is dropped", () => {
@@ -57,7 +57,7 @@ test("markup and control characters in a why are text, cut to 240", () => {
   expect("goals" in r && r.goals[0]!.why).toBe(("<img src=x onerror=1>" + "a".repeat(400)).slice(0, 240));
 });
 test("a note is cleaned and cut the same way", () => {
-  const r = checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "w" }], starts: [], start_types: [], note: "n\u0000" + "b".repeat(300) });
+  const r = checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "w" }], starts: [], note: "n\u0000" + "b".repeat(300) });
   expect("note" in r && r.note).toBe(("n" + "b".repeat(300)).slice(0, 240));
 });
 test("an id outside the enum fails the schema", () => {
@@ -65,15 +65,17 @@ test("an id outside the enum fails the schema", () => {
 });
 test("an extra property, no goals, or six goals fail the schema", () => {
   const g = { kind: "type", id: "account", why: "w" };
-  for (const a of [{ goals: [g], starts: [], start_types: [], note: "", extra: 1 }, { goals: [], starts: [], start_types: [], note: "" }, { goals: [g, g, g, g, g, g], starts: [], start_types: [], note: "" }, "nonsense", null]) {
+  for (const a of [{ goals: [g], starts: [], note: "", extra: 1 }, { goals: [], starts: [], note: "" }, { goals: [g, g, g, g, g, g], starts: [], note: "" }, "nonsense", null]) {
     expect(checkAnswer(c, observables, Q, a as Json)).toEqual({ problems: [expect.stringContaining("the answer does not match the schema: ")] });
   }
 });
 
 const typed = (start_types: Json[], starts: Json[] = []): Json => ({ goals: [{ kind: "type", id: "account", why: "w" }], starts, start_types, note: "" });
 
-test("an answer without start_types fails the schema", () => {
-  expect(checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "w" }], starts: [], note: "" })).toEqual({ problems: [expect.stringContaining("the answer does not match the schema: ")] });
+test("an answer written before v0.5.0, without start_types, checks with start_types []", () => {
+  expect(checkAnswer(c, observables, Q, { goals: [{ kind: "type", id: "account", why: "w" }], starts: [], note: "" })).toEqual({
+    goals: [{ goal: { kind: "type", type: "account" }, why: "w" }], starts: [], start_types: [], dropped: [], note: "",
+  });
 });
 test("six start types, or a start type with a value, fail the schema", () => {
   const t = { type: "address", why: "w" };

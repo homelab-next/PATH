@@ -13,6 +13,8 @@ import type { ValueGraph } from "../valuegraph";
 
 /** The most starts one request takes. */
 export const MAX_STARTS = 50;
+/** Past this many types, the add-a-start-type buttons sit behind a text filter, and at most this many are shown. */
+export const FILTER_AFTER = 12;
 
 /** The graph with a node for each typed start it does not hold yet; nothing it holds is dropped. */
 export function withStarts(graph: ValueGraph, starts: StartItem[]): ValueGraph {
@@ -28,6 +30,7 @@ export function makeStarts(h: H, _s: S, state: Store, api: Api): HTMLElement {
   const list = h("ul", { class: "starts-list" });
   const chips = h("ul", { class: "chips", name: "Start chips" });
   const adds = h("div", { class: "chip-adds", name: "Add a start type" });
+  const filter = h("input", { type: "text", class: "chip-filter", name: "Filter start types", placeholder: "type to narrow" }) as HTMLInputElement;
   const el = h("section", { class: "starts", name: "Starts" }, h("h2", null, "Starts"), text, note, list, chips, adds);
   let sequence = 0;
   let listed: StartItem[] | null = null;
@@ -101,13 +104,25 @@ export function makeStarts(h: H, _s: S, state: Store, api: Api): HTMLElement {
     chipped = key;
     clear(chips);
     chips.append(...s.starts.map(typedChip).filter((c): c is HTMLElement => c !== null), ...s.startTypes.map(typeChip));
-    clear(adds);
-    const types = s.catalogue?.types ?? [];
-    if (types.length > 0) {
-      adds.append(h("span", { class: "muted" }, "Add a start type: "),
-        ...types.map((t) => h("button", { type: "button", class: "chip-add", data: { action: "add-start-type", type: t.id }, on: { click: () => { addType(t.id); } } }, t.title)));
-    }
+    paintAdds();
   };
+  /** The per-type buttons; past FILTER_AFTER types, behind a text filter that keeps its text across repaints. */
+  const paintAdds = (): void => {
+    clear(adds);
+    const types = state.state.catalogue?.types ?? [];
+    if (types.length === 0) return;
+    adds.append(h("span", { class: "muted" }, "Add a start type: "));
+    const button = (t: { id: string; title: string }): HTMLElement =>
+      h("button", { type: "button", class: "chip-add", data: { action: "add-start-type", type: t.id }, on: { click: () => { addType(t.id); } } }, t.title);
+    if (types.length <= FILTER_AFTER) { adds.append(...types.map(button)); return; }
+    const words = filter.value.trim().toLowerCase();
+    const matching = types.filter((t) => words === "" || t.title.toLowerCase().includes(words) || t.id.toLowerCase().includes(words));
+    const shown = matching.slice(0, FILTER_AFTER);
+    adds.append(filter, ...shown.map(button));
+    if (matching.length === 0) adds.append(h("span", { class: "muted chip-more" }, "No type matches."));
+    else if (matching.length > shown.length) adds.append(h("span", { class: "muted chip-more" }, `${matching.length - shown.length} more: type to narrow`));
+  };
+  filter.addEventListener("input", () => { keepFocus(el, paintAdds); });
 
   const paint = (): void => {
     keepFocus(el, () => {
