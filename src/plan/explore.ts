@@ -33,7 +33,9 @@ export interface ExploreInput {
   filters?: ExploreFilters;
 }
 /** A hop with every type its row reaches, and those of them not reached before it (both sorted). */
-export interface ExploreHop extends Hop { reaches: string[]; new: string[]; pivot_hash?: string; evidence?: Grade; cost_class?: CostClass; gate?: HopNotes["gate"]; in_columns?: string[]; out_columns?: string[] }
+export interface ExploreHop extends Hop { reaches: string[]; new: string[]; pivot_hash?: string; evidence?: Grade; cost_class?: CostClass; gate?: HopNotes["gate"]; in_columns?: string[]; out_columns?: string[];
+  /** On a first hop whose type was started by exactly one column (and no type start): the field the value came from. Provenance only; in_columns are where the lookup searches. */
+  from_column?: string }
 export interface ExploreRoute {
   id: string; hops: ExploreHop[]; hop_count: number; weight: number; costs: Cost[]; free: boolean; needs_window: boolean;
   /** The union of the hops' reaches, sorted. */
@@ -430,16 +432,10 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     const byHops = a.length - b.length, byWeight = weightOf(a) - weightOf(b);
     return (sort === "hops" ? byHops || byWeight : byWeight || byHops) || byCode(idOf(a), idOf(b));
   };
-  // a column start is honoured: a first hop from a type started only by columns must read one of those exact columns
   const typeStarted = new Set<string>();
   input.starts.forEach((s) => { if (s.column === undefined && s.type !== undefined) typeStarted.add(s.type); });
-  const honours = (r: Edge[]): boolean => {
-    const first = registry.pivot(r[0]?.id ?? "");
-    const cols = first === null ? undefined : startColumns.get(first.from);
-    return cols === undefined || typeStarted.has(first!.from) || colsFor(first!).in.some((c) => cols.has(c));
-  };
   const kept = new Map<string, Edge[][]>();
-  for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].filter(honours).sort(compare).slice(0, limits.max_routes));
+  for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].sort(compare).slice(0, limits.max_routes));
 
   // reasons 4 and 5: the goals with no route, searched again with unconfirmed sources allowed, then with no weight limit
   const missing = searchable.filter((g) => kept.get(goalKey(g))!.length === 0);
@@ -468,11 +464,12 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
 
   const routeOf = (route: Edge[]): ExploreRoute => {
     const set = new Set(have);
-    const hops: ExploreHop[] = route.map((e) => {
+    const hops: ExploreHop[] = route.map((e, i) => {
       const hop = hopFor(registry, e.id)!;
+      const fromCols = i === 0 && !typeStarted.has(hop.from) ? startColumns.get(hop.from) : undefined;
       const added = e.reach.filter((t) => !set.has(t));
       for (const t of e.reach) set.add(t);
-      return { ...hop, reaches: [...e.reach], new: added, ...notesOf(registry.pivot(e.id)!, e) };
+      return { ...hop, ...(fromCols?.size === 1 ? { from_column: [...fromCols][0]! } : {}), reaches: [...e.reach], new: added, ...notesOf(registry.pivot(e.id)!, e) };
     });
     const notes: Partial<RouteNotes> = filtered
       ? { weakest: weakest(route.map((e) => e.grade)), highest_cost: highest(route.map((e) => e.cost)), gates: hops.filter((h) => h.gate!.length > 0).length }
@@ -498,7 +495,7 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     const viaUnconfirmed = [...(unconfirmed?.get(goalKey(g))?.values() ?? [])];
     if (viaUnconfirmed.length > 0) {
       const ids = new Set(viaUnconfirmed.flatMap((r) => r.filter((e) => !e.confirmed).map((e) => e.source)));
-      return `the only routes use unconfirmed sources: ${[...ids].sort(byCode).join(", ")}`;
+      if (ids.size > 0) return `the only routes use unconfirmed sources: ${[...ids].sort(byCode).join(", ")}`;
     }
     if ((heavy?.get(goalKey(g))?.size ?? 0) > 0) return "the only routes are over the weight limit";
     if ((costly?.get(goalKey(g))?.size ?? 0) > 0) return `the only routes have a hop costlier than ${filters.max_cost}`;

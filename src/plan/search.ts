@@ -189,7 +189,7 @@ export function planRoutes(registry: Registry, observables: Observables, input: 
     const viaUnconfirmed = unconfirmed?.get(goalKey(g)) ?? [];
     if (viaUnconfirmed.length > 0) {
       const ids = new Set(viaUnconfirmed.flatMap((r) => r.hops.filter((h) => !h.confirmed).map((h) => h.source)));
-      return `the only routes use unconfirmed sources: ${[...ids].sort().join(", ")}`;
+      if (ids.size > 0) return `the only routes use unconfirmed sources: ${[...ids].sort().join(", ")}`;
     }
     if ((heavy?.get(goalKey(g)) ?? []).length > 0) return "the only routes are over the weight limit";
     return `no route within ${limits.max_hops} hops`;

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Observables } from "../../src/catalogue/observables";
 import { Registry } from "../../src/catalogue/registry";
+import { columnsOf } from "../../src/plan/columns";
 import { explore, exploreReference } from "../../src/plan/explore";
 import type { ExploreInput, ExplorePlan } from "../../src/plan/explore";
 import type { Goal } from "../../src/plan/explore";
@@ -176,13 +177,52 @@ test("determinism: the pivot files loaded in reverse order give the same bytes",
   expect(b).toBe(a);
 });
 
-test("a column start is honoured: a first hop from the host column start reads exactly that column; a type start is unchanged", () => {
-  const goals = [type("account"), col(QUERY)];
-  const byCol = explore(stack, stackObs, { starts: [{ column: AGENT }], goals, window: OPEN, filters: {} });
-  const firsts = byCol.routes.map((r) => r.hops[0]!).filter((h) => h.from === "host");
-  expect(firsts.length).toBeGreaterThan(0);
-  for (const h of firsts) expect(h.in_columns).toContain(AGENT);
-  const byType = explore(stack, stackObs, { starts: [{ type: "host" }], goals, window: OPEN, filters: {} });
-  const typeFirsts = new Set(byType.routes.map((r) => r.hops[0]!.pivot));
-  expect(typeFirsts.size).toBeGreaterThan(new Set(firsts.map((h) => h.pivot)).size);
+const DEST = "wazuh-archive.wazuh_events.dest_ip";
+const DST = "ocsf.ocsf_network_activity.dst_endpoint_ip";
+
+test("the owner's case: a column start takes any pivot that takes its type, and shows the start field as the source", () => {
+  const p = explore(stack, stackObs, { starts: [{ column: DEST, value: null }], goals: [col(DST)], window: OPEN, filters: {} });
+  const g = p.goals[0]!;
+  expect(g.reason).toBeNull();
+  expect(g.routes).toContain("address_conns_out");
+  const r = p.routes.find((x) => x.id === "address_conns_out")!;
+  expect(r.hops[0]!.from_column).toBe(DEST);
+  expect(r.hops[0]!.out_columns).toContain(DST);
+  expect(p.starts).toEqual([{ type: "address", values: [], columns: [DEST] }]);
+  const t = explore(stack, stackObs, { starts: [{ type: "address" }], goals: [col(DST)], window: OPEN, filters: {} });
+  expect(t.goals[0]!.routes).toContain("address_conns_out");
+  expect(t.routes.every((x) => x.hops.every((h) => h.from_column === undefined))).toBe(true);
+});
+
+test("mixed: a column start and a type start, a column goal and a type goal; the column goal stays exact", () => {
+  const goals = [type("account"), col(DST)];
+  const p = explore(stack, stackObs, { starts: [{ column: DEST }, { type: "host" }], goals, window: OPEN, filters: {} });
+  for (const g of p.goals) expect(g.routes.length).toBeGreaterThan(0);
+  for (const id of p.goals[1]!.routes) expect(p.routes.find((r) => r.id === id)!.hops.at(-1)!.out_columns).toContain(DST);
+  const hostFirst = p.routes.flatMap((r) => r.hops.slice(0, 1)).filter((h) => h.from === "host");
+  for (const h of hostFirst) expect(h.from_column).toBeUndefined();
+});
+
+test("an open goal's reason never lists no unconfirmed sources", () => {
+  const goals = [col(DST), col(QUERY), type("account"), type("domain")];
+  for (const starts of [[{ column: DEST }], [{ column: AGENT }], [{ type: "address" }]] as ExploreInput["starts"][]) {
+    for (const allow of [false, true]) {
+      const p = explore(stack, stackObs, { starts, goals, window: OPEN, filters: {}, limits: { allow_unconfirmed: allow, max_hops: 1 } });
+      for (const g of p.goals) if (g.reason !== null) expect(g.reason).not.toMatch(/unconfirmed sources: *$/);
+    }
+  }
+});
+
+test("property: no column start finds fewer routes than its type start to the same goals", () => {
+  const goals = [type("account"), type("domain"), type("host"), type("address"), col(DST), col(QUERY)];
+  const cols = columnsOf(stack).filter((c) => c.type !== null);
+  expect(cols.length).toBeGreaterThan(20);
+  const cache = new Map<string, ExplorePlan>();
+  for (const c of cols) {
+    const t = c.type!;
+    if (!cache.has(t)) cache.set(t, explore(stack, stackObs, { starts: [{ type: t }], goals, window: OPEN, filters: {} }));
+    const byCol = explore(stack, stackObs, { starts: [{ column: c.key }], goals, window: OPEN, filters: {} });
+    const byType = cache.get(t)!;
+    byType.goals.forEach((g, i) => expect(byCol.goals[i]!.routes.length).toBeGreaterThanOrEqual(g.routes.length));
+  }
 });
