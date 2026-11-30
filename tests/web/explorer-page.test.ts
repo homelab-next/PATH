@@ -23,7 +23,7 @@ function fetcher(seen: string[], over: Record<string, () => Response> = {}) {
     seen.push(`${init.method ?? "GET"} ${url}`);
     if (over[url] !== undefined) return over[url]!();
     const json = (b: unknown, status = 200): Response => new Response(JSON.stringify(b), { status });
-    if (url === "/v1/health") return json({ ok: true, version: "0.8.2", run_enabled: false, goals_enabled: false, problems: 0 });
+    if (url === "/v1/health") return json({ ok: true, version: "0.8.3", run_enabled: false, goals_enabled: false, problems: 0 });
     if (url === "/v1/catalogue") return json({ ok: true, ...catalogueOf(p.registry) });
     if (url === "/v1/graph") return json({ ok: true, ...p.graph });
     if (url === "/v1/explore") return json({ ok: true, ...answerOf(p, JSON.parse(String(init.body))) });

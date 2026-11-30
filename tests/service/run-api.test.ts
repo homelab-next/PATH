@@ -40,7 +40,7 @@ test("run answers with rows, the reading and observed, and the log verifies", as
   expect(await s.get("/v1/health")).toMatchObject({ run_enabled: true });
   const issued = entries(s).filter((e) => e.type === "query.issued");
   expect(issued.at(-1)!.payload).toMatchObject({ pivot: "address_to_asset", why: "is it ours", caller: "loopback", purpose: "result" });
-  expect(entries(s)[0]).toMatchObject({ type: "log.opened", payload: { version: "0.8.2", manifests: expect.objectContaining({ "source:assets": expect.any(String) }) } });
+  expect(entries(s)[0]).toMatchObject({ type: "log.opened", payload: { version: "0.8.3", manifests: expect.objectContaining({ "source:assets": expect.any(String) }) } });
   expect(verifyLog(join(s.dataDir, "run-log.sqlite"), { results: join(s.dataDir, "results") }).ok).toBe(true);
 });
 test("a run request that carries query text is refused as a bad shape", async () => {

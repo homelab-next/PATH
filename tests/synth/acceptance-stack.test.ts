@@ -118,10 +118,10 @@ test("ruling C7: the archive's decoder profile over seven days at DEFAULT size r
   } finally { db.close(); }
 });
 
-test("the version is 0.8.2, the library exports the layouts, the stack's folders and the queue, and the generic golden is the file Task 0 wrote", async () => {
+test("the version is 0.8.3, the library exports the layouts, the stack's folders and the queue, and the generic golden is the file Task 0 wrote", async () => {
   const pivot = await import("../../src/index");
-  expect(pivot.VERSION).toBe("0.8.2");
-  expect(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version).toBe("0.8.2");
+  expect(pivot.VERSION).toBe("0.8.3");
+  expect(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version).toBe("0.8.3");
   expect(pivot.LAYOUTS).toEqual(["generic", "stack"]);
   expect([pivot.QUEUE_LEVEL, pivot.GROUP_HOURS, pivot.ITEM_ALERTS_MAX, pivot.QUEUE_ITEMS_MAX]).toEqual([8, 2, 16, 1000]);
   expect([typeof pivot.groupQueue, typeof pivot.itemTask, typeof pivot.queueEntity]).toEqual(["function", "function", "function"]);

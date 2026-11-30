@@ -71,7 +71,7 @@ Starts `ip`, `email` and `file_hash`; goals `domain`, `url`, `aws_account`, `act
 {
   "format": "path-plan",
   "version": 1,
-  "path_version": "0.8.2",
+  "path_version": "0.8.3",
   "starts": [
     {
       "key": "type:ip",
