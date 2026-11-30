@@ -176,16 +176,18 @@ test("when the explorer stops at its step cap, a goal's reason says the search s
   const root = join(dir, "dense");
   mkdirSync(join(root, "data"), { recursive: true });
   writeFileSync(join(root, "s.yaml"), "kind: source\nid: s\ntitle: Source s\nconnector: files\nlocation: data\nmarking: \"TLP:GREEN\"\nwhere: machine\n");
-  const types = ["t0", "t1", "t2", "t3", "w", "z"];
+  const types = ["t0", "t1", "t2", "t3", "t4", "t5", "y", "w", "z"];
   writeFileSync(join(root, "types.yaml"), `kind: types\ntypes:\n${types.map((t) => `  - { id: ${t}, title: ${t}, pattern: '${t}|a' }`).join("\n")}\n`);
   const piv = (id: string, from: string, to: string): string =>
     `  - { id: ${id}, title: P, from: ${from}, to: ${to}, source: s, query: "select v from t where v = {value}", weight: 0, empty_means: not-seen, yields: { v: ${to} } }`;
   const pivots: string[] = [piv("w_z", "w", "z")];
   for (const a of types.slice(0, 4)) for (const b of types.slice(0, 4)) if (a !== b) for (let i = 0; i < 40; i++) pivots.push(piv(`${a}_${b}_${i}`, a, b));
+  // y is four hops from t0 with 40^4 routes, more than the step cap can walk
+  for (const [a, b] of [["t3", "t4"], ["t4", "t5"], ["t5", "y"]]) for (let i = 0; i < 40; i++) pivots.push(piv(`l_${a}_${b}_${i}`, a!, b!));
   writeFileSync(join(root, "pivots.yaml"), `kind: pivots\npivots:\n${pivots.join("\n")}\n`);
   const dense = Registry.load([{ path: root, trusted: true, credentials: [] }]);
   expect(dense.problems).toEqual([]);
-  const r = await proposeGoals({ registry: dense, observables: new Observables(dense.types()), model: scripted(asked(["z"], [])) }, { question: "z from t0", start_types: ["t0"] });
-  expect(r.ok && r.proposal.goals).toMatchObject([{ key: "type:z", reachable: false, reason: "no route found before the search stopped" }]);
+  const r = await proposeGoals({ registry: dense, observables: new Observables(dense.types()), model: scripted(asked(["z", "y"], [])) }, { question: "z from t0", start_types: ["t0"] });
+  expect(r.ok && r.proposal.goals).toMatchObject([{ key: "type:z", reachable: false, reason: "no route found before the search stopped" }, { key: "type:y" }]);
   expect(r.ok && r.proposal.dropped).toEqual([]);
 });

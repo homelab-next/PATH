@@ -114,6 +114,10 @@ At the default six hops every pair still returns routes, but at six hops 5 of 27
 (a goal with few minimal routes makes the search exhaustive); such a plan says it is incomplete. Merging pivots of
 one source or dropping a yield is how the catalogue is kept inside the gate; the caps are never raised.
 
+From v0.7.0 the explorer walks chains only (a minimal route is a chain: each hop starts from a type its predecessor
+reached first) and leaves a chain that can no longer arrive within the hops left, so its cost follows the catalogue's
+type graph, not the number of paths; its plans are those of the old walk, byte for byte but for their steps.
+
 ## The ITSM source (v0.7.0)
 
 `sources/itsm.yaml` adds a seventh source, `itsm`, free (weight 0), over two tables named as an ITSM exports its change
@@ -133,5 +137,6 @@ an approved change that authorises an alerted activity, and a host's criticality
 
 `pivots-queue.yaml` adds one route pivot, `host_to_ci` (host to the CI's owner; criticality, exposure and data class are
 noted columns). With it the catalogue has 54 route pivots. Every single-goal plan between two distinct types still
-completes at five hops; the worst single-goal plan at five hops takes 91,314 steps (the cap is 100,000), and
-at six hops 6 of 272 single-goal plans stop at the step cap.
+completes at five hops; with the v0.7.0 chain search the worst single-goal plan at five hops takes 2,001 steps (the
+cap is 100,000; the old walk took 91,314), and at six hops 0 of 272 single-goal plans stop at the step cap (the old
+walk: 6).

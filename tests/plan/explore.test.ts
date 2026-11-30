@@ -52,18 +52,20 @@ beforeAll(() => {
   writeFileSync(join(r, "pivots.yaml"), `kind: pivots\npivots:\n${[piv("p_costly", "x", "z", 5), piv("a_b", "x", "z", 1), piv("a-b", "x", "z", 1), piv("q1", "x", "y", 0), piv("q2", "y", "z", 0)].join("\n")}\n`);
   rank = load(r);
 
-  // dense: 40 free pivots between every ordered pair of t0..t3, and a chain t3 -> t4 -> t5 -> t6 only four hops from t0
+  // dense: 40 free pivots between every ordered pair of t0..t3, 40 for each step of t3 -> t4 -> t5 -> t6 (so t6, four hops from t0, has
+  // 40^4 routes, more than the step cap can walk), and one pivot t6 -> t7, five hops from t0
   const d = join(dir, "dense");
   mkdirSync(join(d, "data"), { recursive: true });
   writeFileSync(join(d, "s.yaml"), "kind: source\nid: s\ntitle: Source s\nconnector: files\nlocation: data\nmarking: \"TLP:GREEN\"\nwhere: machine\n");
-  const types = ["t0", "t1", "t2", "t3", "t4", "t5", "t6"];
+  const types = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   writeFileSync(join(d, "types.yaml"), `kind: types\ntypes:\n${types.map((t) => `  - { id: ${t}, title: ${t}, pattern: '${t}|a' }`).join("\n")}\n`);
   const pivots: string[] = [];
   for (const from of types.slice(0, 4)) for (const to of types.slice(0, 4)) {
     if (from === to) continue;
     for (let i = 0; i < 40; i++) pivots.push(piv(`${from}_${to}_${i}`, from, to, 0));
   }
-  pivots.push(piv("z_t3_t4", "t3", "t4", 0), piv("z_t4_t5", "t4", "t5", 0), piv("z_t5_t6", "t5", "t6", 0));
+  for (const [from, to] of [["t3", "t4"], ["t4", "t5"], ["t5", "t6"]]) for (let i = 0; i < 40; i++) pivots.push(piv(`z_${from}_${to}_${i}`, from!, to!, 0));
+  pivots.push(piv("z_t6_t7", "t6", "t7", 0));
   writeFileSync(join(d, "pivots.yaml"), `kind: pivots\npivots:\n${pivots.join("\n")}\n`);
   dense = load(d);
 });
@@ -373,12 +375,13 @@ test("a weight limit drops the routes over it", () => {
 // ---- the step cap
 
 test("a dense catalogue stops at the step cap and says so; the goals it found keep their routes", () => {
-  const p = explore(dense, new Observables(dense.types()), { starts: [{ type: "t0" }], goals: [type("t3"), type("t6")], window: W });
+  const p = explore(dense, new Observables(dense.types()), { starts: [{ type: "t0" }], goals: [type("t3"), type("t6"), type("t7")], window: W });
   expect(p.complete).toBe(false);
   expect(p.steps).toBe(100000);
   expect(p.caveats).toEqual(["the search stopped after 100000 steps: some routes may be missing"]);
   expect(p.goals[0]!.routes.length).toBe(20);
-  expect(p.goals[1]).toMatchObject({ routes: [], reason: "no route found before the search stopped" });
+  expect(p.goals[1]!.routes.length).toBe(20);
+  expect(p.goals[2]).toMatchObject({ routes: [], reason: "no route found before the search stopped" });
   const small = explore(dense, new Observables(dense.types()), { starts: [{ type: "t0" }], goals: [type("t3")], window: W });
   expect(small.complete).toBe(true);
   expect(small.caveats).toEqual([]);

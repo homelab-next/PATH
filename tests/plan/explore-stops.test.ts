@@ -30,6 +30,12 @@ const dense = (from: string[], src: string, prefix: string): string[] => {
   }
   return out;
 };
+/** 40 pivots for each step of a chain of types: 40^(n-1) routes from its first type to its last. */
+const layers = (chain: string[], src: string, prefix: string): string[] => {
+  const out: string[] = [];
+  for (let k = 0; k + 1 < chain.length; k++) for (let i = 0; i < 40; i++) out.push(piv(`${prefix}_${chain[k]}_${chain[k + 1]}_${i}`, chain[k]!, chain[k + 1]!, src));
+  return out;
+};
 const write = (root: string, types: string[], sources: [string, boolean][], pivots: string[]): Registry => {
   mkdirSync(join(root, "data"), { recursive: true });
   for (const [id, confirmed] of sources) writeFileSync(join(root, `${id}.yaml`), source(id, confirmed));
@@ -46,17 +52,19 @@ let stopsAgain: Registry;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "explore-stops-"));
   fx = load(writeExplorerFixture(join(dir, "fx")));
-  // the main search stops: a dense t0..t3 and a goal t6 no confirmed route reaches; an unconfirmed pivot reaches it in one hop
-  stopsMain = write(join(dir, "main"), ["t0", "t1", "t2", "t3", "t6"], [["s", true], ["u", false]],
-    [...dense(["t0", "t1", "t2", "t3"], "s", "d"), piv("u_t0_t6", "t0", "t6", "u")]);
-  // the main search is small; the second search, with the unconfirmed source allowed, is dense and stops; z is reached only from w
+  // the main search stops: a dense t0..t3, a goal t7 four hops on with 40^4 routes, and a goal t6 no confirmed route reaches; an
+  // unconfirmed pivot reaches t6 in one hop
+  stopsMain = write(join(dir, "main"), ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"], [["s", true], ["u", false]],
+    [...dense(["t0", "t1", "t2", "t3"], "s", "d"), ...layers(["t3", "t4", "t5", "t7"], "s", "l"), piv("u_t0_t6", "t0", "t6", "u")]);
+  // the main search is small (it finds t1); the second search, with the unconfirmed source allowed, walks t5's 40^4 routes and stops; z
+  // is reached only from w
   stopsAgain = write(join(dir, "again"), ["t0", "t1", "t2", "t3", "t4", "t5", "w", "z"], [["s", true], ["u", false]],
-    [piv("a_t0_t1", "t0", "t1", "s"), piv("w_z", "w", "z", "s"), ...dense(["t1", "t2", "t3", "t4", "t5"], "u", "d")]);
+    [piv("a_t0_t1", "t0", "t1", "s"), piv("w_z", "w", "z", "s"), ...layers(["t1", "t2", "t3", "t4", "t5"], "u", "l")]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test("when the main search stops, the second searches are not run and the reason says the search stopped", () => {
-  const p = explore(stopsMain, new Observables(stopsMain.types()), { starts: [{ type: "t0" }], goals: [type("t3"), type("t6")], window: W });
+  const p = explore(stopsMain, new Observables(stopsMain.types()), { starts: [{ type: "t0" }], goals: [type("t3"), type("t6"), type("t7")], window: W });
   expect(p.complete).toBe(false);
   expect(p.goals[1]).toMatchObject({ routes: [], reason: "no route found before the search stopped" });
   // no second search added its steps
@@ -64,7 +72,7 @@ test("when the main search stops, the second searches are not run and the reason
 });
 
 test("a second search that stops says so in the reason, and its steps are counted", () => {
-  const p = explore(stopsAgain, new Observables(stopsAgain.types()), { starts: [{ type: "t0" }], goals: [type("z")], window: W });
+  const p = explore(stopsAgain, new Observables(stopsAgain.types()), { starts: [{ type: "t0" }], goals: [type("z"), type("t5"), type("t1")], window: W });
   // the main search itself is complete
   expect(p.complete).toBe(true);
   expect(p.goals[0]).toMatchObject({ routes: [], reason: "no route found before the search stopped" });

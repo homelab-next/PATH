@@ -75,12 +75,118 @@ function limitsOf(given: Partial<ExploreLimits> | undefined): ExploreLimits {
   return l;
 }
 
+type Search = (edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean) => { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean };
+
 /**
- * Every minimal route per goal, found by iterative deepening (depth 1 .. max_hops) with a depth-first walk over candidate hops in
- * ascending pivot id. A step is one candidate hop tried (an unused edge whose from-type is reached); the walk stops at the step cap.
- * Per goal, routes are kept by pivot set; the first found at a depth is the least valid order of its set.
+ * The goal cut's bound per goal at a depth. A route found deeper has more hops than every route already found, and a weight no less
+ * than its partial route's. So a goal is not sought down a path once it holds max_routes earlier routes that outrank whatever that
+ * path could still give: under hops, as soon as it is full; under cost, once the path weighs at least its max_routes-th lightest route.
  */
-function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut = true): { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean } {
+function boundsAt(found: Map<string, Map<string, Edge[]>>, goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean): Map<Goal, number> {
+  const bound = new Map<Goal, number>();
+  for (const g of goals) {
+    const weights = [...found.get(goalKey(g))!.values()].map((r) => r.reduce((x, e) => x + e.weight, 0)).sort((a, b) => a - b);
+    const full = weights.length >= limits.max_routes;
+    bound.set(g, !full || !cut ? Infinity : sort === "hops" ? -Infinity : weights[limits.max_routes - 1]!);
+  }
+  return bound;
+}
+
+/**
+ * Every minimal route per goal, by iterative deepening (depth 1 .. max_hops) with a depth-first walk over candidate hops in ascending
+ * pivot id. A step is one candidate hop tried; the walk stops at the step cap.
+ *
+ * A minimal route is a chain. Each hop's from-type is reached first by exactly one earlier hop, or is a start (its producer). A hop that
+ * is not final must be needed (rule 4): dropping it leaves a later hop unapplied, so some later hop's producer is it. Every hop has one
+ * producer and every non-final hop produces for a later one, so the only hop no hop starts from is the final one: the hops form a single
+ * path from a start, h1.from a start type and each later hop's from-type among the types its predecessor reached first. Such a chain is
+ * minimal (each hop's successor starts from a type no other earlier hop reaches) and is the only order of its pivot set. So the walk
+ * places h1 from the start types and each later hop from the previous hop's new types only, and it leaves a partial chain as soon as
+ * no goal it still seeks can be arrived at within the hops left: an admissible bound, the fewest hops from a type to a hop that arrives
+ * at the goal over the type graph (each hop from its from-type to every type it reaches; a hop before the last never arrives).
+ */
+const search: Search = (edges, have, goals, limits, sort, cut) => {
+  const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
+  let steps = 0;
+  let stopped = false;
+  const reached = new Set(have);
+  const path: Edge[] = [];
+  const used = new Set<string>();
+  const order = new Map(edges.map((e, i) => [e.id, i]));
+  const byFrom = new Map<string, Edge[]>();
+  for (const e of edges) byFrom.set(e.from, [...(byFrom.get(e.from) ?? []), e]);
+  const candidates = (from: Iterable<string>): Edge[] =>
+    [...new Set(from)].flatMap((t) => byFrom.get(t) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+
+  // per goal, the fewest hops from a hop's from-type to arriving at the goal (Infinity when it cannot within max_hops)
+  const hopsTo = new Map<Goal, Map<string, number>>();
+  for (const g of goals) {
+    let dist = new Map<string, number>();
+    for (let k = 1; k <= limits.max_hops; k++) {
+      const next = new Map<string, number>();
+      for (const e of edges) {
+        const d = arrives(e, g) ? 1 : 1 + Math.min(...e.reach.map((t) => dist.get(t) ?? Infinity));
+        if (d < (next.get(e.from) ?? Infinity)) next.set(e.from, d);
+      }
+      dist = next;
+    }
+    hopsTo.set(g, dist);
+  }
+  const within = (g: Goal, from: string[], left: number): boolean => {
+    const dist = hopsTo.get(g)!;
+    return from.some((t) => (dist.get(t) ?? Infinity) <= left);
+  };
+
+  const place = (depth: number, weight: number, open: Goal[], from: string[]): void => {
+    const pos = path.length;
+    for (const e of candidates(from)) {
+      if (used.has(e.id)) continue;
+      if (steps >= EXPLORE_CAPS.max_steps) { stopped = true; return; }
+      steps++;
+      const w = weight + e.weight;
+      if (limits.max_weight !== null && w > limits.max_weight) continue;
+      if (pos === depth - 1) {
+        const at = open.filter((g) => arrives(e, g));
+        if (at.length === 0) continue;
+        const route = [...path, e];
+        const set = route.map((h) => h.id).sort(byCode).join("\0");
+        for (const g of at) {
+          const byset = found.get(goalKey(g))!;
+          if (!byset.has(set)) byset.set(set, route);
+        }
+        continue;
+      }
+      const added = e.reach.filter((t) => !reached.has(t));
+      if (added.length === 0) continue;
+      const left = depth - pos - 1;
+      const rest = open.filter((g) => !arrives(e, g) && w < bound.get(g)! && within(g, added, left));
+      if (rest.length === 0) continue;
+      path.push(e); used.add(e.id);
+      for (const t of added) reached.add(t);
+      place(depth, w, rest, added);
+      for (const t of added) reached.delete(t);
+      path.pop(); used.delete(e.id);
+      if (stopped) return;
+    }
+  };
+
+  let bound = new Map<Goal, number>();
+  for (let depth = 1; depth <= limits.max_hops && !stopped; depth++) {
+    bound = boundsAt(found, goals, limits, sort, cut);
+    const open = goals.filter((g) => bound.get(g)! > 0 && within(g, have, depth));
+    if (goals.every((g) => bound.get(g)! <= 0)) break;
+    if (open.length === 0) continue;
+    place(depth, 0, open, have);
+  }
+  return { found, steps, stopped };
+};
+
+/**
+ * The reference search (v0.5.0 to v0.7.0), kept for the oracle test that holds the chain search to it: every minimal route per goal,
+ * by iterative deepening with a depth-first walk over every unused hop whose from-type is reached, in ascending pivot id. Per goal,
+ * routes are kept by pivot set; the first found at a depth is the least valid order of its set.
+ */
+const searchReference: Search = function searchReference(edges, have, goals, limits, sort, cut) {
   const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
   let steps = 0;
   let stopped = false;
@@ -147,24 +253,16 @@ function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLim
     }
   };
 
-  // A route found deeper has more hops than every route already found, and a weight no less than its partial route's. So a goal is not
-  // sought down a path once it holds max_routes earlier routes that outrank whatever that path could still give: under hops, as soon
-  // as it is full; under cost, once the path weighs at least its max_routes-th lightest route. Deepening ends when no goal is sought
-  // (which is not a stop).
-  const bound = new Map<Goal, number>();
+  // deepening ends when no goal is sought (which is not a stop)
+  let bound = new Map<Goal, number>();
   for (let depth = 1; depth <= limits.max_hops && !stopped; depth++) {
-    for (const g of goals) {
-      const weights = [...found.get(goalKey(g))!.values()].map((r) => r.reduce((x, e) => x + e.weight, 0)).sort((a, b) => a - b);
-      const full = weights.length >= limits.max_routes;
-      bound.set(g, !full || !cut ? Infinity : sort === "hops" ? -Infinity : weights[limits.max_routes - 1]!);
-    }
+    bound = boundsAt(found, goals, limits, sort, cut);
     const open = goals.filter((g) => bound.get(g)! > 0);
     if (open.length === 0) break;
     place(depth, 0, open);
   }
   return { found, steps, stopped };
-}
-
+};
 
 /**
  * Per goal, the ranked minimal routes from the start types and the taken hops to its first arrival, with what each hop reaches; or the
@@ -173,15 +271,20 @@ function search(edges: Edge[], have: string[], goals: Goal[], limits: ExploreLim
  * thrown as a RangeError whose message is the reason.
  */
 export function explore(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
-  return exploreWith(registry, observables, input, true);
+  return exploreWith(registry, observables, input, true, search);
 }
 
 /** The same plan searched without the goal cut (a goal stops being sought once its kept routes outrank anything deeper). For ruling R19's test only. */
 export function exploreWithoutGoalCut(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
-  return exploreWith(registry, observables, input, false);
+  return exploreWith(registry, observables, input, false, search);
 }
 
-function exploreWith(registry: Registry, observables: Observables, input: ExploreInput, cut: boolean): ExplorePlan {
+/** The same plan by the reference search (every reached hop tried at every position). For the oracle test of the chain search only. */
+export function exploreReference(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
+  return exploreWith(registry, observables, input, true, searchReference);
+}
+
+function exploreWith(registry: Registry, observables: Observables, input: ExploreInput, cut: boolean, search: Search): ExplorePlan {
   if (input.starts.length > EXPLORE_CAPS.starts) throw new RangeError(`at most ${EXPLORE_CAPS.starts} starts`);
   if (input.goals.length > EXPLORE_CAPS.goals) throw new RangeError(`at most ${EXPLORE_CAPS.goals} goals`);
   const takenIds = input.taken ?? [];
