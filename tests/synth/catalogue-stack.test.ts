@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// pivot v0.6.0, Task 3, and v0.7.0 (slice 18, the modelled ITSM source and its CMDB pivot): the stack layout's catalogue over a
+// pivot v0.6.0, Task 3, and v0.7.0 (slice 18, the ITSM source and the queue's types and pivots): the stack layout's catalogue over a
 // TINY stack lake. Seven sources over fifteen tables, field notes on every
 // column, JSON paths reached with json_extract under typed aliases, routes across the archive, the alert index, OCSF, the honeypot and
 // the WAF, profile pivots for source health. Loaded from a trusted copy of the root, over a lake built in a fresh temporary folder.
@@ -29,10 +29,15 @@ import { stackWorld, type StackWorld } from "../../src/synth/stack/world";
 
 const P: SynthParams = { ...TINY_PARAMS, layout: "stack" };
 const STACK = tablesOf("stack");
-const TYPES = ["address", "account", "domain", "host", "mac", "hash", "url", "access_point", "cve", "technique", "community_id", "zeek_uid", "process_guid", "signature", "rule", "agent", "waf_event", "source"];
+// the queue's types load first: types-queue.yaml sorts before types.yaml
+const TYPES = ["alert", "change", "address", "account", "domain", "host", "mac", "hash", "url", "access_point", "cve", "technique", "community_id", "zeek_uid", "process_guid", "signature", "rule", "agent", "waf_event", "source"];
 const COSTS: Record<string, number> = { "wazuh-archive": 0.002, "wazuh-alerts": 0.001, ocsf: 0.001, honeypot: 0, safeline: 0, "wazuh-agents": 0, itsm: 0 };
 /** The pivots slice 18 adds (pivots-queue.yaml). */
-const QUEUE_PIVOTS = ["host_to_ci"];
+const QUEUE_PIVOTS = ["alert_to_details", "host_to_alert_ids", "host_to_changes", "account_to_changes", "change_to_details", "host_to_ci"];
+/** The pivots that read the change table, by its planned window. */
+const CHANGE_PIVOTS = ["host_to_changes", "account_to_changes", "change_to_details"];
+/** The where clause of a change pivot: the change's planned window overlaps the case's. */
+const OVERLAP = "where start_date < {window.to} and end_date > {window.from}";
 /** Every file of the stack catalogue at v0.6.2 (4f648f3) and its sha256: each but the README keeps its bytes. */
 const V062: Record<string, string> = {
   "README.md": "477395a5510047ed8ccbee3d6cedb5bd1617acb1b6f11de0a4e604b61f535fd0",
@@ -117,6 +122,8 @@ function values(): Record<string, string> {
       rule: "100500",
       agent: "001",
       waf_event: one("SELECT id AS v FROM safeline_attack_events LIMIT 1"),
+      alert: one("SELECT id AS v FROM wazuh_alerts WHERE rule_level >= 8 ORDER BY timestamp LIMIT 1"),
+      change: one("SELECT number AS v FROM itsm_change_request ORDER BY opened_at LIMIT 1"),
     };
   } finally {
     db.close();
@@ -144,7 +151,11 @@ test("the types: the generic patterns where kept, the new ones as stated, the fr
   expect(types.get("zeek_uid")!.pattern).toBe("C[A-Za-z0-9]{17}");
   expect(types.get("process_guid")!.pattern).toBe("\\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\\}");
   for (const id of ["signature", "rule", "agent", "waf_event", "source"]) expect({ id, recognise: types.get(id)!.recognise }).toEqual({ id, recognise: false });
-  for (const id of TYPES.slice(0, 13)) expect({ id, recognise: types.get(id)!.recognise }).toEqual({ id, recognise: undefined });
+  for (const id of TYPES.slice(2, 15)) expect({ id, recognise: types.get(id)!.recognise }).toEqual({ id, recognise: undefined });
+  expect(types.get("alert")!.pattern).toBe("\\d{10}\\.\\d{6}");
+  expect(types.get("alert")!.recognise).toBe(false);
+  expect(types.get("change")!.pattern).toBe("CHG\\d{7}");
+  expect(types.get("change")!.recognise).toBeUndefined();
 });
 
 test("it is refused from a root that is not trusted", () => {
@@ -182,7 +193,8 @@ test("seven sources hold the fifteen stack tables, each listing exactly its tabl
     const table = registry.source(t.source)!.tables.find((x) => x.name === t.name)!;
     expect({ t: t.name, columns: table.columns.map((c) => c.name) }).toEqual({ t: t.name, columns: t.columns.map((c) => c.name) });
     expect({ t: t.name, time: table.time_column }).toEqual({ t: t.name, time: t.partitioned ? t.time! : null });
-    expect({ t: t.name, guarded: table.guarded }).toEqual({ t: t.name, guarded: t.partitioned });
+    // the change table is not guarded: a change is found by its planned window overlapping the case's, not by when it was opened
+    expect({ t: t.name, guarded: table.guarded }).toEqual({ t: t.name, guarded: t.partitioned && t.name !== "itsm_change_request" });
     expect(table.about).not.toBe("");
     for (const c of table.large_columns) expect(t.columns.map((x) => x.name)).toContain(c);
     // the Trino name (R4), except the archive's (C4) and the tables the owner's lake does not hold
@@ -299,7 +311,8 @@ test("every pivot's query starts its where clause with the window on its table's
     expect({ id: p.id, tables: tables.length }).toEqual({ id: p.id, tables: 1 });
     const t = tables[0]!;
     if (t.time_column !== null) {
-      expect({ id: p.id, window: p.query.includes(`where ${t.time_column} >= {window.from} and ${t.time_column} < {window.to}`) }).toEqual({ id: p.id, window: true });
+      const where = t.guarded ? `where ${t.time_column} >= {window.from} and ${t.time_column} < {window.to}` : OVERLAP;
+      expect({ id: p.id, window: p.query.includes(where) }).toEqual({ id: p.id, window: true });
       expect({ id: p.id, limit: /limit 500$/.test(p.query) }).toEqual({ id: p.id, limit: true });
     }
   }
@@ -438,7 +451,7 @@ test("the README is a readme manifest with a field reference per decoder and the
 
 test("no manifest holds an address outside the documentation ranges, a home path, a URL host that is not an example name or a tool-named host", () => {
   const all = files(SYNTH_CATALOGUE_STACK);
-  expect(all.length).toBe(1 + 1 + 7 + 2 + 4 + 2);
+  expect(all.length).toBe(1 + 2 + 7 + 2 + 4 + 2);
   const hits: string[] = [];
   const docRange = (q: string): boolean => /^(?:127\.0\.0\.1|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$/.test(q);
   const hostOk = (h: string): boolean => /^(?:localhost|127\.0\.0\.1|(?:.+\.)?example\.(?:com|net|org)|.+\.example)$/.test(h);
@@ -459,7 +472,7 @@ test("every v0.6.2 catalogue file but the README keeps its bytes; the queue adds
     if (f === "README.md") continue;
     expect({ f, sha: new Bun.CryptoHasher("sha256").update(readFileSync(join(SYNTH_CATALOGUE_STACK, f))).digest("hex") }).toEqual({ f, sha });
   }
-  expect(now.filter((f) => !(f in V062))).toEqual(["pivots-queue.yaml", "sources/itsm.yaml"]);
+  expect(now.filter((f) => !(f in V062))).toEqual(["pivots-queue.yaml", "sources/itsm.yaml", "types-queue.yaml"]);
 });
 
 test("the ITSM source is modelled and free, and lists both tables' columns in order, each with a meaning and a reveals", () => {
@@ -476,7 +489,111 @@ test("the ITSM source is modelled and free, and lists both tables' columns in or
   }
   expect(s.tables[0]!.time_column).toBe("opened_at");
   expect(s.tables[1]!.time_column).toBeNull();
+  // a change is found by its planned window, so a covering change opened days before needs no wider window
+  expect(s.tables[0]!.guarded).toBe(false);
+  expect(s.quality).toContain("planned window overlaps the case's window");
+  expect(s.quality).not.toContain("widen the window");
   for (const id of QUEUE_PIVOTS.filter((x) => registry.pivot(x)!.source === "itsm")) expect(pivotWeight(registry.pivot(id)!, s)).toBe(0);
+});
+
+test("the alert and change types match their samples, and no sample of a v0.6.2 type matches either", () => {
+  const types = new Observables(registry.types());
+  expect(types.matches("alert", "1759366801.000123")).toBe(true);
+  expect(types.matches("change", "CHG0010001")).toBe(true);
+  expect(types.matches("alert", "1759366801")).toBe(false);
+  expect(types.matches("change", "CHG001")).toBe(false);
+  const v = values();
+  for (const [t, x] of Object.entries(v)) {
+    if (t === "alert" || t === "change") continue;
+    expect({ t, alert: types.matches("alert", x), change: types.matches("change", x) }).toEqual({ t, alert: false, change: false });
+  }
+  expect(types.matches("alert", v.alert!)).toBe(true);
+  expect(types.matches("change", v.change!)).toBe(true);
+});
+
+test("the queue's six pivots render, pass the guard's checks and return rows on the tiny lake; their yields and notes", async () => {
+  const observables = new Observables(registry.types());
+  const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
+  const deps: PlanDeps = { registry, pool, observables };
+  const db = new Database(lakeFile, { readonly: true });
+  const one = (sql: string): string => String((db.query(sql).get() as { v: string }).v);
+  const changed = one("SELECT cmdb_ci AS v FROM itsm_change_request ORDER BY opened_at LIMIT 1");
+  const value: Record<string, string> = {
+    alert_to_details: one("SELECT id AS v FROM wazuh_alerts WHERE rule_level >= 8 ORDER BY timestamp LIMIT 1"),
+    host_to_alert_ids: one("SELECT agent_name AS v FROM wazuh_alerts WHERE rule_level >= 8 ORDER BY timestamp LIMIT 1"),
+    host_to_changes: changed,
+    account_to_changes: one("SELECT requested_by AS v FROM itsm_change_request ORDER BY opened_at LIMIT 1"),
+    change_to_details: one("SELECT number AS v FROM itsm_change_request ORDER BY opened_at LIMIT 1"),
+    host_to_ci: changed,
+  };
+  db.close();
+  const window = { from: iso(dayStart(P, 0)), to: iso(dayStart(P, P.days)) };
+  const literals = { from: renderLiteral("window.from", window.from), to: renderLiteral("window.to", window.to) };
+  try {
+    for (const id of QUEUE_PIVOTS) {
+      const p = registry.pivot(id)!;
+      const source = registry.source(p.source)!;
+      const guards = source.tables.filter((t) => t.guarded).map((t) => ({ table: t.name, time_column: t.time_column, large_columns: t.large_columns }));
+      const sql = p.query.replace(PLACEHOLDER, (_m, n: string) => (n === "value" ? renderLiteral(n, value[id]!) : renderLiteral(n, n === "window.from" ? window.from : window.to)));
+      expect(() => assertReadOnly(sql)).not.toThrow();
+      expect({ id, shape: checkGuardedShape(sql, guards, literals, source.limits.max_rows), rails: checkGuardrails(sql, guards) }).toEqual({ id, shape: [], rails: [] });
+      const prepared = await prepare(deps, { pivot: id, value: value[id]!, window });
+      if (!("rendered" in prepared)) throw new Error(`${id}: ${prepared.reasons.join("; ")}`);
+      const out = await prepared.connector.run(prepared.req);
+      expect({ id, rows: out.rows.length > 0 }).toEqual({ id, rows: true });
+    }
+  } finally {
+    pool.closeAll();
+  }
+  // host_to_alert_ids holds the queue's level only; the alert index is costly, the ITSM free
+  expect(registry.pivot("host_to_alert_ids")!.query).toContain("rule_level >= 8");
+  expect(registry.pivot("host_to_alert_ids")!.yields).toEqual({ id: "alert", rule_id: "rule" });
+  expect(registry.pivot("alert_to_details")!.yields).toEqual({ agent_name: "host", src_ip: "address", rule_id: "rule", technique: "technique" });
+  expect(registry.pivot("host_to_changes")!.yields).toEqual({ number: "change", requested_by: "account" });
+  expect(registry.pivot("account_to_changes")!.yields).toEqual({ number: "change", cmdb_ci: "host" });
+  expect(registry.pivot("change_to_details")!.yields).toEqual({ cmdb_ci: "host", assigned_to: "account" });
+  for (const id of ["alert_to_details", "host_to_alert_ids"]) expect(pivotWeight(registry.pivot(id)!, registry.source("wazuh-alerts")!)).toBeGreaterThan(0);
+  for (const id of CHANGE_PIVOTS) {
+    const p = registry.pivot(id)!;
+    expect({ id, overlap: p.query.includes(OVERLAP), opened: /where opened_at/.test(p.query) }).toEqual({ id, overlap: true, opened: false });
+    for (const c of ["start_date", "end_date", "approval"]) expect({ id, c, noted: (p.columns?.[c]?.means ?? "") !== "" }).toEqual({ id, c, noted: true });
+  }
+});
+
+test("a change pivot finds a covering change opened days before, from a window that holds only its planned work", async () => {
+  const observables = new Observables(registry.types());
+  const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
+  const deps: PlanDeps = { registry, pool, observables };
+  const db = new Database(lakeFile, { readonly: true });
+  // a change opened at least a day before its work, and an emergency one opened after its work began
+  const early = db.query("SELECT number, cmdb_ci, requested_by, assigned_to, opened_at, start_date, end_date FROM itsm_change_request WHERE julianday(start_date) - julianday(opened_at) >= 1 ORDER BY opened_at, cmdb_ci LIMIT 1").get() as Record<string, string>;
+  const late = db.query("SELECT number, cmdb_ci, requested_by, assigned_to, opened_at, start_date, end_date FROM itsm_change_request WHERE opened_at > start_date ORDER BY opened_at, cmdb_ci LIMIT 1").get() as Record<string, string> | null;
+  db.close();
+  expect(early).not.toBeNull();
+  try {
+    for (const c of late === null ? [early] : [early, late]) {
+      // the case window: an hour inside the change's planned work, after it was opened (or, for the emergency, before)
+      const from = new Date(Date.parse(c.start_date!) + 60_000).toISOString();
+      const window = { from, to: new Date(Date.parse(from) + 3_600_000).toISOString() };
+      if (c === early) expect(Date.parse(c.opened_at!)).toBeLessThan(Date.parse(window.from));
+      for (const [id, value] of [["host_to_changes", c.cmdb_ci], ["account_to_changes", c.assigned_to], ["account_to_changes", c.requested_by], ["change_to_details", c.number]] as const) {
+        const prepared = await prepare(deps, { pivot: id, value: value!, window });
+        if (!("rendered" in prepared)) throw new Error(`${id}: ${prepared.reasons.join("; ")}`);
+        const out = await prepared.connector.run(prepared.req);
+        // the change's own row: by its number, or (change_to_details, by number already) by its host
+        const [col, want] = id === "change_to_details" ? ["cmdb_ci", c.cmdb_ci!] : ["number", c.number!];
+        const at = out.columns.indexOf(col);
+        expect({ id, value, found: at >= 0 && out.rows.some((r) => r[at] === want) }).toEqual({ id, value, found: true });
+      }
+    }
+    // a window before the work, after it was opened, finds nothing of that change on its host
+    const before = { from: new Date(Date.parse(early.start_date!) - 7_200_000).toISOString(), to: new Date(Date.parse(early.start_date!) - 3_600_000).toISOString() };
+    const prepared = await prepare(deps, { pivot: "change_to_details", value: early.number!, window: before });
+    if (!("rendered" in prepared)) throw new Error(prepared.reasons.join("; "));
+    expect((await prepared.connector.run(prepared.req)).rows).toEqual([]);
+  } finally {
+    pool.closeAll();
+  }
 });
 
 test("host_to_ci renders, passes the guard's checks and returns the host's CI on the tiny lake, free, its criticality and exposure noted", async () => {

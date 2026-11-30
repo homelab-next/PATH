@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// pivot v0.6.0, Task 3: the explorer gate over the stack catalogue (ruling R22, controller ruling C1). The explorer is not changed:
-// every single-goal plan between two types completes at five hops, every pair has a route at the default limits (six hops, where the
-// step cap may stop a plan, which the plan then says), and each stack storyline's start with its truth entities' types completes at
-// five. The explorer is pure, so the catalogue is read from the package's own folder; no lake is opened.
+// pivot v0.6.0, Task 3, and v0.7.0 (slice 18, the queue's types and pivots): the explorer gate over the stack catalogue (ruling R22,
+// controller ruling C1): every single-goal plan between two types completes at five hops, every pair has a route at the default limits
+// (six hops, where the step cap may stop a plan, which the plan then says, and the README records how many), each stack storyline's
+// start with its truth entities' types completes at five, and so does a queue item's alert. The explorer is pure, so the catalogue is
+// read from the package's own folder; no lake is opened.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,9 +33,10 @@ const STORYLINES: Record<string, { start: string; entities: string[] }> = {
   "firewall-beacon": { start: "host", entities: ["hash", "address", "mac", "rule", "process_guid"] },
 };
 
-test("the stack catalogue loads with no problems, and its types are the seventeen of the stack and source", () => {
+test("the stack catalogue loads with no problems, and its types are the nineteen of the stack and the queue, and source", () => {
   expect(registry.problems).toEqual([]);
-  expect(types.length).toBe(17);
+  expect(types.length).toBe(19);
+  expect(types).toEqual(expect.arrayContaining(["alert", "change"]));
 });
 
 test("every single-goal plan between two distinct types is complete at five hops", () => {
@@ -79,4 +81,18 @@ test("each stack storyline's start, with its truth entities' types as goals, is 
     expect({ id, complete: plan.complete }).toEqual({ id, complete: true });
     for (const g of plan.goals) expect({ id, goal: g.key, routes: g.routes.length > 0 }).toEqual({ id, goal: g.key, routes: true });
   }
+});
+
+test("a queue item's alert, with what triage asks of it as goals, is complete at five hops; the change is two free-ended hops away", () => {
+  const goals = ["host", "address", "rule", "technique", "change", "account"].map(goal);
+  const plan = explore(registry, observables, { starts: [{ type: "alert" }], goals, window, limits: { max_hops: 5 } });
+  expect(plan.complete).toBe(true);
+  for (const g of plan.goals) expect({ goal: g.key, routes: g.routes.length > 0 }).toEqual({ goal: g.key, routes: true });
+  expect(plan.goals.find((g) => g.key === "type:host")!.routes[0]).toBe("alert_to_details");
+  expect(plan.goals.find((g) => g.key === "type:change")!.routes[0]).toBe("alert_to_details>host_to_changes");
+  // the enrichment a triage plans as free steps: from the item's host, the CI, its changes and the account's changes
+  const host = explore(registry, observables, { starts: [{ type: "host" }], goals: [goal("change")], window, limits: { max_hops: 1 } });
+  expect(host.goals[0]!.routes).toEqual(["host_to_changes"]);
+  const account = explore(registry, observables, { starts: [{ type: "account" }], goals: [goal("change")], window, limits: { max_hops: 1 } });
+  expect(account.goals[0]!.routes).toEqual(["account_to_changes"]);
 });

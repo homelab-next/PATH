@@ -1,6 +1,129 @@
 kind: pivots
-# The pivots the stack's modelled ITSM source adds (slice 18): a host's configuration item in the CMDB. The ITSM is free (weight: 0).
+# The pivots the stack's queue and its ITSM source add (slice 18): from an alert of the queue to what it is about, from a host to its
+# queue-level alerts, and through the modelled ITSM's changes and CMDB. The ITSM is free (weight: 0); the alert index is not. A change
+# is found by its planned window (start_date to end_date) overlapping the case's window, not by when it was opened, so the change that
+# covers an alert is found from the alert's own window.
 pivots:
+  - id: alert_to_details
+    title: "The alert, by its id in the alert index"
+    answers: "what does this alert say: which host, which addresses, which rule and technique"
+    from: alert
+    to: host
+    source: wazuh-alerts
+    query: "select agent_name, agent_ip, rule_id, rule_level, rule_description, json_extract(rule_mitre_id, '$[0]') as technique, decoder_name, coalesce(json_extract(data_json, '$.srcip'), json_extract(data_json, '$.src_ip')) as src_ip, coalesce(json_extract(data_json, '$.dstip'), json_extract(data_json, '$.dest_ip')) as dst_ip, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and id = {value} group by agent_name, agent_ip, rule_id, rule_level, rule_description, technique, decoder_name, src_ip, dst_ip order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { agent_name: host, src_ip: address, rule_id: rule, technique: technique }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      technique:
+        means: "The first ATT&CK technique the rule names (rule_mitre_id, a JSON array)."
+        reveals: "A rule's technique is its author's guess at intent, not a finding."
+      src_ip:
+        means: "The event's source address, where the decoder has one (sshd and Zeek srcip, Suricata src_ip)."
+        reveals: "For a sensor's alert the agent is the sensor: this address, or dst_ip, is the host the alert is about."
+      dst_ip:
+        means: "The event's destination address, where the decoder has one (Zeek dstip, Suricata dest_ip)."
+        reveals: "An outside destination of a large transfer or a beacon is the next address to look up."
+  - id: host_to_alert_ids
+    title: "The host's queue-level alerts, by id"
+    answers: "which alerts at level 8 or more fired on this host's agent"
+    from: host
+    to: alert
+    source: wazuh-alerts
+    query: "select id, rule_id, rule_level, rule_description, min(timestamp) as first_seen, max(timestamp) as last_seen, count(*) as alerts from wazuh_alerts where timestamp >= {window.from} and timestamp < {window.to} and agent_name = {value} and rule_level >= 8 group by id, rule_id, rule_level, rule_description order by first_seen limit 500"
+    needs_window: true
+    empty_means: not-seen
+    yields: { id: alert, rule_id: rule }
+    times: { first: first_seen, last: last_seen, count: alerts }
+    columns:
+      id:
+        means: "The alert's id in the index."
+        reveals: "Read the alert with alert_to_details; a sensor's alerts name the sensor, so reach them from the address instead."
+  - id: host_to_changes
+    title: "Change requests on the host"
+    answers: "which changes on this host had planned work in the window, by whom, approved or not"
+    from: host
+    to: change
+    source: itsm
+    query: "select number, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date, min(opened_at) as first_seen, max(opened_at) as last_seen, count(*) as change_rows from itsm_change_request where start_date < {window.to} and end_date > {window.from} and cmdb_ci = {value} group by number, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { number: change, requested_by: account }
+    times: { first: first_seen, last: last_seen, count: change_rows }
+    columns:
+      number:
+        means: "The change's number."
+        reveals: "Read the change with change_to_details: every CI it names."
+      requested_by:
+        means: "The account that raised the change."
+        reveals: "Usually an administrator; the account then seen in the logs is assigned_to."
+      start_date:
+        means: "When the change's planned work starts, in UTC."
+        reveals: "The change is found when its planned window overlaps the case's; an event before start_date is not covered."
+      end_date:
+        means: "When the change's planned work ends, in UTC."
+        reveals: "An event at or after end_date is not covered by the change."
+      approval:
+        means: "approved, requested or rejected."
+        reveals: "Only an approved change authorises the work; a requested or rejected one covers nothing."
+  - id: account_to_changes
+    title: "Change requests the account raised or carried out"
+    answers: "which changes with planned work in the window did this account request or carry out, on which hosts"
+    from: account
+    to: change
+    source: itsm
+    query: "select number, cmdb_ci, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date, min(opened_at) as first_seen, max(opened_at) as last_seen, count(*) as change_rows from itsm_change_request where start_date < {window.to} and end_date > {window.from} and {value} in (requested_by, assigned_to) group by number, cmdb_ci, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { number: change, cmdb_ci: host }
+    times: { first: first_seen, last: last_seen, count: change_rows }
+    columns:
+      number:
+        means: "The change's number."
+        reveals: "Read the change with change_to_details."
+      cmdb_ci:
+        means: "The host the change's row is about."
+        reveals: "An account acting on a host outside its changes' CIs is not covered by them."
+      start_date:
+        means: "When the change's planned work starts, in UTC."
+        reveals: "The change is found when its planned window overlaps the case's; an event before start_date is not covered."
+      end_date:
+        means: "When the change's planned work ends, in UTC."
+        reveals: "An event at or after end_date is not covered by the change."
+      approval:
+        means: "approved, requested or rejected."
+        reveals: "Only an approved change authorises the work; a requested or rejected one covers nothing."
+  - id: change_to_details
+    title: "The change request, by its number"
+    answers: "what is this change for, on which hosts, who raised it and who carries it out"
+    from: change
+    to: host
+    source: itsm
+    query: "select cmdb_ci, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date, closed_at, min(opened_at) as first_seen, max(opened_at) as last_seen, count(*) as change_rows from itsm_change_request where start_date < {window.to} and end_date > {window.from} and number = {value} group by cmdb_ci, type, state, approval, short_description, requested_by, assigned_to, start_date, end_date, closed_at order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { cmdb_ci: host, assigned_to: account }
+    times: { first: first_seen, last: last_seen, count: change_rows }
+    columns:
+      cmdb_ci:
+        means: "A host the change is on: one row per host."
+        reveals: "An alert on a host the change does not name is not covered by it."
+      assigned_to:
+        means: "The account that carries the change out."
+        reveals: "The account expected in the logs between start_date and end_date."
+      start_date:
+        means: "When the change's planned work starts, in UTC."
+        reveals: "The change is found when its planned window overlaps the case's; an event before start_date is not covered."
+      end_date:
+        means: "When the change's planned work ends, in UTC."
+        reveals: "An event at or after end_date is not covered by the change."
+      approval:
+        means: "approved, requested or rejected."
+        reveals: "Only an approved change authorises the work; a requested or rejected one covers nothing."
   - id: host_to_ci
     title: "The host's configuration item in the CMDB"
     answers: "how critical is this host, who owns it, is it internet-facing, what data does it hold"

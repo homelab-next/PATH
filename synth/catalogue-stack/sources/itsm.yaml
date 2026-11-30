@@ -13,16 +13,16 @@ answers:
   - "was there an approved change on this host when the alert fired"
   - "which changes did this account request or carry out"
   - "how critical is this host, who owns it, is it internet-facing"
-quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Modelled, not read from the owner's stack. A change is found by when it was opened, which is one to three days before its work for a routine change (a standing change was opened on the period's first day): widen the window back to find the change that covers an event. One row per change and affected CI, so a change on three servers is three rows sharing a number. The CMDB holds hosts by the name they were registered under; a host renamed since is under its old name, not the agent list's. No JSON columns here (json_extract_scalar on Trino is not needed)."
+quality: "The lake speaks SQLite's SQL; a statement in another dialect is refused, not translated. Modelled, not read from the owner's stack. A change is opened one to three days before its work for a routine change (a standing change on the period's first day, an emergency one after its work began), so the change pivots find a change when its planned window overlaps the case's window, not by when it was opened: the change that covers an event is found from the event's own window. One row per change and affected CI, so a change on three servers is three rows sharing a number. The CMDB holds hosts by the name they were registered under; a host renamed since is under its old name, not the agent list's. No JSON columns here (json_extract_scalar on Trino is not needed)."
 tables:
   - name: itsm_change_request
-    about: "One row per change request and affected configuration item; modelled on an ITSM's change table (change_request) as exported."
+    about: "One row per change request and affected configuration item; modelled on an ITSM's change table (change_request) as exported; not guarded: read by planned window."
     time_column: opened_at
-    guarded: true
+    guarded: false
     large_columns: []
     columns:
       - { name: opened_at, meaning: "When the change was opened, in UTC.", reveals: "The lake partitions on its UTC day; an emergency change is opened after its work began." }
-      - { name: number, meaning: "The change's number, CHG and seven digits.", reveals: "The rows of one change share it; numbers rise with opened_at." }
+      - { name: number, type: change, meaning: "The change's number, CHG and seven digits.", reveals: "The rows of one change share it; numbers rise with opened_at." }
       - { name: type, meaning: "standard, normal or emergency.", reveals: "An emergency change was raised in a hurry, often after the fact." }
       - { name: state, meaning: "scheduled, implement, review, closed or canceled, at the end of the period.", reveals: "A change still in implement covers work that is going on." }
       - { name: approval, meaning: "approved, requested or rejected.", reveals: "Only an approved change authorises the work it describes." }

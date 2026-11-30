@@ -129,14 +129,25 @@ an approved change that authorises an alerted activity, and a host's criticality
   carried out by another; 5 in 100 are emergency changes, opened after their work began), and a change covering every
   row of a queue line that a change authorises: opened one to three days before it, on its host, its window holding it;
   a standing line (the deployment key from outside, the backup's upload) has one change for the whole period. A change
-  is found by when it was opened: widen the window back to find the change that covers an event.
+  is found by its planned window (`start_date` to `end_date`) overlapping the case's window, not by when it was opened,
+  so the change that covers an event is found from the event's own window; the table is therefore not guarded (it is
+  small, and partitioned on `opened_at`, which the change pivots do not filter on).
 - `itsm_cmdb_ci` (not partitioned): one row per host and infrastructure agent, with its class, criticality (`1 - most
   critical` to `4 - not critical`: domain, database, file and backup servers 1 or 2; the DMZ, the manager and the
   sensors 2; other servers 2 or 3; workstations 3 or 4), owner, support group, internet exposure (the DMZ only) and data
   class. A host renamed since is under its old name.
 
-`pivots-queue.yaml` adds one route pivot, `host_to_ci` (host to the CI's owner; criticality, exposure and data class are
-noted columns). With it the catalogue has 54 route pivots. Every single-goal plan between two distinct types still
-completes at five hops; with the v0.7.0 chain search the worst single-goal plan at five hops takes 2,001 steps (the
-cap is 100,000; the old walk took 91,314), and at six hops 0 of 272 single-goal plans stop at the step cap (the old
-walk: 6).
+`types-queue.yaml` adds two types: `alert` (a Wazuh alert id, `\d{10}\.\d{6}`, never recognised in text, since it is
+digits) and `change` (a change request's number, `CHG\d{7}`).
+
+`pivots-queue.yaml` adds six route pivots. Over the alert index (costly): `alert_to_details` (an alert's host, source
+address, rule and first ATT&CK technique; for a sensor's alert the addresses, not the agent, name the host) and
+`host_to_alert_ids` (a host's alerts at the queue's level, 8 or more, with their rules). Over the ITSM (free):
+`host_to_changes` (a host's changes and who requested them), `account_to_changes` (the changes an account requested or
+carries out, and their hosts), `change_to_details` (a change's hosts and the account that carries it out), and
+`host_to_ci` (host to the CI's owner; criticality, exposure and data class are noted columns). The three change pivots
+filter on the planned window overlapping the case's, as above. With them the catalogue has 59 route pivots and
+nineteen types. Every single-goal plan between two distinct types completes at five hops; with the v0.7.0 chain search
+the worst single-goal plan at five hops takes 2,925 steps (the cap is 100,000; the old walk stopped at the cap on 5 of
+342 plans), and at six hops 0 of 342 single-goal plans stop at the step cap (the old walk: 45; the worst now takes
+6,001 steps).
