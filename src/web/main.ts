@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// The page's entry: loads the health and the catalogue, asks for a token when the service says it needs one, and puts the views together.
+// The page's entry: loads the health, the catalogue and the explorer graph, asks for a token when the service says it needs one, and puts the views together.
 import { ApiError, makeApi, reasonText } from "./api";
 import type { Api, Fetcher } from "./api";
 import { makeH } from "./dom";
 import { makeS } from "./svg";
 import { Store } from "./store";
-import { makeDetail } from "./views/detail";
-import { makeGoals } from "./views/goals";
-import { makeGraph } from "./views/graph";
-import { makeRoutes } from "./views/routes";
-import { makeStarts } from "./views/starts";
+import { makeCanvas } from "./views/canvas";
+import { makeFinalPlan } from "./views/finalplan";
+import { makeNode } from "./views/node";
+import { makePaths } from "./views/paths";
+import { makeSetup } from "./views/setup";
 
 export interface App { store: Store; api: Api; destroy(): void }
 
@@ -19,9 +19,9 @@ export async function mount(doc: Document, root: HTMLElement, fetcher: Fetcher):
   const s = makeS(doc);
   const store = new Store();
   const real = makeApi(fetcher);
-  // any call the service answers with 401 asks for the token again
+  // a call the page makes that the service answers with 401 asks for the token again; the page plans only, so it makes no other
   const api: Api = { ...real };
-  for (const name of ["health", "catalogue", "recognise", "routes", "explore", "render", "run", "planGoals"] as const) {
+  for (const name of ["health", "catalogue", "graph", "exploreV2", "planGoals"] as const) {
     const f = real[name] as (...a: unknown[]) => Promise<unknown>;
     (api as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => {
       try { return await f(...a); } catch (err) {
@@ -32,8 +32,8 @@ export async function mount(doc: Document, root: HTMLElement, fetcher: Fetcher):
   }
 
   const gate = h("section", { class: "gate", hidden: true });
-  const work = h("div", { class: "work" });
-  root.append(h("main", null, h("h1", null, "pivot"), gate, work));
+  const work = h("div", { class: "explorer" });
+  root.append(h("main", { class: "explorer-page" }, h("h1", null, "pivot"), gate, work));
   let loaded = false;
 
   const askToken = (message: string): void => {
@@ -51,13 +51,16 @@ export async function mount(doc: Document, root: HTMLElement, fetcher: Fetcher):
 
   async function load(): Promise<void> {
     try {
-      const [health, catalogue] = await Promise.all([real.health(), real.catalogue()]);
+      const [health, catalogue, xgraph] = await Promise.all([real.health(), real.catalogue(), real.graph()]);
       gate.hidden = true;
       if (loaded) return;
       loaded = true;
-      store.update({ health, catalogue, needToken: false });
+      store.update({ health, catalogue, xgraph, xgraphError: null, needToken: false });
       if (health.problems > 0) work.append(h("p", { class: "error" }, `${health.problems} manifest ${health.problems === 1 ? "problem was" : "problems were"} found when the catalogue loaded.`));
-      work.append(makeStarts(h, s, store, api), makeGoals(h, s, store, api), makeRoutes(h, s, store, api), makeGraph(h, s, store, api), makeDetail(h, s, store, api));
+      work.append(
+        h("aside", { class: "setup", name: "Set up" }, makeSetup(h, s, store, api), makePaths(h, s, store, api), makeFinalPlan(h, s, store, api)),
+        makeCanvas(h, s, store, api),
+        h("aside", { class: "node", name: "Selected node" }, makeNode(h, s, store, api)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) askToken("This service needs a token.");
       else {

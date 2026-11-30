@@ -335,6 +335,7 @@ test("the token is sent as a header and is in neither storage nor the URL", asyn
     seen.push({ url, auth });
     if (auth !== `Bearer ${TOKEN}`) return json({ ok: false, reasons: ["a valid token is needed"] }, 401);
     token = TOKEN;
+    if (url.endsWith("/v1/graph")) return json({ ok: true, format: "path-graph", version: 1, types: [], columns: [], sources: [], pivots: [], notes: [] });
     return url.endsWith("/v1/health") ? json(health()) : json({ ok: true, ...catalogue() });
   };
   const app = await mount(dd.doc, dd.root, fetcher);
