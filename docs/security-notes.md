@@ -15,6 +15,10 @@ What pivot relies on, and what it does not do. Each claim below names the test t
 - **`routes`, `render`, `recognise`, `plan-goals` and the catalogue send nothing.** Route search is a function of the catalogue and the request; `render` binds and checks a query and stops; `recognise` matches patterns; `plan-goals` asks a model, never a source; the catalogue view is built from manifests. The tests put a listener where the source would be and count contacts: zero. (`tests/plan/search.test.ts` "planning contacts nothing", `tests/plan/render.test.ts` "rendering never contacts a source", `tests/goals/goals.test.ts` "proposing goals reaches no source", `tests/service/api.test.ts`.)
 - **No lookup is cached into a decision.** A render is advice. `run` renders again on the server, so a client's earlier render is never trusted. (`tests/run/run.test.ts`.)
 
+## The explorer page (v0.8.0)
+
+- **`GET /v1/graph` withholds untrusted text and the page has no run.** The graph is built from the loaded catalogue for the page to draw; free text of an untrusted root (a type's normalise rule, a column's meaning) is withheld, as the catalogue withholds it. It carries ids, titles, columns and grades, never a query text or a source's connection settings, and it contacts nothing. The page asks only `/v1/graph` and `/v1/explore` (both plan tokens), puts every piece of text from the catalogue in as a text node, and has no control that runs, follows or renders: the Chromium test fails if a `/v1/run`, `/v1/follow` or `/v1/render` request is ever made. (`src/plan/graph.ts`, `tests/service/graph-api.test.ts`, `tests/web/browser-scenario.test.ts`.)
+
 ## The run endpoint
 
 - **Off by default, and absent when off.** With `run.enabled: false`, `/v1/run`, `/v1/follow` and `/v1/log` are 404 and nothing is created in the data folder. (`tests/service/api.test.ts`.)

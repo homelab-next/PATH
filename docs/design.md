@@ -243,7 +243,7 @@ The same set of pivots in another order is one route, kept in its least order, c
 
 **Where it shows.** `POST /v1/explore`. `pivot routes` with a `--start` that has no value, or with `--sort` or `--max`. The page's explorer: start and goal chips, ranked routes, take a hop or a route, undo, and the type graph with the reached set. `plan-goals` also proposes start types (`start_types`, a type and a why, no value) and lists in `dropped` a start type no pivot takes or a goal no pivot reaches. A dropped goal stays in `goals`. A goal with no route from the value starts, the page's start types (`start_types` in the body, optional) and the model's is not dropped: it stays acceptable, with its `reason` (the person overrules). An answer without `start_types` checks as if it had none.
 
-**The explorer never runs.** It plans and shows. The one thing it does with a chosen route's next hop is render it read-only. Running is the workbench's job, under its custody. pivot's own `run`, `follow`, `/v1/run`, `/v1/follow` and the detail view's Run button are unchanged and separate.
+**The explorer never runs.** It plans and shows. Running is the workbench's job, under its custody. pivot's own `run`, `follow`, `/v1/run` and `/v1/follow` are unchanged and separate; the v0.8.0 page (6.6) has no run, follow or render control at all.
 
 #### Rulings for the explorer
 
@@ -257,6 +257,24 @@ The same set of pivots in another order is one route, kept in its least order, c
 - **R8. Refuse what is out of bounds; keep what a stopped search found.** Refused with a sentence (HTTP 400, exit 1): limits above a cap, too many starts, goals or taken hops, a bad window, and a taken hop that does not apply. Hitting the step cap is not a refusal (see Search). The old `/v1/routes` keeps clamping silently.
 - **R10. `/v1/routes` does not move.** It stays byte-identical and keeps its schema, where a start needs a value. Types-only planning is the new `POST /v1/explore`. `plan-goals` gains two fields, `start_types` and `dropped`. No other endpoint changes.
 - **R11. No new field on what the workbench reads.** `catalogueOf` gains no field, because the workbench shows that object to a model and its bytes are in recorded runs. The page reads a pivot's yields from the adapters' `out` fields. `Hop` gains no field either: the explorer's hop is `ExploreHop`, which extends it.
+
+### 6.6 Explorer v2 (v0.8.0): columns, grades, gates and a final plan
+
+v0.8.0 turns the explorer into a graph-first page that assembles a plan for CASE. The routes of 6.5 are unchanged for callers that do not use the new inputs; every new output field appears only when the request uses a new input.
+
+**The column model.** A category (a type) groups real fields; it is not one. A column is `source.table.column` (`columnKey`, `parseColumnKey`), carries the id of its type (or none), its meaning, optionally a source-native name (`native`) and, for a pivot's yields that are not declared table columns, a *derived* column keyed under the first table read (`derived: true`, `via` the pivot). Each pivot knows the columns it reads and yields (`in_columns`, `out_columns`). A start or a goal is a type or a column, freely mixed: a column start is a value of its type read from that field; a column goal is reached only by a hop that yields that exact column. One chain search routes from every start to every goal.
+
+**Grades and classes.** A hop's *evidence grade* is `verified`, `api-model`, `tool-name` or `weak` (strongest first): stated on the pivot, else derived (a complete inventory, a confirmed source, an unconfirmed source). Its *cost class* is `free`, `S`, `M`, `L` or `XL` by weight (`COST_BOUNDS` S 0.01, M 1, L 10). Filters cut the graph: a cost ceiling and a weakest link allowed (floor `weak` is the only floor that allows unconfirmed sources). A route has `weakest`, `highest_cost` and `gates`.
+
+**Gates.** A hop is gated when its source costs money (a paid API, or a pay-per-lookup or per-terabyte store, even if the estimate rounds to free) or when its source is unconfirmed. A gate asks a person to approve the hop in CASE; PATH itself never runs it.
+
+**The final plan.** The person adds a route whole or a hop alone (a *waypoint*, which hangs where its from-type is already had and commits no goal). `assemblePlan` makes a forest from the starts, a summary (`summaryLine`) and the tree lines the page shows; `planJson` writes the `path-plan` version 1 document (`docs/plan-json.md`), key order fixed by construction, no timestamps, `path_version` the release passed in. A breaking change to the shape later means `version: 2`. CASE's import is a later CASE slice.
+
+**The page.** `GET /v1/graph` gives the types with their columns, the sources and every pivot graded, classed and gated; it withholds untrusted text. The page is three columns: set-up, a force-directed graph (a seeded layout, so nothing moves between views) with All, Layers and Path views, and the selected node. The page plans from types and columns only: it has no pasted values (`/v1/explore` still accepts values as before). It has no run, follow or render control, and the browser test holds that.
+
+**Rulings in short.** R1 PATH plans and shows only. R2 and the owner's clarification C1: categories group real fields, and the plan names the real input and output fields. R3 hops name `in_columns` and `out_columns`. R5 the filters apply together with the unconfirmed setting. R9 the plan is a forest with a summary. R13 the views share one layout. R17 type metadata (`normalise`, `stix`, `tags`) is stated on the stack catalogue's types only; the generic synthetic catalogue and the sample are byte-identical. R18 the screenshot fixture's expected routes, tree and summary are pinned in the pure test, the acceptance test and Chromium. R19 the plan JSON's version rule. R20 layers are computed over the pivots the filters allow. R21 a waypoint is one hop added by itself. R22 a yielded column that is not a table column is derived. R23 the page has no values. R24 every new behaviour lives in new modules; the only edits to shared modules are additive. C2 the right panel's mappings are each source's own name for the category (a column may declare `native:`), not a fixed standard. C3 gates as above. The remaining numbers are in the build plan.
+
+**Open for the owner.** (1) `where: hosted` as a gate (R8): a source that runs on a vendor's service could be gated by where it is, not only by cost or confirmation; v0.8.0 does not. (2) A Storm mapping beside the STIX one (R11): a type states STIX types and each source its own name; whether to add a Storm field is the owner's call.
 
 ## 7. Semantic goals
 

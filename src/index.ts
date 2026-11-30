@@ -30,6 +30,16 @@ export { extractObservables, observe, readTime } from "./plan/observe";
 export type { Extracted } from "./plan/observe";
 export { explore, reachOf, EXPLORE_DEFAULTS, EXPLORE_CAPS } from "./plan/explore";
 export type { ExploreGoal, ExploreHop, ExploreInput, ExploreLimits, ExplorePlan, ExplorePlaybook, ExploreRoute, ExploreSort, ExploreStart, ReachedType } from "./plan/explore";
+export { explorerGraph } from "./plan/graph";
+export { gradeOf, costClassOf, gateOf } from "./plan/grade";
+export { GRADES, COST_CLASSES, COST_BOUNDS } from "./plan/explorer-types";
+export type { CostClass, EvidenceBasis, ExploreFilters, ExplorerColumn, ExplorerGraph, ExplorerPivot, ExplorerSource, ExplorerType, GateReason, Grade, HopNotes, NodeRef, RouteNotes } from "./plan/explorer-types";
+export { columnsOf, pivotColumns, parseColumnKey } from "./plan/columns";
+export { layersOf } from "./plan/layers";
+export { suggestOffline } from "./plan/suggest";
+export { addRoute, addWaypoint, removePick, assemblePlan, planJson, summaryLine, treeLines } from "./plan/finalplan";
+export type { DraftGoal, DraftHop, DraftPick, DraftStart, FinalPlan, PlanDraft, PlanGoal, PlanHop, PlanStart, PlanSummary } from "./plan/finalplan";
+export { PLAN_JSON_SCHEMA } from "./plan/plan-schema";
 export { followRoute, followRoutes } from "./plan/follow";
 export type { HopRun } from "./plan/follow";
 
