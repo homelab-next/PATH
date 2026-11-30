@@ -2,7 +2,7 @@
 // What the page knows, in one place: views read `state` and call `update`, and repaint when told. Nothing is saved.
 import type { Catalogue } from "../catalogue/views";
 import type { GoalProposal } from "../goals/check";
-import type { ExplorePlan, ExploreSort, ExploreStart } from "../plan/explore";
+import type { ExplorePlan, ExploreSort, ExploreTypeStart } from "../plan/explore";
 import type { Goal, RoutePlan } from "../plan/search";
 import type { Health } from "./api";
 import { emptyValues } from "./valuegraph";
@@ -74,7 +74,7 @@ export const MAX_EXPLORE_STARTS = 50;
 
 /** The starts the explorer is sent: the typed values first, then each start type with no value that has none, once, as `value: null`;
  * at most MAX_EXPLORE_STARTS of them (`startsLeftOut` counts the rest). */
-export function exploreStarts(state: State): ExploreStart[] {
+export function exploreStarts(state: State): ExploreTypeStart[] {
   return allExploreStarts(state).slice(0, MAX_EXPLORE_STARTS);
 }
 
@@ -83,8 +83,8 @@ export function startsLeftOut(state: State): number {
   return Math.max(0, allExploreStarts(state).length - MAX_EXPLORE_STARTS);
 }
 
-function allExploreStarts(state: State): ExploreStart[] {
-  const out: ExploreStart[] = typedStarts(state);
+function allExploreStarts(state: State): ExploreTypeStart[] {
+  const out: ExploreTypeStart[] = typedStarts(state);
   // a type that already has a value is not sent again with none
   const seen = new Set(out.map((s) => s.type));
   for (const t of state.startTypes) {

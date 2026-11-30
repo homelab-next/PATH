@@ -133,7 +133,7 @@ function obeysRules(p: ExplorePlan, registry: Registry): void {
     });
     for (const key of p.goals.filter((g) => g.routes.includes(r.id)).map((g) => g.key)) {
       const g = p.goals.find((x) => x.key === key)!.goal;
-      const at = (h: PivotManifest): boolean => (g.kind === "type" ? reachOf(h).includes(g.type) : h.inventory === g.inventory);
+      const at = (h: PivotManifest): boolean => (g.kind === "type" ? reachOf(h).includes(g.type) : g.kind === "inventory" && h.inventory === g.inventory);
       expect(at(pivots.at(-1)!)).toBe(true);
       expect(pivots.slice(0, -1).some(at)).toBe(false);
     }

@@ -13,8 +13,9 @@ import { withStarts } from "./starts";
 
 const same = (a: Goal, b: Goal): boolean => (a.kind === "type" ? b.kind === "type" && a.type === b.type : b.kind === "inventory" && a.inventory === b.inventory);
 
-export function goalLabel(state: Store, g: Goal): string {
+export function goalLabel(state: Store, g: Goal | { kind: "column"; column: string }): string {
   const c = state.state.catalogue;
+  if (g.kind === "column") return `the column ${g.column}`;
   return g.kind === "type" ? `a ${c?.types.find((t) => t.id === g.type)?.title ?? g.type}` : `the inventory ${c?.inventories.find((i) => i.id === g.inventory)?.title ?? g.inventory}`;
 }
 
