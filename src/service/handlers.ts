@@ -6,6 +6,8 @@ import { validate } from "../base/schema";
 import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
 import { catalogueOf } from "../catalogue/views";
+import { COST_CLASSES, GRADES } from "../plan/explorer-types";
+import { explorerGraph } from "../plan/graph";
 import type { PlanDeps } from "../connectors/deps";
 import { scrub } from "../connectors/shared";
 import { proposeGoals, MAX_QUESTION } from "../goals/goals";
@@ -55,7 +57,17 @@ const PLAN_PROPS: Record<string, Schema> = {
   goals: { type: "array", maxItems: SEARCH_CAPS.goals, items: GOAL },
   window: WINDOW, limits: LIMITS,
 };
-const EXPLORE_START: Schema = { type: "object", additionalProperties: false, required: ["type"], properties: { type: str, value: { type: ["string", "null"] } } };
+// a start is a type or a column. One object keeps the reasons field by field (a bad value names `value`); the schema asks for one of the
+// two keys, and a start that gives both is refused by explore with its own sentence (still a 400).
+const EXPLORE_START: Schema = {
+  type: "object", additionalProperties: false, anyOf: [{ required: ["type"] }, { required: ["column"] }],
+  properties: { type: str, column: str, value: { type: ["string", "null"] } },
+};
+const EXPLORE_GOAL: Schema = { anyOf: [...GOAL.anyOf!, { type: "object", additionalProperties: false, required: ["kind", "column"], properties: { kind: { const: "column" }, column: str } }] };
+const EXPLORE_FILTERS: Schema = {
+  type: "object", additionalProperties: false,
+  properties: { max_cost: { type: "string", enum: [...COST_CLASSES] }, min_evidence: { type: "string", enum: [...GRADES] } },
+};
 const EXPLORE_LIMITS: Schema = {
   type: "object", additionalProperties: false,
   properties: {
@@ -65,11 +77,12 @@ const EXPLORE_LIMITS: Schema = {
 };
 const EXPLORE_PROPS: Record<string, Schema> = {
   starts: { type: "array", maxItems: EXPLORE_CAPS.starts, items: EXPLORE_START },
-  goals: { type: "array", maxItems: EXPLORE_CAPS.goals, items: GOAL },
+  goals: { type: "array", maxItems: EXPLORE_CAPS.goals, items: EXPLORE_GOAL },
   window: WINDOW,
   taken: { type: "array", maxItems: EXPLORE_CAPS.taken, items: str },
   sort: { type: "string", enum: ["hops", "cost"] },
   limits: EXPLORE_LIMITS,
+  filters: EXPLORE_FILTERS,
 };
 const RENDER_PROPS: Record<string, Schema> = { pivot: str, value: str, window: WINDOW };
 const object = (properties: Record<string, Schema>, required: string[]): Schema => ({ type: "object", additionalProperties: false, required, properties });
@@ -109,10 +122,11 @@ function planInput(b: Record<string, Json>): PlanInput {
 
 function exploreInput(b: Record<string, Json>): ExploreInput {
   return {
-    starts: b.starts as unknown as ExploreStart[], goals: b.goals as unknown as Goal[], window: windowOf(b.window),
+    starts: b.starts as unknown as ExploreStart[], goals: b.goals as unknown as ExploreInput["goals"], window: windowOf(b.window),
     ...(b.taken !== undefined ? { taken: b.taken as string[] } : {}),
     ...(b.sort !== undefined ? { sort: b.sort as ExploreSort } : {}),
     ...(b.limits !== undefined ? { limits: b.limits as unknown as ExploreInput["limits"] } : {}),
+    ...(b.filters !== undefined ? { filters: b.filters as unknown as ExploreInput["filters"] } : {}),
   };
 }
 
@@ -175,6 +189,7 @@ export const ROUTES: Record<string, Route> = {
     method: "GET", needsRun: false,
     handle: async (ctx) => answer({ version: VERSION, run_enabled: ctx.run !== null, goals_enabled: ctx.model !== null, problems: ctx.registry.problems.length }),
   },
+  "/v1/graph": { method: "GET", needsRun: false, handle: async (ctx) => answer(explorerGraph(ctx.registry)) },
   "/v1/catalogue": { method: "GET", needsRun: false, handle: async (ctx) => answer(catalogueOf(ctx.registry)) },
   "/v1/recognise": {
     method: "POST", needsRun: false,
