@@ -43,3 +43,8 @@ test("an attribute value that looks like markup stays an attribute value", () =>
   expect(el.getAttribute("aria-label")).toBe('"><script>'); expect(el.children.length).toBe(0); expect(el.attributes.length).toBe(1);
   expect(el.outerHTML).toContain("&quot;");   // the quote is escaped, so the value cannot end its attribute
 });
+test("translate with scale gives the combined transform; scale alone or not finite or not positive throws", () => {
+  expect(s("g", { translate: [1.5, 2], scale: 2 }).getAttribute("transform")).toBe("translate(1.5 2) scale(2)");
+  expect(() => s("g", { scale: 2 })).toThrow("s: scale needs translate");
+  for (const v of [Number.NaN, Infinity, 0, -1]) expect(() => s("g", { translate: [0, 0], scale: v })).toThrow();
+});

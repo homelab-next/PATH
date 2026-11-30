@@ -55,7 +55,7 @@ test("the page is the same bytes whatever the catalogue holds", async () => {
 test("app.js is built from src/web/main.ts and names no node: module", async () => {
   const js = await (await s.request("/app.js")).text();
   expect(js.length).toBeGreaterThan(1000);
-  expect(js).not.toContain("node:");
+  expect(js).not.toMatch(/["'`]node:[a-z]/); // a module specifier; the store has a field named node
   expect(js).toContain("/v1/catalogue");
   expect(js).not.toMatch(/\binnerHTML\b/);
   expect((await (await s.request("/app.css")).text())).toBe(readFileSync(join(import.meta.dir, "../../src/web/style.css"), "utf8"));

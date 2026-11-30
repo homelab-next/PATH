@@ -120,6 +120,9 @@ test("the svg helper writes attribute names from a fixed list, none starting wit
 /** Type-only imports of these files are allowed: they are erased when the page is built, so nothing of them runs in the browser. */
 const TYPE_ONLY = ["src/types.ts", "src/base/canonical.ts", "src/catalogue/views.ts", "src/goals/check.ts", "src/plan/search.ts", "src/plan/explore.ts", "src/plan/render.ts", "src/run/run.ts"].map((f) => join(REPO, f));
 
+/** Browser-safe planner modules (explorer v2): pure, importing nothing at run time beyond each other, so the page may import their values. */
+const BROWSER_SAFE = ["src/version.ts", "src/plan/explorer-types.ts", "src/plan/finalplan.ts", "src/plan/layers.ts", "src/plan/suggest.ts"].map((f) => join(REPO, f));
+
 test("src/web imports only src/web, and from the service's own types only with import type", () => {
   const IMPORT = /\b(import|export)\b(\s+type\b)?[^;]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g;
   const bad: string[] = [];
@@ -131,6 +134,7 @@ test("src/web imports only src/web, and from the service's own types only with i
       if (!spec.startsWith(".")) { bad.push(`${relative(REPO, file)}: ${spec}`); continue; }
       const target = resolve(dirname(file), spec);
       if (target === WEB || target.startsWith(`${WEB}/`)) continue;
+      if (BROWSER_SAFE.some((a) => target === a.replace(/\.ts$/, ""))) continue;
       if (m[2] !== undefined && TYPE_ONLY.some((a) => target === a.replace(/\.ts$/, ""))) continue;
       bad.push(`${relative(REPO, file)}: ${spec}`);
     }

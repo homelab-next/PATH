@@ -3,6 +3,7 @@
 import type { Catalogue } from "../catalogue/views";
 import type { GoalProposal } from "../goals/check";
 import type { ExploreLimits, ExplorePlan, ExploreSort, ExploreStart } from "../plan/explore";
+import type { ExploreFilters, ExplorerGraph, NodeRef } from "../plan/explorer-types";
 import type { Rendered } from "../plan/render";
 import type { Goal, RoutePlan, Start } from "../plan/search";
 import type { RunResult } from "../run/run";
@@ -15,6 +16,12 @@ export type GoalsAnswer = { ok: true; proposal: GoalProposal } | { ok: false; re
 export interface RoutesInput { starts: Start[]; goals: Goal[]; window: TimeWindow }
 /** The body of POST /v1/explore: starts with or without a value, the hops taken so far, the sort and the limits. */
 export interface ExploreRequest { starts: ExploreStart[]; goals: Goal[]; window: TimeWindow; taken?: string[]; sort?: ExploreSort; limits?: Partial<ExploreLimits> }
+/** A start or goal of the explorer page: a type, a column (`source.table.column`), or (goals only) an inventory. */
+export type GoalRef = NodeRef | { kind: "inventory"; inventory: string };
+/** The body of POST /v1/explore as the page sends it: mixed type and column starts and goals, and the filters. */
+export interface ExploreRequestV2 {
+  starts: ExploreStart[]; goals: GoalRef[]; window: TimeWindow; sort?: ExploreSort; limits?: Partial<ExploreLimits>; filters?: ExploreFilters;
+}
 export interface RenderInput { pivot: string; value: string; window: TimeWindow }
 export interface RunInput extends RenderInput { why: string; pivot_hash: string }
 
@@ -25,6 +32,10 @@ export interface Api {
   routes(input: RoutesInput): Promise<RoutePlan>;
   /** Plans only: the explorer never runs a lookup. A refusal is an ApiError with its sentence. */
   explore(input: ExploreRequest): Promise<ExplorePlan>;
+  /** The explorer graph: types, columns, sources and graded pivots. */
+  graph(): Promise<ExplorerGraph>;
+  /** Plans from mixed type and column starts and goals under filters. Plans only. */
+  exploreV2(input: ExploreRequestV2): Promise<ExplorePlan>;
   render(input: RenderInput): Promise<Rendered>;
   run(input: RunInput): Promise<RunAnswer>;
   /** start_types: the page's start types with no value; the explorer plans the proposal from them too. */
@@ -65,6 +76,8 @@ export function makeApi(fetcher: Fetcher): Api {
     recognise: async (values) => (await call<{ values: Recognised[] }>("POST", "/v1/recognise", { values })).values,
     routes: (input) => call("POST", "/v1/routes", input),
     explore: (input) => call("POST", "/v1/explore", input),
+    graph: () => call("GET", "/v1/graph"),
+    exploreV2: (input) => call("POST", "/v1/explore", input),
     render: (input) => call("POST", "/v1/render", input),
     run: (input) => call("POST", "/v1/run", input),
     planGoals: (input) => call("POST", "/v1/plan-goals", input),

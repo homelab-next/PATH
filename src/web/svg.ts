@@ -4,7 +4,7 @@ export type SChild = Node | string | number | null | undefined | false | SChild[
 export interface SProps {
   class?: string; id?: string; role?: string; name?: string; tabindex?: number; hidden?: boolean;      // name → aria-label; hidden → aria-hidden="true"
   x?: number; y?: number; width?: number; height?: number; cx?: number; cy?: number; r?: number; rx?: number; x1?: number; y1?: number; x2?: number; y2?: number;
-  viewBox?: [number, number, number, number]; points?: [number, number][]; translate?: [number, number];
+  viewBox?: [number, number, number, number]; points?: [number, number][]; translate?: [number, number]; scale?: number;
   anchor?: "start" | "middle" | "end"; stretch?: boolean;                                            // text-anchor; preserveAspectRatio="none"
   data?: Record<string, string>; aria?: Record<string, string>; on?: Record<string, (event: Event) => void>;
 }
@@ -12,7 +12,7 @@ export type S = (tag: string, props?: SProps | null, ...children: SChild[]) => S
 
 export const SVG_TAGS: readonly string[] = ["svg", "g", "line", "rect", "circle", "path", "text", "title"];
 const NS = "http://www.w3.org/2000/svg";
-const PROPS = new Set(["class", "id", "role", "name", "tabindex", "hidden", "x", "y", "width", "height", "cx", "cy", "r", "rx", "x1", "y1", "x2", "y2", "viewBox", "points", "translate", "anchor", "stretch", "data", "aria", "on"]);
+const PROPS = new Set(["class", "id", "role", "name", "tabindex", "hidden", "x", "y", "width", "height", "cx", "cy", "r", "rx", "x1", "y1", "x2", "y2", "viewBox", "points", "translate", "scale", "anchor", "stretch", "data", "aria", "on"]);
 const TEXT_ATTRS: Record<string, string> = { class: "class", id: "id", role: "role" };
 const NUMBER_ATTRS = ["x", "y", "width", "height", "cx", "cy", "r", "rx", "x1", "y1", "x2", "y2"] as const;
 const ANCHORS = ["start", "middle", "end"];
@@ -48,7 +48,11 @@ export function makeS(doc: Document): S {
       else if (key === "hidden") { if (value === true) el.setAttribute("aria-hidden", "true"); }
       else if (key === "stretch") { if (value === true) el.setAttribute("preserveAspectRatio", "none"); }
       else if (key === "viewBox") el.setAttribute("viewBox", pair(key, value, 4).join(" "));
-      else if (key === "translate") el.setAttribute("transform", `translate(${pair(key, value, 2).join(" ")})`);
+      else if (key === "translate") {
+        const k = props?.scale;
+        if (k !== undefined && (typeof k !== "number" || !Number.isFinite(k) || k <= 0)) throw new Error("s: scale must be a finite number above 0");
+        el.setAttribute("transform", `translate(${pair(key, value, 2).join(" ")})${k === undefined ? "" : ` scale(${num("scale", k)})`}`);
+      } else if (key === "scale") { if (props?.translate === undefined) throw new Error("s: scale needs translate"); }
       else if (key === "anchor") {
         if (!ANCHORS.includes(value as string)) throw new Error(`s: anchor not allowed: ${String(value)}`);
         el.setAttribute("text-anchor", value as string);

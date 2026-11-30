@@ -57,6 +57,8 @@ function fakeApi(over: Partial<Api> = {}): Api & { calls: { name: string; args: 
     recognise: async (values) => values.map((value) => ({ value, type: /^\d+\.\d+\.\d+\.\d+$/.test(value) ? "address" : null })),
     routes: async () => ({ goals: [], starts: [], refused: [], caveats: [] }) as RoutePlan,
     explore: async () => ({ sort: "hops", limits: { max_hops: 6, max_routes: 20, max_weight: null, allow_unconfirmed: false }, starts: [], taken: [], reached: [], goals: [], routes: [], playbooks: [], refused: [], caveats: [], complete: true, steps: 0 }),
+    graph: async () => { throw new Error("no graph"); },
+    exploreV2: async () => { throw new Error("no explorer"); },
     render: async () => rendered(),
     run: async () => done(2),
     planGoals: async () => ({ ok: false, reasons: ["none"] }),

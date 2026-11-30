@@ -50,7 +50,7 @@ function fakeApi(over: Partial<Api> = {}): Api & { calls: Calls } {
   const no = (what: string) => async (): Promise<never> => { throw new Error(`the explorer called ${what}`); };
   const base: Api = {
     health: no("health"), catalogue: no("catalogue"), recognise: no("recognise"), routes: no("routes"), planGoals: no("planGoals"),
-    run: no("run"),
+    run: no("run"), graph: no("graph"), exploreV2: no("exploreV2"),
     explore: async (input) => {
       try { return JSON.parse(JSON.stringify(planOf(input))) as ExplorePlan; } catch (err) {
         if (err instanceof RangeError) throw new ApiError(400, [err.message]);
