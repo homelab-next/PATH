@@ -79,7 +79,7 @@ test("tables a stack storyline may not write, hand-written JSON and kinds in a g
   refused(spray((o) => { o.events[0].table = "wazuh_events"; }), `events[0] names table wazuh_events, which is written only through event kinds: ${use}`);
   refused(spray((o) => { o.events[0].table = "wazuh_alerts"; }), `events[0] names table wazuh_alerts, which is derived from wazuh_events and cannot be written: ${use}; its derived rows follow`);
   refused(spray((o) => { o.events[0].table = "ocsf_authentication"; }), `events[0] names table ocsf_authentication, which is derived from wazuh_events and cannot be written: ${use}; its derived rows follow`);
-  refused(spray((o) => { o.events[0].table = "wazuh_agents"; }), "events[0] names table wazuh_agents, which a stack storyline does not write (its plain-row tables are honeypot_events, ocsf_vulnerability_finding, safeline_attack_events, waf_requests)");
+  refused(spray((o) => { o.events[0].table = "wazuh_agents"; }), "events[0] names table wazuh_agents, which a stack storyline does not write (its plain-row tables are honeypot_events, itsm_change_request, ocsf_vulnerability_finding, safeline_attack_events, waf_requests)");
   refused(spray((o) => { o.events[0].row.data_json = "{}"; }), `events[0].row.data_json is a JSON or log column, which is never written by hand: ${use}`);
   refused(spray((o) => { o.events[0].row.full_log = "x"; }), `events[0].row.full_log is a JSON or log column, which is never written by hand: ${use}`);
   refused(spray((o) => { o.events[0].row.event_time = "2026-10-01T00:00:00.000Z"; }), "events[0]: the row may not give event_time; at gives the time");
@@ -297,5 +297,5 @@ test("the truth's events count every table the storyline's rows reach, the deriv
   expect(Date.parse(alerts.first)).toBeGreaterThanOrEqual(Date.parse(shapes.start));
   // the spray: sshd and the /tmp command reach the alerts, authentication and detection findings
   const sp = placeStorylines([parseStoryline(SPRAY, "stack")], makeCompany(P)).placed[0]!.truth.events;
-  expect(Object.fromEntries(sp.map((e) => [e.table, e.rows]))).toEqual({ honeypot_events: 1, wazuh_events: 7, wazuh_alerts: 7, ocsf_authentication: 6, ocsf_detection_finding: 2 });
+  expect(Object.fromEntries(sp.map((e) => [e.table, e.rows]))).toEqual({ honeypot_events: 1, wazuh_events: 7, wazuh_alerts: 7, ocsf_authentication: 6, ocsf_detection_finding: 3 });
 });

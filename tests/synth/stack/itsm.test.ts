@@ -13,6 +13,8 @@ import { buildSynth } from "../../../src/synth/build";
 import { makeCompany, type Company } from "../../../src/synth/company";
 import { buildLake } from "../../../src/synth/lake";
 import { dayStart, iso, TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
+import { SYNTH_STORYLINES_STACK } from "../../../src/synth/paths";
+import { loadStorylines, placeStorylines } from "../../../src/synth/storyline";
 import { tablesOf, type Row } from "../../../src/synth/tables";
 import {
   backgroundChanges, backgroundChangesADay, changeNumbering, changeRows, CHANGE_PENDING, cmdbRows, coveringChanges, CRITICALITY, firstChangeNumber,
@@ -262,11 +264,16 @@ test("itsm_cmdb_ci: one row per host and infrastructure agent, criticality by ro
   expect(cmdbRows(company)).toEqual(cmdbRows(makeCompany(TINY)));
 });
 
-test("two builds give the same ITSM rows: the lake's are the pure functions' of a fresh company, numbered", () => {
+test("two builds give the same ITSM rows: the lake's are the pure functions' of a fresh company and the storylines' changes, numbered together", () => {
   const c = makeCompany(TINY);
-  const lake = all("SELECT * FROM itsm_change_request ORDER BY rowid").map((r) => canonical(r));
-  const pure = Array.from({ length: TINY.days }, (_, d) => changeRows(c, d)).flat().map((r) => canonical(r as Record<string, Json>));
-  expect([...lake].sort()).toEqual([...pure].sort());
+  const unnumbered = (r: Record<string, Json>): string => canonical({ ...r, number: null });
+  const lake = all("SELECT * FROM itsm_change_request ORDER BY rowid");
+  const story = placeStorylines(loadStorylines(SYNTH_STORYLINES_STACK, "stack"), makeCompany(TINY)).placed.flatMap((pl) => pl.rows.get("itsm_change_request") ?? []);
+  expect(story.length).toBeGreaterThan(0);
+  const pure = Array.from({ length: TINY.days }, (_, d) => changeRows(c, d)).flat();
+  expect(lake.map(unnumbered).sort()).toEqual([...pure, ...story].map((r) => unnumbered(r as Record<string, Json>)).sort());
+  // with no storyline change, the background's numbers are the lake's; the storylines' changes take their places in the series
+  expect(new Set(lake.map((r) => String(r.number))).size).toBe(new Set(pure.map((r) => String(r.number))).size + new Set(story.map((r) => String(r.number))).size);
   const cmdb = all("SELECT * FROM itsm_cmdb_ci").map((r) => canonical(r)).sort();
   expect(cmdb).toEqual(cmdbRows(c).map((r) => canonical(r as Record<string, Json>)).sort());
 });

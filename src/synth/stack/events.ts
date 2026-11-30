@@ -13,7 +13,7 @@ import { EVENT_KINDS, kindFields, renderKind, type Fields } from "./kinds";
 import { worldOf } from "./noise";
 
 /** The tables a stack storyline writes plain rows into, in name order. */
-export const STACK_PLAIN_TABLES: readonly string[] = Object.freeze(["honeypot_events", "ocsf_vulnerability_finding", "safeline_attack_events", "waf_requests"]);
+export const STACK_PLAIN_TABLES: readonly string[] = Object.freeze(["honeypot_events", "itsm_change_request", "ocsf_vulnerability_finding", "safeline_attack_events", "waf_requests"]);
 /** The table kind events write. */
 export const ARCHIVE = "wazuh_events";
 /** Columns only a renderer writes: a storyline never gives them by hand. */

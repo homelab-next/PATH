@@ -12,6 +12,7 @@ import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
+import { quietQueue } from "./stack/queue-noise";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
@@ -206,6 +207,13 @@ function parseCount(c: Checker, t: Templates, x: unknown, path: string, what: st
   return n;
 }
 
+/**
+ * The time columns of a plain-row table a stack storyline writes as an offset from its start, as `at` is (a change request's
+ * window and its closing), so a change can cover the storyline's own events.
+ */
+const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"] };
+const offsetMs = (m: RegExpExecArray): number => Number(m[1] ?? 0) * DAY + Number(m[2]) * H + Number(m[3]) * 60 * S + Number(m[4]) * S;
+
 function parseOffset(c: Checker, x: unknown, path: string): number {
   const m = typeof x === "string" ? OFFSET.exec(x) : null;
   const [d, hh, mm, ss] = m === null ? [0, 0, 60, 60] : [Number(m[1] ?? 0), Number(m[2]), Number(m[3]), Number(m[4])];
@@ -345,7 +353,9 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
       if (spec.sql === "INTEGER" ? !(v === null || typeof v === "string" || whole(v, Number.MIN_SAFE_INTEGER)) : !(v === null || ["string", "number", "boolean"].includes(typeof v))) {
         c.fail(`${path}.row.${col} must be ${spec.sql === "INTEGER" ? "a whole number" : "text"}`);
       }
-      if (typeof v === "string") t.check(v, `${path}.row.${col}`, scope);
+      if (stack && OFFSET_COLUMNS[table.name]?.includes(col)) {
+        if (v !== null) parseOffset(c, v, `${path}.row.${col}`);
+      } else if (typeof v === "string") t.check(v, `${path}.row.${col}`, scope);
       row[col] = v as Literal;
     }
     return { table: table.name, at: e.at as string, at_ms, repeat, row };
@@ -797,6 +807,8 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
       if (c.name === time || c.name === "dt" || !Object.hasOwn(e.row, c.name)) continue;
       const v = e.row[c.name];
       if (v === null || v === undefined) continue;
+      const offset = stack && typeof v === "string" && OFFSET_COLUMNS[tb.name]?.includes(c.name) ? OFFSET.exec(v) : null;
+      if (offset !== null) { row[c.name] = iso(startMs + offsetMs(offset)); continue; }
       const text = typeof v === "string" ? render(v, s, cast, each, event) : v;
       if (c.sql === "INTEGER") {
         const num = typeof text === "number" ? text : /^\s*-?\d+\s*$/.test(String(text)) ? Number(text) : Number.NaN;
@@ -823,6 +835,8 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 
 /** The tables whose background times fall on whole seconds (SafeLine's event time is its epoch-second start_at). */
 const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events"]);
+/** The tables whose background times fall on whole minutes (an ITSM's change times): never shifted, and no draw is spent on them. */
+const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request"]);
 
 /**
  * The stack's shift of a storyline's times, from the storyline's shape stream: a time on a whole minute moves up to 59.999 s
@@ -835,6 +849,7 @@ function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]
     return Array.from({ length: n }, (_, k) => startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)));
   }))].sort((a, b) => a - b);
   return (ms, table) => {
+    if (WHOLE_MINUTE_TABLES.has(table)) return ms;
     const next = scheduled.find((x) => x > ms) ?? Number.POSITIVE_INFINITY;
     const dayEnd = Math.floor(ms / DAY) * DAY + DAY;
     const room = ms % (60 * S) === 0 ? 60 * S - 1 : ms % S === 0 ? S - 1 : 0;
@@ -1013,6 +1028,11 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       });
     },
   };
+  // the queue's top-up counts only the background alerts the quiet leaves, and writes none it would take out (ruling K5)
+  if (stackLayout) {
+    const archive = lakeTables.find((t) => t.name === "wazuh_events")!;
+    quietQueue(company, (row, day) => quiet.apply(archive, day, [row], company).length === 0);
+  }
   // by drop rule, the archive rows of the storylines that rule must leave (makeMess's `held`: the stack gap is drawn clear of them)
   const held = new Map<DropRule, Row[]>(DROP_RULES.map((rule) => [rule, placed.filter((pl) => !pl.storyline.mess.includes(rule)).flatMap((pl) => pl.rows.get("wazuh_events") ?? [])]));
   return { placed, left_out, source, keep, hosts, quiet, held };

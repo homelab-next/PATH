@@ -97,12 +97,12 @@ test("4. the CLI's routes prints the same explore bytes as the service, for the 
   expect(JSON.stringify(cli.explore)).toBe(JSON.stringify(service));
 });
 
-test("5. the library exports the explorer, and the version is 0.6.2 everywhere", async () => {
+test("5. the library exports the explorer, and the version is 0.7.0 everywhere", async () => {
   expect(typeof pivot.explore).toBe("function");
   expect(typeof pivot.reachOf).toBe("function");
   expect(pivot.EXPLORE_DEFAULTS).toEqual({ max_hops: 6, max_routes: 20, max_weight: null, allow_unconfirmed: false });
   expect(pivot.EXPLORE_CAPS).toEqual({ max_hops: 6, max_routes: 20, max_steps: 100_000, starts: 50, goals: 20, taken: 20 });
-  expect(pivot.VERSION).toBe("0.6.2");
-  expect(JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version).toBe("0.6.2");
-  expect((await s.get("/v1/health")).version).toBe("0.6.2");
+  expect(pivot.VERSION).toBe("0.7.0");
+  expect(JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version).toBe("0.7.0");
+  expect((await s.get("/v1/health")).version).toBe("0.7.0");
 });

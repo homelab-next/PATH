@@ -74,9 +74,9 @@ const QUEUE_ROWS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   "q.tmp_exec": { wazuh_events: 1, wazuh_alerts: 1, ocsf_detection_finding: 1 },
   "q.ssh_burst": { wazuh_events: 9, wazuh_alerts: 9, ocsf_authentication: 9, ocsf_detection_finding: 1 },
   "q.group_add": { wazuh_events: 1, wazuh_alerts: 1 },
-  "q.encoded": { wazuh_events: 1, wazuh_alerts: 1 },
-  "q.ssh_outside": { wazuh_events: 1, wazuh_alerts: 1, ocsf_authentication: 1 },
-  "q.big_upload": { wazuh_events: 2, wazuh_alerts: 1, ocsf_network_activity: 2 },
+  "q.encoded": { wazuh_events: 1, wazuh_alerts: 1, ocsf_detection_finding: 1 },
+  "q.ssh_outside": { wazuh_events: 1, wazuh_alerts: 1, ocsf_authentication: 1, ocsf_detection_finding: 1 },
+  "q.big_upload": { wazuh_events: 2, wazuh_alerts: 1, ocsf_network_activity: 2, ocsf_detection_finding: 1 },
 };
 
 /** The queue lines' rows of each stack table over the whole period (the top-up's few rows, at most eight, are left out). */

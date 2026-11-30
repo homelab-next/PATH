@@ -94,7 +94,7 @@ test("each OCSF table takes the decoders of global-constraints and no other; a W
       case "ocsf_dns_activity": return d === "zeek-dns";
       case "ocsf_http_activity": return d === "json" && "request" in j;
       case "ocsf_file_activity": return (d === "auditd" && "file" in (j.audit as Record<string, Json>)) || d.startsWith("syscheck_");
-      case "ocsf_detection_finding": return (d.startsWith("syscheck_") && Number(r.rule_level) >= 5) || ["100210", "100211", "100212", "100310", "100402"].includes(String(r.rule_id));
+      case "ocsf_detection_finding": return (d.startsWith("syscheck_") && Number(r.rule_level) >= 5) || ["100210", "100211", "100212", "100213", "100310", "100402", "100404", "100702"].includes(String(r.rule_id));
       default: throw new Error(t);
     }
   };

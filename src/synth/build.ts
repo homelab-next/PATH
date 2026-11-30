@@ -13,6 +13,7 @@ import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLI
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
+import { originMap, triageQueue } from "./stack/triage";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
 
@@ -77,9 +78,11 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
 /**
  * Builds a synthetic company of the parameters' layout (generic unless `layout: "stack"`) in `dir`, from that layout's catalogue and
  * storylines unless `opts` name others: <dir>/lake.sqlite, <dir>/root (the catalogue, each source with the mess's quality notes appended),
- * <dir>/truth/<storyline>.json, <dir>/truth/source-health-<k>.json (one per week, from the mess's record) and <dir>/truth/mess.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
- * MAX_LAKE_BYTES, or a folder that exists and is not empty. What it made is removed if it fails part-way.
- * `queue: false` is a test seam only: a stack lake built without the queue's background lines and top-up (as v0.6.2 built it).
+ * <dir>/truth/<storyline>.json, <dir>/truth/source-health-<k>.json (one per week, from the mess's record) and <dir>/truth/mess.json;
+ * a stack build also <dir>/truth/triage/<item>.json (one per queue item) and <dir>/truth/triage/queue.json. Throws SynthRefused, writing nothing, for parameters checkParams refuses, a size over
+ * MAX_LAKE_BYTES, a queue of more than QUEUE_ITEMS_MAX items, or a folder that exists and is not empty. What it made is removed if it fails part-way.
+ * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
+ * triage truths (as v0.6.2 built it).
  */
 export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
@@ -124,7 +127,12 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
     // the stack's change numbers run over the period, the storylines' changes and the background's alike
     const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet])] : [];
+    // the stack's queue: where each queue-level archive row came from, kept while the rows are placed (never a column of the lake)
+    const queued = layout === "stack" && opts.queue !== false;
+    const origins = queued ? originMap(company, placed.placed) : null;
     const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...numbers, ...mess.transforms] });
+    const triage = origins === null ? null : triageQueue(lake, company, placed.placed, origins);
+    if (typeof triage === "string") throw new SynthRefused(triage);
 
     for (const rel of copies) {
       mkdirSync(join(root, rel, ".."), { recursive: true });
@@ -163,6 +171,17 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
       writeFileSync(join(truth, `${t.storyline}.json`), bytes);
     }
     writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes.map(asRecorded), record: mess.record }, null, 2)}\n`);
+    if (triage !== null) {
+      // the queue's truths in a subfolder, so a reader of truth/*.json sees what v0.6.2 wrote
+      const dir = join(truth, "triage");
+      mkdirSync(dir);
+      for (const t of triage.truths) {
+        const bytes = new TextEncoder().encode(`${JSON.stringify(t, null, 2)}\n`);
+        if (readGroundTruth(bytes) === null) throw new Error(`the triage truth ${t.storyline} does not read back`);
+        writeFileSync(join(dir, `${t.storyline}.json`), bytes);
+      }
+      writeFileSync(join(dir, "queue.json"), `${JSON.stringify(triage.index, null, 2)}\n`);
+    }
 
     return {
       dir, lake, root, truth, params: p, digest: built.digest,

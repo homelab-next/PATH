@@ -20,6 +20,7 @@ import { makeMess } from "../../src/synth/mess";
 import { DEFAULT_PARAMS, TINY_PARAMS, type SynthParams } from "../../src/synth/params";
 import { SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES_STACK } from "../../src/synth/paths";
 import { loadStorylines, placeStorylines, type Placed, type Storyline } from "../../src/synth/storyline";
+import { rowHost } from "../../src/synth/stack/itsm";
 import { tablesOf } from "../../src/synth/tables";
 import { GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, partProblem, readGroundTruth, TRUTH_LIMITS, type GroundTruth, type TruthPart } from "../../src/synth/truth";
 
@@ -366,6 +367,30 @@ test("it-admin: the same two hashes ran as the administrator on five workstation
   expect(new Set(script.map((r) => String(r.event_timestamp).slice(0, 10))).size).toBe(2);
   expect(script.some((r) => String(r.full_log).includes("deploy.corp.example"))).toBe(true);
   expect(company.users.find((u) => u.account === admin)!.role).toBe("admin");
+});
+
+test("it-admin, travel-ssh and backup-job: an approved change request covers each of their queue-level rows on its host (slice 18)", () => {
+  const want: Record<string, { type: string; by: string; hosts: number }> = {
+    "it-admin": { type: "normal", by: entity("it-admin", "admin"), hosts: 5 },
+    "travel-ssh": { type: "standard", by: entity("travel-ssh", "traveller"), hosts: 1 },
+    "backup-job": { type: "standard", by: company.hosts.find((h) => h.name === entity("backup-job", "server"))!.owner, hosts: 1 },
+  };
+  for (const [id, w] of Object.entries(want)) {
+    const p = one(id);
+    const changes = p.rows.get("itsm_change_request") ?? [];
+    expect({ id, types: [...new Set(changes.map((c) => c.type))], by: [...new Set(changes.map((c) => c.requested_by))], approval: [...new Set(changes.map((c) => c.approval))] })
+      .toEqual({ id, types: [w.type], by: [w.by], approval: ["approved"] });
+    expect(new Set(changes.map((c) => c.cmdb_ci)).size).toBe(w.hosts);
+    const alerts = (p.rows.get("wazuh_events") ?? []).filter((r) => Number(r.rule_level) >= 8);
+    expect({ id, alerts: alerts.length > 0 }).toEqual({ id, alerts: true });
+    for (const a of alerts) {
+      const at = String(a.event_timestamp), host = rowHost(company, a);
+      const covered = changes.some((c) => c.cmdb_ci === host && String(c.start_date) <= at && at < String(c.end_date));
+      expect({ id, at, host, covered }).toEqual({ id, at, host, covered: true });
+    }
+  }
+  // the travelling member of staff's change says so
+  expect(one("travel-ssh").rows.get("itsm_change_request")![0]!.short_description).toBe("Remote administration while travelling");
 });
 
 test("password-spray: the trap saw the address first; many accounts failed over SSH, one succeeded, then ran a command from /tmp", () => {

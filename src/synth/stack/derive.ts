@@ -30,7 +30,8 @@ const CLASSES: Record<string, [number, number]> = {
 };
 /** sshd's success rules: from inside (100400) and from an outside address (100404). */
 const SSH_SUCCESS = new Set(["100400", "100404"]);
-const CUSTOM_FINDINGS = new Set(["100210", "100211", "100212", "100310", "100402"]);
+/** The custom rules whose alerts become OCSF detection findings: the Sysmon, auditd and sshd rules, and the three content rules (ruling K4). */
+const CUSTOM_FINDINGS = new Set(["100210", "100211", "100212", "100213", "100310", "100402", "100404", "100702"]);
 const LOG_PROVIDER = "wazuh";
 const HTTP_ACTIVITY: Record<string, number> = { CONNECT: 1, DELETE: 2, GET: 3, HEAD: 4, OPTIONS: 5, POST: 6, PUT: 7, TRACE: 8 };
 const CONN_ACTIVITY: Record<string, number> = { REJ: 5, S0: 4, RSTO: 3, RSTR: 3 };

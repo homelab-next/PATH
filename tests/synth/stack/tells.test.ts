@@ -61,7 +61,9 @@ test("every stack storyline is placed at TINY, so each is held against the backg
 });
 
 /** The storyline's plain-row tables, written by hand rather than by a renderer. */
-const PLAIN = new Set(["honeypot_events", "ocsf_vulnerability_finding", "safeline_attack_events", "waf_requests"]);
+const PLAIN = new Set(["honeypot_events", "itsm_change_request", "ocsf_vulnerability_finding", "safeline_attack_events", "waf_requests"]);
+/** A change's number is pending in a source's rows until the build's numbering gives it (held in the built lake by triage.test.ts). */
+const RENUMBERED: Readonly<Record<string, string>> = { itsm_change_request: "number" };
 /**
  * A text column whose background values are nearly all distinct and hold no space is an identifier (a uid, a request id, a
  * hash, a time, a URI): its format is fixed by the source, so a storyline's must match. Free text (a description) is not one.
@@ -81,7 +83,7 @@ test("no column's value shape separates a storyline's rows from the background r
       const bg = background.get(name)!;
       if (bg.length === 0) { tells.push(`${id}: ${name} has no background row`); continue; }
       for (const c of t.columns) {
-        if (RENDERED.has(c.name) || c.name === timeOf(t)) continue;
+        if (RENDERED.has(c.name) || c.name === timeOf(t) || RENUMBERED[name] === c.name) continue;
         const b = profile(bg, c.name), s = profile(rows, c.name);
         if (PLAIN.has(name)) {
           if (s.values > 0 && b.values === 0) tells.push(`${id}: ${name}.${c.name} is set where the background is always null`);

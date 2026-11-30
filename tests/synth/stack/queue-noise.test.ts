@@ -243,6 +243,7 @@ test("the projection counts the queue lines: DEFAULT stays at most 1.4 GB", () =
   expect(q.wazuh_alerts).toBe(n("q.tmp_exec") + 9 * n("q.ssh_burst") + n("q.group_add") + n("q.encoded") + n("q.ssh_outside") + n("q.big_upload"));
   expect(q.ocsf_authentication).toBe(9 * n("q.ssh_burst") + n("q.ssh_outside"));
   expect(q.ocsf_network_activity).toBe(2 * n("q.big_upload"));
-  expect(q.ocsf_detection_finding).toBe(n("q.tmp_exec") + n("q.ssh_burst"));
+  // the content rules give detection findings too (ruling K4)
+  expect(q.ocsf_detection_finding).toBe(n("q.tmp_exec") + n("q.ssh_burst") + n("q.encoded") + n("q.ssh_outside") + n("q.big_upload"));
   expect(stackProjectedBytes(DEFAULT)).toBeLessThanOrEqual(1_400_000_000);
 });

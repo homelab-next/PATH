@@ -236,7 +236,10 @@ test("a stack build copies the stack catalogue, places the eleven stack storylin
   expect(st.left_out).toEqual([]);
   const health = files(st.truth).filter((f) => f.startsWith("source-health-")).map((f) => f.slice(0, -5));
   expect(health.length).toBeGreaterThan(0);
-  expect(files(st.truth)).toEqual([...ELEVEN.map((id) => `${id}.json`), "mess.json", ...health.map((h) => `${h}.json`)].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+  // the queue's truths are in truth/triage (slice 18), beside the files v0.6.2 wrote
+  const triage = files(st.truth).filter((f) => f.startsWith("triage/"));
+  expect(triage).toContain("triage/queue.json");
+  expect(files(st.truth).filter((f) => !f.startsWith("triage/"))).toEqual([...ELEVEN.map((id) => `${id}.json`), "mess.json", ...health.map((h) => `${h}.json`)].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
   expect(st.tasks.map((t) => t.storyline)).toEqual([...ELEVEN, ...health]);
   for (const t of st.tasks) expect(t).toEqual(truthOf(st, t.storyline).task);
   const db = new Database(st.lake, { readonly: true });

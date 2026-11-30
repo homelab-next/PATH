@@ -56,5 +56,7 @@ export type { Layout, SynthParams } from "./synth/params";
 export { readGroundTruth, LIKELIHOOD_TERMS } from "./synth/truth";
 export type { GroundTruth, PublicTask } from "./synth/truth";
 export { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./synth/paths";
+export { GROUP_HOURS, groupQueue, ITEM_ALERTS_MAX, itemTask, QUEUE_ITEMS_MAX, QUEUE_LEVEL, queueEntity } from "./synth/stack/queue";
+export type { QueueAlert, QueueEntity, QueueItem } from "./synth/stack/queue";
 
 export * from "./types";

@@ -13,6 +13,7 @@ import { dayStart } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row } from "../tables";
 import { renderKind, type Fields, type KindContext } from "./kinds";
+import { QUEUE_LEVEL } from "./queue";
 import { baseArchive, FALSE_ALERTS, FALSE_POSITIVES, worldOf } from "./noise";
 import { isWindowsHost, serverRole, type StackWorld } from "./world";
 
@@ -22,8 +23,6 @@ const MINUTE = 60_000;
 
 /** The least number of background alerts a period every queue-level rule has. */
 export const QUEUE_MIN_PER_RULE = 2;
-/** The queue's threshold: an alert at this level or more is a queue alert (the queue itself is built in queue.ts). */
-const QUEUE_LEVEL = 8;
 
 /** Who a queue line is counted over. */
 export type QueueMembers = "linux_servers" | "windows_servers" | "workstations" | "bak_file_servers" | "once";
@@ -55,6 +54,19 @@ const LEFT_OUT = new WeakSet<Company>();
 export function leaveOutQueue(c: Company): void { LEFT_OUT.add(c); }
 /** Whether the company's lake is built with the queue's background. */
 export const hasQueue = (c: Company): boolean => !LEFT_OUT.has(c);
+
+// ---- the storylines' quiet ------------------------------------------------------------------------------------------------
+
+const QUIET = new WeakMap<Company, (row: Row, day: number) => boolean>();
+/**
+ * The storylines' quiet, as placeStorylines knows it: whether it takes an archive row of a day out of the lake. The top-up counts
+ * only the background alerts the quiet leaves (ruling K5) and writes none it would take out, so it must be told before it counts.
+ */
+export function quietQueue(c: Company, drops: (row: Row, day: number) => boolean): void {
+  if (TOPUPS.has(c)) throw new Error("the queue's top-up was counted before the storylines' quiet was known");
+  QUIET.set(c, drops);
+}
+const quieted = (c: Company, row: Row, day: number): boolean => QUIET.get(c)?.(row, day) ?? false;
 
 // ---- members and quotas ---------------------------------------------------------------------------------------------------
 
@@ -190,17 +202,16 @@ function gapDays(c: Company): { lo: number; hi: number } {
 /** The sites whose sensor's rows reach the lake: every site but the last, whose sensor never connected. */
 const sensedSites = (c: Company): Set<string> => new Set(c.sites.slice(0, -1).map((s) => s.id));
 
-/** Whether a background archive row is a queue alert of a top-up rule that the mess cannot drop. */
-function counts(c: Company, row: Row): string | null {
+/** Whether a background archive row of a day is a queue alert of a top-up rule that neither the mess nor the storylines' quiet drops. */
+function counts(c: Company, row: Row, day: number): string | null {
   const rule = String(row.rule_id);
   if (!TOPUP_RULES.includes(rule) || Number(row.rule_level) < QUEUE_LEVEL) return null;
+  if (quieted(c, row, day)) return null;
   if (rule !== "100610") return rule;
   const w = worldOf(c);
   const sensor = w.sensors.find((s) => s.name === row.agent_name);
   if (sensor === undefined || !sensedSites(c).has(sensor.site)) return null;
-  const t = Date.parse(String(row.event_timestamp));
-  const day = Math.floor((t - dayStart(c.params, 0)) / DAY);
-  const hour = (t - dayStart(c.params, day)) / HOUR;
+  const hour = (Date.parse(String(row.event_timestamp)) - dayStart(c.params, day)) / HOUR;
   const { lo, hi } = gapDays(c);
   return day >= lo && day <= hi && hour >= 7 && hour < 19 ? null : rule;
 }
@@ -216,7 +227,7 @@ export function topUp(c: Company): Record<string, TopUp> {
   if (t !== undefined) return t;
   const seen: Record<string, number> = Object.fromEntries(TOPUP_RULES.map((r) => [r, 0]));
   for (let d = 0; d < c.params.days && TOPUP_RULES.some((r) => seen[r]! < QUEUE_MIN_PER_RULE); d++) {
-    for (const row of baseArchive(c, d)) { const r = counts(c, row); if (r !== null) seen[r]!++; }
+    for (const row of baseArchive(c, d)) { const r = counts(c, row, d); if (r !== null) seen[r]!++; }
   }
   t = Object.fromEntries(TOPUP_RULES.map((r) => [r, { background: seen[r]!, added: Math.max(0, QUEUE_MIN_PER_RULE - seen[r]!) }]));
   TOPUPS.set(c, t);
@@ -236,13 +247,25 @@ function topUpDays(c: Company, rule: string): number[] {
 
 function topUpRows(c: Company, rule: string, day: number, events: number): Row[] {
   if (events === 0) return [];
-  const w = worldOf(c);
   const r = dayStream(c, topUpLine(rule), day);
-  const ctx: KindContext = { world: w, company: c, rng: r };
+  const ctx: KindContext = { world: worldOf(c), company: c, rng: r };
   const base = dayStart(c.params, day);
   const out: Row[] = [];
   for (let i = 0; i < events; i++) {
-    if (rule === "100610") {
+    // a row the storylines' quiet would take out is drawn again (a few times at most), so the top-up's rows reach the lake
+    const before = out.length;
+    for (let tries = 0; tries < 8 && (tries === 0 || quieted(c, out[out.length - 1]!, day)); tries++) {
+      out.length = before;
+      topUpRow(c, rule, r, ctx, base, out);
+    }
+  }
+  return out;
+}
+
+/** One top-up row of a rule, drawn from `r`, pushed to `out`. */
+function topUpRow(c: Company, rule: string, r: Rng, ctx: KindContext, base: number, out: Row[]): void {
+  const w = ctx.world;
+  if (rule === "100610") {
       // a Suricata false alert of severity 2 (level 9), as the net.alert line writes one, from a host whose sensor is connected
       const sensed = sensedSites(c);
       const net = w.hosts.filter((h) => sensed.has(h.site));
@@ -259,9 +282,7 @@ function topUpRows(c: Company, rule: string, day: number, events: number): Row[]
       const ws = h.role === "workstation";
       out.push(...renderKind("sysmon.process_create", ws ? workHours(r, base) : anyTime(r, base), h.name,
         { image: b.image, command_line: b.command_line, parent_image: b.parent_image, rule: Number(rule), ...(ws ? { user: h.owner } : {}) }, ctx));
-    }
   }
-  return out;
 }
 
 /**
