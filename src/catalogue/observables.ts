@@ -2,7 +2,14 @@
 import type { Json } from "../base/canonical";
 
 /** An observable type. `recognise: false` (present only when stated) keeps a value from ever being recognised as one: it still matches. */
-export interface ObservableType { id: string; title: string; pattern: string; recognise?: false }
+export interface ObservableType {
+  id: string; title: string; pattern: string; recognise?: false;
+  /** How a value of the type is written canonically, in a line; present only when stated. */
+  normalise?: string;
+  /** STIX 2.1 object names the type maps to (`[]`: none fits); present only when stated. */
+  stix?: string[];
+  tags?: string[];
+}
 
 /** Longest string tested against a type; anything longer matches no type. */
 export const MAX_VALUE_LENGTH = 512;

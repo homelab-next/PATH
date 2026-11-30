@@ -7,6 +7,8 @@ import { escapeRe } from "../guard/sqlguard";
 import type { Schema } from "../base/schema";
 import { EMPTY_MEANS, MARKINGS, WHERES } from "../types";
 import type { Marking, Where } from "../types";
+import { GRADES } from "../plan/explorer-types";
+import type { Grade } from "../plan/explorer-types";
 import { hasNestedQuantifier } from "./observables";
 import type { ObservableType } from "./observables";
 import { INVENTORY_SCHEMA } from "./inventories";
@@ -39,7 +41,11 @@ export interface ExtractRule { id: string; type: string; pattern: string }
  * A column or endpoint field: its name, the observable type it holds (if it says), and what it means (empty if unsaid). `reveals`
  * (what else its text gives away) and `extract` (rules that pull typed values out of it) are present only when the manifest states them.
  */
-export interface FieldManifest { name: string; type: string | null; meaning: string; reveals?: string; extract?: ExtractRule[] }
+export interface FieldManifest {
+  name: string; type: string | null; meaning: string; reveals?: string; extract?: ExtractRule[];
+  /** The source's own name for what the field holds (a Synapse form such as `inet:ipv4`, a vocabulary word such as `IP`); present only when stated. */
+  native?: string;
+}
 /** What a pivot's result column means, what it reveals, and the rules that extract typed values from it; empty when unsaid. */
 export interface ColumnNotes { means: string; reveals: string; extract: ExtractRule[] }
 
@@ -129,6 +135,8 @@ export interface PivotManifest {
    * nothing and is never offered as a route. The registry checks its shape when it loads.
    */
   profile?: true;
+  /** The evidence grade the manifest declares, when it does (explorer v2); `gradeOf` derives one otherwise. */
+  evidence?: Grade;
   /**
    * Notes on the pivot's result columns, by name: its own `columns`, and what it inherits from the source column it selects by the same
    * name (the registry fills that in). Absent when no column has any.
@@ -149,7 +157,7 @@ const extract: Schema = {
     properties: { id: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$" }, type: name, pattern: { type: "string", minLength: 1, maxLength: MAX_EXTRACT_PATTERN } },
   },
 };
-const fieldObject: Schema = { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr, meaning: line200, reveals, extract } };
+const fieldObject: Schema = { type: "object", additionalProperties: false, required: ["name"], properties: { name, type: nullableStr, meaning: line200, native: line200, reveals, extract } };
 
 export const SOURCE_SCHEMA: Schema = {
   type: "object",
@@ -218,6 +226,15 @@ export const SOURCE_SCHEMA: Schema = {
   },
 };
 
+/** The STIX 2.1 cyber-observable and domain object names a type may map to (ruling R17); a custom name is `x-` and lower-case words. */
+export const STIX_NAMES: readonly string[] = [
+  "artifact", "autonomous-system", "directory", "domain-name", "email-addr", "email-message", "file", "ipv4-addr", "ipv6-addr", "mac-addr", "mutex",
+  "network-traffic", "process", "software", "url", "user-account", "windows-registry-key", "x509-certificate",
+  "attack-pattern", "campaign", "course-of-action", "grouping", "identity", "indicator", "infrastructure", "intrusion-set", "location", "malware",
+  "malware-analysis", "note", "observed-data", "opinion", "report", "threat-actor", "tool", "vulnerability",
+];
+const STIX_CUSTOM = /^x-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 export const TYPES_SCHEMA: Schema = {
   type: "object",
   additionalProperties: false,
@@ -226,7 +243,14 @@ export const TYPES_SCHEMA: Schema = {
     kind: { const: "types" },
     types: {
       type: "array",
-      items: { type: "object", additionalProperties: false, required: ["id", "pattern"], properties: { id: name, title: name, pattern: str, recognise: { type: "boolean" } } },
+      items: { type: "object", additionalProperties: false, required: ["id", "pattern"],
+        properties: {
+          id: name, title: name, pattern: str, recognise: { type: "boolean" },
+          normalise: { type: "string", maxLength: 200 },
+          stix: { type: "array", maxItems: 4, items: str },
+          tags: { type: "array", maxItems: 8, items: { type: "string", pattern: "^[a-z0-9][a-z0-9:+ -]{0,39}$" } },
+        },
+      },
     },
   },
 };
@@ -246,6 +270,7 @@ export const PIVOTS_SCHEMA: Schema = {
           needs_window: { type: "boolean" },
           profile: { const: true },
           weight: { type: ["number", "null"], minimum: 0 },
+          evidence: { type: "string", enum: [...GRADES] },
           empty_means: { type: "string", enum: [...EMPTY_MEANS] },
           yields: { type: "object", additionalProperties: str },
           inventory: name,
@@ -333,6 +358,7 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
   };
   const field = (c: any, of: string): FieldManifest => {
     const f: FieldManifest = { name: c.name, type: c.type ?? null, meaning: clean(c.meaning ?? "", `meaning of ${of} "${c.name}"`) };
+    if (c.native !== undefined) f.native = clean(c.native, `native of ${of} "${c.name}"`);
     if (c.reveals !== undefined) f.reveals = clean(c.reveals, `reveals of ${of} "${c.name}"`);
     if (c.extract !== undefined) f.extract = toRules(`${who}: ${of} "${c.name}"`, c.extract);
     return f;
@@ -385,6 +411,17 @@ export function pivotWeight(pivot: Pick<PivotManifest, "weight">, source: Pick<S
 export function toType(item: Record<string, Json>): ObservableType {
   const t: ObservableType = { id: item.id as string, title: (item.title as string | undefined) ?? (item.id as string), pattern: item.pattern as string };
   if (item.recognise === false) t.recognise = false;
+  if (item.normalise !== undefined) {
+    if (CONTROL.test(item.normalise as string)) throw new ManifestError(`type "${t.id}": normalise holds a control character`);
+    t.normalise = item.normalise as string;
+  }
+  if (item.stix !== undefined) {
+    for (const x of item.stix as string[]) {
+      if (!STIX_NAMES.includes(x) && !STIX_CUSTOM.test(x)) throw new ManifestError(`type "${t.id}": stix "${x}" is not a STIX 2.1 object type or an x- custom type`);
+    }
+    t.stix = [...(item.stix as string[])];
+  }
+  if (item.tags !== undefined) t.tags = [...(item.tags as string[])];
   return t;
 }
 
@@ -399,6 +436,7 @@ export function toPivot(item: Record<string, Json>, hash: string): PivotManifest
     answers: pivotAnswers(i.id, i.answers),
     needs_window: i.needs_window ?? false, weight: i.weight ?? null, empty_means: i.empty_means ?? "not-seen", yields: i.yields ?? {},
     inventory: i.inventory ?? null, times: toTimes(i.id, i.times),
+    ...(i.evidence === undefined ? {} : { evidence: i.evidence as Grade }),
     ...(i.profile === true ? { profile: true as const } : {}),
     ...(i.columns === undefined || Object.keys(i.columns).length === 0 ? {} : { columns: ownNotes(i.id, i.columns) }),
   };
@@ -430,7 +468,7 @@ function fieldsRead(source: SourceManifest, pivot: Pick<PivotManifest, "query">)
  * nothing else is renamed to it (`address as message` gives a column called message that is not the source's message). A heuristic
  * over text, not a parser. An http endpoint's fields always are.
  */
-function selectsByName(source: SourceManifest, query: string, column: string): boolean {
+export function selectsByName(source: SourceManifest, query: string, column: string): boolean {
   if (source.connector === "http") return true;
   const list = /^\s*select\s+([\s\S]*?)\s+from\s/i.exec(query)?.[1] ?? query;
   const esc = escapeRe(column);
