@@ -118,3 +118,12 @@ test("no run, follow, render or take; a hostile title is text", () => {
   expect((d.root.textContent ?? "").replace(d.q("p.plan-summary").textContent!, "")).not.toMatch(/\b(run|follow|render|take)\b/i);
   expect(d.all("[data-action]").map((e) => e.getAttribute("data-action")!).filter((a) => /run|follow|render|take/.test(a))).toEqual([]);
 });
+
+test("the final plan updates on each add: tree, summary and the JSON once copied", () => {
+  const store = mount(false);
+  expect(d.all("ul.plan-tree li").map((l) => l.textContent)).not.toContain("  → retail_customer [email_to_customer, api-model, cost free]");
+  const route = store.state.found!.routes.find((r) => r.id === "email_to_customer")!;
+  store.update({ draft: addRoute(draftOf(store.state), "type:retail_customer", route.hops.map(draftHopOf)) });
+  expect(d.all("ul.plan-tree li").map((l) => l.textContent)).toContain("  → retail_customer [email_to_customer, api-model, cost free]");
+  expect(d.q("p.plan-summary").textContent).toStartWith("1 goal(s) committed");
+});

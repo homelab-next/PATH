@@ -79,15 +79,12 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
   const boxes = { types: kindBox("types", "types"), columns: kindBox("columns", "columns"), sources: kindBox("sources", "sources") };
   const kindsEl = h("div", { class: "kinds", role: "group", name: "Node kinds" },
     h("label", null, boxes.types, " types"), h("label", null, boxes.columns, " columns"), h("label", null, boxes.sources, " sources"));
-  const pathShows = h("select", { name: "Path shows" }, h("option", { value: "found" }, "found paths"), h("option", { value: "plan" }, "plan hops")) as HTMLSelectElement;
-  pathShows.addEventListener("change", () => { if (pathShows.value === "found" || pathShows.value === "plan") store.update({ pathShows: pathShows.value }); });
-  const pathLabel = h("label", { class: "path-shows" }, "Path shows ", pathShows);
   const zoomBar = h("div", { class: "zoom", role: "group", name: "Zoom" },
     h("button", { type: "button", data: { action: "zoom-in" }, name: "Zoom in", on: { click: () => zoomBy(ZOOM.step) } }, "+"),
     h("button", { type: "button", data: { action: "zoom-out" }, name: "Zoom out", on: { click: () => zoomBy(1 / ZOOM.step) } }, "−"),
     h("button", { type: "button", data: { action: "zoom-reset" }, on: { click: () => setZoom({ x: 0, y: 0, k: 1 }) } }, "reset"));
   const note = h("p", { class: "canvas-note muted" });
-  const bar = h("div", { class: "canvas-bar" }, views, depthLabel, kindsEl, pathLabel, zoomBar);
+  const bar = h("div", { class: "canvas-bar" }, views, depthLabel, kindsEl, zoomBar);
 
   let viewport = s("g", { class: "viewport", translate: [0, 0], scale: 1 });
   const svg = s("svg", { class: "canvas-svg", role: "group", name: "Type graph", viewBox: [0, 0, FORCE.width, FORCE.height] }, viewport);
@@ -137,9 +134,7 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
     clear(views);
     views.append(viewButton("all", "All"), viewButton("layers", "Layers"), viewButton("path", "Path"));
     boxes.types.checked = st.kinds.types; boxes.columns.checked = st.kinds.columns; boxes.sources.checked = st.kinds.sources;
-    pathShows.value = st.pathShows;
     depthLabel.hidden = st.view !== "layers";
-    pathLabel.hidden = st.view !== "path";
     kindsEl.hidden = false;
     clear(viewport as unknown as HTMLElement);
     if (g === null) { note.textContent = st.xgraphError === null ? "Loading the graph." : `The graph could not be loaded: ${st.xgraphError}`; return; }
@@ -155,7 +150,9 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
 
     // the found routes' and the plan's hops, as type edges and column edges
     type HopLike = { from: string; reaches: string[]; in_columns: string[]; out_columns: string[] };
-    const foundHops: HopLike[] = (st.found?.routes ?? []).flatMap((r) => r.hops.map((x) => ({ from: x.from, reaches: x.reaches, in_columns: x.in_columns ?? [], out_columns: x.out_columns ?? [] })));
+    // found routes are not drawn as paths: only the one under the pointer, as a faint neutral hint
+    const hovered = st.hover === null ? undefined : st.found?.routes.find((r) => r.id === st.hover);
+    const foundHops: HopLike[] = (hovered?.hops ?? []).map((x) => ({ from: x.from, reaches: x.reaches, in_columns: x.in_columns ?? [], out_columns: x.out_columns ?? [] }));
     const pl = plan();
     const planHops: HopLike[] = (pl?.hops ?? []).map((x) => ({ from: x.from_type, reaches: x.reaches, in_columns: x.in_columns, out_columns: x.out_columns }));
     const sets = (hops: HopLike[]): { nodes: Set<string>; typeEdges: Set<string>; colEdges: Set<string> } => {
@@ -170,8 +167,8 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
     };
     const onFound = sets(foundHops);
     const onPlan = sets(planHops);
-    const shown = st.view === "path" ? (st.pathShows === "plan" ? onPlan : onFound) : null;
-    if (st.view === "path" && shown!.nodes.size === 0) notes.push(st.pathShows === "plan" ? "No hop is in the plan yet." : "No paths yet: add starts and goals, then Find paths.");
+    const shown = st.view === "path" ? onPlan : null;
+    if (st.view === "path" && onPlan.nodes.size === 0) notes.push("Add a route to the plan to see it here.");
     if (st.view === "layers" && starts.length === 0) notes.push("Layers grow from the starts: add a start.");
     if (st.found !== null && st.stale) notes.push("The paths are stale: Find paths again.");
 
@@ -184,7 +181,6 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
       const c = ["node", ...extra];
       if (startKeys.has(key)) c.push("start");
       if (goalKeys.has(key)) c.push("goal");
-      if (onFound.nodes.has(key)) c.push("on-path");
       if (onPlan.nodes.has(key)) c.push("in-plan");
       if (needle !== "" && text.some((t) => t.toLowerCase().includes(needle))) c.push("found");
       if (sel === key) c.push("selected");
@@ -194,7 +190,7 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
     const visible = (key: string, kind: "type" | "column" | "source"): boolean => {
       if (!st.kinds[`${kind}s` as keyof ViewState["kinds"]]) return false;
       if (st.view === "layers") return key in layers.layer && layers.layer[key]! <= st.depth;
-      if (shown !== null) return kind === "source" ? false : shown.nodes.has(key);
+      if (shown !== null) return kind === "source" ? false : shown.nodes.has(key) || startKeys.has(key) || goalKeys.has(key);
       return true;
     };
 
@@ -253,7 +249,7 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
       const ux = dx / len, uy = dy / len;
       const p1: Pos = [a.at[0] + ux * radius(a), a.at[1] + uy * radius(a)];
       const tip: Pos = [b.at[0] - ux * radius(b), b.at[1] - uy * radius(b)];
-      edgeEls.push(s("path", { class: `edge ${classes}`, points: [p1, tip] }));
+      edgeEls.push(s("path", { class: `edge ${classes}`, data: { edge: `${a.key}>${b.key}` }, points: [p1, tip] }));
       if (arrow) {
         const base: Pos = [tip[0] - ux * 9, tip[1] - uy * 9];
         arrowEls.push(s("path", { class: `arrow ${classes}`, points: [tip, [base[0] - uy * 4.5, base[1] + ux * 4.5], [base[0] + uy * 4.5, base[1] - ux * 4.5], tip] }));
@@ -267,9 +263,9 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
       if (na === undefined || nb === undefined) return;
       const inFound = onFound.typeEdges.has(id) || onFound.colEdges.has(id);
       const inPlan = onPlan.typeEdges.has(id) || onPlan.colEdges.has(id);
-      if (shown !== null && !(st.pathShows === "plan" ? inPlan : inFound)) return;
+      if (shown !== null && !inPlan) return;
       seen.add(id);
-      const cls = [inFound ? "on-path" : "", inPlan ? "in-plan" : ""].filter((x) => x !== "").join(" ");
+      const cls = inPlan ? "in-plan" : inFound ? "hint" : "";
       if (plain || cls !== "") line(na, nb, cls, cls !== "");
     };
     for (const p of g.pivots) {

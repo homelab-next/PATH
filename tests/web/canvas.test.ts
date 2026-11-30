@@ -55,15 +55,22 @@ test("satellites: selecting ip shows 12 and one more-node; clicking the more-nod
   expect(d.q(`g.node[data-key="type:ip"]`).getAttribute("class")).toContain("selected");
 });
 
-test("found routes draw path.edge.on-path with an arrow each; start and goal nodes carry their classes", () => {
+test("found routes are not drawn red: no on-path class anywhere; start and goal nodes still carry their classes", () => {
   mount(true);
-  const edges = d.all("path.edge.on-path");
-  expect(edges.length).toBeGreaterThan(0);
-  expect(d.all("path.arrow.on-path").length).toBe(edges.length);
+  expect(d.all("path.edge.on-path").length).toBe(0);
+  expect(d.all("g.node.on-path").length).toBe(0);
   expect(d.q(`g.node[data-key="type:ip"]`).getAttribute("class")).toContain("start");
   expect(d.q(`g.node[data-key="type:domain"]`).getAttribute("class")).toContain("goal");
-  expect(d.q(`g.node[data-key="type:domain"]`).getAttribute("class")).toContain("on-path");
   expect(d.all("path.edge.in-plan").length).toBe(0);
+});
+
+test("hovering a found route draws a faint neutral hint of it, nothing red, and leaving clears it", () => {
+  const store = mount(true);
+  store.update({ hover: "ip_to_aws_account>aws_account_to_domain" });
+  expect(d.all("path.edge.hint").length).toBe(2);
+  expect(d.all("path.edge.in-plan").length).toBe(0);
+  store.update({ hover: null });
+  expect(d.all("path.edge.hint").length).toBe(0);
 });
 
 test("plan hops draw in-plan edges and mark nodes in-plan", () => {
@@ -90,16 +97,19 @@ test("Layers: depth 1 shows exactly the layer-0 and layer-1 types", () => {
   expect(keys("g.node.type")).toContain("type:domain");
 });
 
-test("Path: found shows only the found routes' nodes, plan only the plan's", () => {
+test("Path: before anything is added only the starts and goals show, with a one-line note; then only the plan", () => {
   const store = mount(true);
   d.click(`button[data-view="path"]`);
-  const onFound = new Set(store.state.found!.routes.flatMap((r) => r.hops.flatMap((h) => [h.from, ...h.reaches])));
-  expect(keys("g.node.type").sort()).toEqual([...onFound].map((t) => `type:${t}`).sort());
+  const ends = [...store.state.refs.starts, ...store.state.refs.goals].map((r) => `type:${(r as { type: string }).type}`);
+  expect(keys("g.node.type").sort()).toEqual([...new Set(ends)].sort());
+  expect(d.q("p.canvas-note").textContent).toContain("Add a route to the plan to see it here");
+  expect(d.all("path.edge.in-plan").length).toBe(0);
   const route = store.state.found!.routes.find((r) => r.id === "email_to_customer")!;
   store.update({ draft: addRoute(draftOf(store.state), "type:retail_customer", route.hops.map(draftHopOf)) });
-  d.fill(`select[aria-label="Path shows"]`, "plan");
-  expect(store.state.pathShows).toBe("plan");
-  expect(keys("g.node.type").sort()).toEqual(["type:email", "type:retail_customer"]);
+  expect(keys("g.node.type").sort()).toEqual([...new Set([...ends, "type:email", "type:retail_customer"])].sort());
+  expect(d.all("path.edge").length).toBe(1);
+  expect(d.all("path.edge.in-plan").length).toBe(1);
+  expect(d.q("p.canvas-note").textContent).not.toContain("Add a route");
 });
 
 test("the kind toggles hide columns and sources, and show sources when on", () => {
@@ -191,8 +201,10 @@ test("Field view: column nodes, with edges from in columns to out columns for fo
   expect(d.all("g.node.column").length).toBeLessThanOrEqual(200);
   expect(d.all("g.node.satellite").length).toBe(0);
   expect(keys("g.node.column")).toContain("column:cloud.ec2_ips.account_id");
-  expect(d.all("path.edge.on-path").length).toBeGreaterThan(0);
-  expect(d.q(`g.node[data-key="column:cloud.ec2_ips.public_ip"]`).getAttribute("class")).toContain("on-path");
+  const route = store.state.found!.routes.find((r) => r.id === "ip_to_aws_account>aws_account_to_domain")!;
+  store.update({ draft: addRoute(draftOf(store.state), "type:domain", route.hops.map(draftHopOf)) });
+  expect(d.all("path.edge.in-plan").length).toBeGreaterThan(0);
+  expect(d.q(`g.node[data-key="column:cloud.ec2_ips.public_ip"]`).getAttribute("class")).toContain("in-plan");
 });
 
 test("keyboard: nodes are focusable, arrows move between them and Enter selects", () => {

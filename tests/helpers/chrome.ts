@@ -37,6 +37,8 @@ export interface Tab {
   waitFor(expression: string, ms?: number): Promise<void>;
   /** Real mouse events at the element's centre. */
   click(selector: string): Promise<void>;
+  /** Real mouse events at fixed viewport coordinates, with no scrolling first. */
+  clickAt(x: number, y: number): Promise<void>;
   /** Mouse down, three moves, up. `at` is where on the target the pointer lands. */
   drag(from: string, to: string, at?: "upper" | "lower" | "centre"): Promise<void>;
   /** Real key events. */
@@ -183,6 +185,11 @@ export async function launch(path: string): Promise<Browser> {
       evaluate, waitFor,
       async click(selector) {
         const { x, y } = await centre(selector);
+        await mouse("mouseMoved", x, y);
+        await mouse("mousePressed", x, y, { buttons: 1, clickCount: 1 });
+        await mouse("mouseReleased", x, y, { buttons: 0, clickCount: 1 });
+      },
+      async clickAt(x, y) {
         await mouse("mouseMoved", x, y);
         await mouse("mousePressed", x, y, { buttons: 1, clickCount: 1 });
         await mouse("mouseReleased", x, y, { buttons: 0, clickCount: 1 });

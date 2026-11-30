@@ -53,13 +53,14 @@ async function theRun(path: string): Promise<void> {
   await tab.waitFor(`document.querySelector("p.path-summary").textContent === "start(s): ip · goal(s): domain"`);
   await tab.click(`button[data-action="find"]`);
   await tab.waitFor(`document.querySelector('div.goal-paths[data-goal="type:domain"] li.path') !== null`);
-  await tab.waitFor(`document.querySelectorAll("path.edge.on-path").length >= 2`);
+  expect(await tab.evaluate<number>(`document.querySelectorAll("path.edge.on-path, path.edge.in-plan").length`)).toBe(0);
   clean();
 
   // 4. add the route to the plan: the tree, the summary and the planned edges
   await tab.click(`div.goal-paths[data-goal="type:domain"] li.path button[data-action="add-route"]`);
   await tab.waitFor(`document.querySelector("p.plan-summary").textContent.startsWith("1 goal(s) committed")`);
   await tab.waitFor(`document.querySelectorAll("path.edge.in-plan").length === 2`);
+  expect(await tab.evaluate<number>(`document.querySelectorAll('div.goal-paths[data-goal="type:domain"]').length`)).toBe(0);
   expect(await tab.evaluate<string[]>(`[...document.querySelectorAll("ul.plan-tree li")].map((l) => l.textContent)`)).toEqual([
     "ip (have)", "  → aws_account [ip_to_aws_account, api-model, cost M] ⚠ gate", "    → domain [aws_account_to_domain, tool-name, cost free]",
   ]);

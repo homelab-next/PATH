@@ -63,6 +63,8 @@ export interface State {
   kinds: ViewState["kinds"];
   pathShows: ViewState["pathShows"];
   field: boolean;
+  /** The found route under the pointer (or focus) in the paths list: drawn as a faint hint on the graph, never as the plan. */
+  hover: string | null;
   /** Find a node: the text. */
   find: string;
   /** The selected node. */
@@ -81,7 +83,7 @@ export class Store {
     tab: "types", values: emptyValues([]), selected: null, needToken: false,
     xgraph: null, xgraphError: null, refs: { starts: [], goals: [] }, filters: { max_cost: "XL", min_evidence: "weak" },
     found: null, foundError: null, stale: false, draft: { starts: [], goals: [], picks: [] }, planNote: null,
-    view: DEFAULT_VIEW.view, prevView: DEFAULT_VIEW.view, depth: DEFAULT_VIEW.depth, kinds: { ...DEFAULT_VIEW.kinds }, pathShows: DEFAULT_VIEW.pathShows, field: DEFAULT_VIEW.field,
+    view: DEFAULT_VIEW.view, prevView: DEFAULT_VIEW.view, depth: DEFAULT_VIEW.depth, kinds: { ...DEFAULT_VIEW.kinds }, pathShows: DEFAULT_VIEW.pathShows, field: DEFAULT_VIEW.field, hover: null,
     find: "", node: null, expanded: [], pivotField: null, situation: "", suggestNote: null,
   };
   private readonly listeners = new Set<() => void>();

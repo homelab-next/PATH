@@ -120,9 +120,8 @@ async function theRun(path: string): Promise<void> {
   expect(await typeKeys()).toEqual(["email", "file_hash", "ip", "actor", "aws_account", "retail_customer", "url"].map((t) => `type:${t}`).sort());
   await tab.click(`button.view[data-view="path"]`);
   await tab.waitFor(`document.querySelector('button.view[data-view="path"]').getAttribute("aria-pressed") === "true"`);
-  await choose(`select[aria-label="Path shows"]`, "plan");
-  await tab.waitFor(`document.querySelectorAll("g.node.type").length === 7`);
-  expect(await typeKeys()).toEqual(["ip", "email", "aws_account", "domain", "actor", "url", "retail_customer"].map((t) => `type:${t}`).sort());
+  await tab.waitFor(`document.querySelectorAll("g.node.type").length === 8`);
+  expect(await typeKeys()).toEqual(["ip", "email", "file_hash", "aws_account", "domain", "actor", "url", "retail_customer"].map((t) => `type:${t}`).sort());
   await tab.click(`button.view[data-view="all"]`);
   await tab.waitFor(`document.querySelector('button.view[data-view="all"]').getAttribute("aria-pressed") === "true"`);
   expect(await typeKeys()).toEqual(all);
@@ -138,9 +137,10 @@ async function theRun(path: string): Promise<void> {
   // 8. weakest link api-model, then Find paths: actor now goes by the sandbox; Update plan drops what no longer passes
   await choose(`select[aria-label="Weakest link allowed"]`, "api-model");
   await tab.click(`button[data-action="find"]`);
-  await tab.waitFor(`document.querySelector('div.goal-paths[data-goal="type:actor"] li.path .path-id')?.textContent === "file_hash_to_actor"`);
+  await tab.waitFor(`document.querySelector("section.paths") !== null && !document.querySelector("section.paths.stale")`);
   await tab.click(`button[data-action="update"]`);
   await tab.waitFor(`document.querySelector("p.plan-note").textContent.includes("dropped")`);
+  await tab.waitFor(`document.querySelector('div.goal-paths[data-goal="type:actor"] li.path .path-id')?.textContent === "file_hash_to_actor"`);
   expect(await texts("p.plan-note")).toEqual(["3 pick(s) dropped: aws_account_to_domain, email_to_actor"]);
 
   // 9. reload: the view is the last one chosen; the plan is empty

@@ -43,12 +43,13 @@ test("each hop shows from to reaches, the real fields, the grade, cost with weig
   expect(text).toContain("cost free");
 });
 
-test("add to plan appends a route pick for that goal, once; add hop appends a waypoint", () => {
+test("add to plan appends a route pick for that goal, once; the hop button appends a waypoint", () => {
   const { store } = mount();
   const li = d.q(`div.goal-paths[data-goal="type:domain"] li.path`);
   d.click(li.querySelector(`button[data-action="add-route"]`)!);
   expect(store.state.draft.picks.map((x) => [x.goal, x.hops.map((h) => h.pivot)])).toEqual([["type:domain", ["ip_to_aws_account", "aws_account_to_domain"]]]);
   expect(store.state.draft.picks[0]!.hops[0]!.out_columns).toEqual(["cloud.ec2_ips.account_id"]);
+  d.click(d.q(`button[data-action="show-in-plan"]`));
   d.click(d.q(`div.goal-paths[data-goal="type:domain"] li.path button[data-action="add-route"]`));
   expect(store.state.draft.picks.length).toBe(1);
   d.click(d.q(`div.goal-paths[data-goal="type:aws_account"] li.path button[data-action="add-hop"]`));
@@ -96,4 +97,62 @@ test("hostile text from the catalogue is text; no run, follow, render or take", 
   store.update({ found: { ...f, routes: f.routes.map((r) => ({ ...r, hops: r.hops.map((h) => ({ ...h, title: "<img src=x onerror=alert(1)>" })) })) } });
   expect(d.root.querySelector("img")).toBeNull();
   expect(d.text()).not.toMatch(/\b(run|follow|render|take)\b/i);
+});
+
+const buttons = (sel: string): string[] => d.all(sel).map((b) => b.textContent!);
+
+test("every per-route and per-hop button reads Add to plan, and its aria-label says what is added", () => {
+  mount();
+  const rb = buttons(`button[data-action="add-route"]`), hb = buttons(`button[data-action="add-hop"]`);
+  expect(rb.length).toBeGreaterThan(0);
+  expect(hb.length).toBeGreaterThan(0);
+  for (const t of [...rb, ...hb]) expect(t).toBe("Add to plan");
+  const hop = d.q(`div.goal-paths[data-goal="type:domain"] li.path li.hop button[data-action="add-hop"]`);
+  expect(hop.getAttribute("aria-label")).toBe("Add ip_to_aws_account to plan");
+  expect(d.q(`div.goal-paths[data-goal="type:domain"] li.path button[data-action="add-route"]`).getAttribute("aria-label")).toBe("Add ip_to_aws_account>aws_account_to_domain to plan");
+});
+
+test("adding a route hides that goal's section; removing the pick brings it back; a toggle at the end reveals hidden ones", () => {
+  const { store } = mount();
+  const goals = (): (string | null)[] => d.all("div.goal-paths").map((g) => g.getAttribute("data-goal"));
+  d.click(d.q(`div.goal-paths[data-goal="type:domain"] li.path button[data-action="add-route"]`));
+  expect(goals()).not.toContain("type:domain");
+  expect(goals().length).toBe(4);
+  const toggle = d.q(`button[data-action="show-in-plan"]`);
+  expect(toggle.textContent).toBe("1 in plan · show");
+  d.click(toggle);
+  expect(goals()).toContain("type:domain");
+  d.click(d.q(`button[data-action="show-in-plan"]`));
+  expect(goals()).not.toContain("type:domain");
+  store.update({ draft: { ...store.state.draft, picks: [] } });
+  expect(goals()).toContain("type:domain");
+  expect(d.all(`button[data-action="show-in-plan"]`).length).toBe(0);
+});
+
+test("rapid fire: the top add of the top section, five times, adds a leg for every goal in turn", () => {
+  const { store } = mount();
+  for (let i = 0; i < 5; i++) d.click(d.q(`div.goal-paths li.path button[data-action="add-route"]`));
+  expect(store.state.draft.picks.map((x) => x.goal).sort()).toEqual(["type:actor", "type:aws_account", "type:domain", "type:retail_customer", "type:url"]);
+  expect(d.all("div.goal-paths").length).toBe(0);
+});
+
+test("a per-hop add hides that hop's row only; the goal's section hides once the plan reaches it", () => {
+  mount();
+  const sec = `div.goal-paths[data-goal="type:domain"]`;
+  expect(d.all(`${sec} li.hop`).length).toBe(2);
+  d.click(d.q(`${sec} li.hop[data-pivot="ip_to_aws_account"] button[data-action="add-hop"]`));
+  expect(d.all(`${sec} li.hop[data-pivot="ip_to_aws_account"]`).length).toBe(0);
+  expect(d.all(`${sec} li.hop[data-pivot="aws_account_to_domain"]`).length).toBe(1);
+  d.click(d.q(`${sec} li.hop[data-pivot="aws_account_to_domain"] button[data-action="add-hop"]`));
+  expect(d.all(sec).length).toBe(0);
+});
+
+test("hovering a route sets the hover hint and leaving clears it, without redrawing the list", () => {
+  const { store } = mount();
+  const li = d.q(`div.goal-paths[data-goal="type:domain"] li.path`);
+  li.dispatchEvent(new d.win.Event("mouseover", { bubbles: true }) as unknown as Event);
+  expect(store.state.hover).toBe("ip_to_aws_account>aws_account_to_domain");
+  expect(d.q(`div.goal-paths[data-goal="type:domain"] li.path`)).toBe(li);
+  li.dispatchEvent(new d.win.Event("mouseout", { bubbles: true }) as unknown as Event);
+  expect(store.state.hover).toBeNull();
 });
