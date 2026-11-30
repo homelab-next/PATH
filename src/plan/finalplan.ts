@@ -89,18 +89,34 @@ export function assemblePlan(d: PlanDraft): FinalPlan {
     roots.forEach((r) => { r.sort((a, b) => byCode(a.hop.pivot, b.hop.pivot)); r.forEach(walk); });
   };
   visit();
-  const routeOrder = [...order]; // the route picks' tree in canonical preorder: where a waypoint hangs
-  d.picks.forEach((pick, i) => {
-    if (pick.goal !== null || pick.hops.length === 0) return;
-    const h = pick.hops[0]!;
-    const under = routeOrder.find((n) => n.hop.reaches.includes(h.from));
-    if (under !== undefined) childOf(under.children, h, under, under.start);
-    else {
-      const s = firstStart(h.from);
-      if (s < 0) refuse(i, h);
-      childOf(roots[s]!, h, null, s);
+  // waypoints: placed in rounds until nothing more attaches, so a chain (ip>host, then host>user) holds in any click order
+  let pending = d.picks.map((pick, i) => ({ pick, i })).filter(({ pick }) => pick.goal === null && pick.hops.length > 0);
+  while (pending.length > 0) {
+    const snapshot = [...order];
+    const left: typeof pending = [];
+    let placed = false;
+    for (const w of pending) {
+      const h = w.pick.hops[0]!;
+      const under = snapshot.find((n) => n.hop.reaches.includes(h.from));
+      if (under === undefined) { left.push(w); continue; }
+      childOf(under.children, h, under, under.start);
+      placed = true;
     }
-  });
+    if (!placed) {
+      // nothing hangs under a node: the first start of the from-type takes it; what no start can take is refused
+      const still: typeof pending = [];
+      for (const w of left) {
+        const h = w.pick.hops[0]!;
+        const s = firstStart(h.from);
+        if (s < 0) { still.push(w); continue; }
+        childOf(roots[s]!, h, null, s);
+        placed = true;
+      }
+      if (!placed) refuse(left[0]!.i, left[0]!.pick.hops[0]!);
+      pending = still;
+    } else pending = left;
+    visit();
+  }
   visit();
   order.forEach((n, i) => { n.id = `h${i + 1}`; });
 

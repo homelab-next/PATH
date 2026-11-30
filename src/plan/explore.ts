@@ -430,8 +430,16 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
     const byHops = a.length - b.length, byWeight = weightOf(a) - weightOf(b);
     return (sort === "hops" ? byHops || byWeight : byWeight || byHops) || byCode(idOf(a), idOf(b));
   };
+  // a column start is honoured: a first hop from a type started only by columns must read one of those exact columns
+  const typeStarted = new Set<string>();
+  input.starts.forEach((s) => { if (s.column === undefined && s.type !== undefined) typeStarted.add(s.type); });
+  const honours = (r: Edge[]): boolean => {
+    const first = registry.pivot(r[0]?.id ?? "");
+    const cols = first === null ? undefined : startColumns.get(first.from);
+    return cols === undefined || typeStarted.has(first!.from) || colsFor(first!).in.some((c) => cols.has(c));
+  };
   const kept = new Map<string, Edge[][]>();
-  for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].sort(compare).slice(0, limits.max_routes));
+  for (const g of searchable) kept.set(goalKey(g), [...(main.found.get(goalKey(g))?.values() ?? [])].filter(honours).sort(compare).slice(0, limits.max_routes));
 
   // reasons 4 and 5: the goals with no route, searched again with unconfirmed sources allowed, then with no weight limit
   const missing = searchable.filter((g) => kept.get(goalKey(g))!.length === 0);

@@ -40,21 +40,22 @@ test("the filters have the exact options and defaults; a change updates the filt
   expect(store.state.stale).toBe(true);
 });
 
-test("starts: + add start adds a row whose select has a Types group and a Columns (source.table.column) group; x removes it", () => {
+test("starts: + add start adds a row whose select has a Types group then one group per category of source.table.column fields; x removes it", () => {
   const { store } = mount();
   d.click(`button[data-action="add-start"]`);
   expect(d.all("div.ref-row").length).toBe(1);
-  const groups = [...d.q("div.ref-row select").querySelectorAll("optgroup")].map((g) => g.getAttribute("label"));
-  expect(groups).toEqual(["Types", "Columns (source.table.column)"]);
+  const gs = [...d.q("div.ref-row select").querySelectorAll("optgroup")];
+  expect(gs[0]!.getAttribute("label")).toBe("Types");
   const row = d.q("div.ref-row select") as HTMLSelectElement;
-  expect([...row.querySelectorAll("optgroup")[0]!.querySelectorAll("option")].map((o) => o.textContent)).toEqual(p.graph.types.map((t) => t.id));
-  const cols = [...row.querySelectorAll("optgroup")[1]!.querySelectorAll("option")].map((o) => o.textContent!);
-  expect(cols.length).toBe(p.graph.columns.length);
-  expect(cols).toContain("netlog.zone_01.dst_endpoint.ip");
-  // the 29 columns of ip are together: the real fields are grouped under their category
-  const ipAt = cols.map((c, i) => (p.graph.columns.find((x) => x.key === c)?.type === "ip" ? i : -1)).filter((i) => i >= 0);
-  expect(ipAt.length).toBe(29);
-  expect(ipAt[28]! - ipAt[0]!).toBe(28);
+  expect([...gs[0]!.querySelectorAll("option")].map((o) => o.textContent)).toEqual(p.graph.types.map((t) => t.id));
+  // one group per category, labelled by it, holding that category's real source.table.column fields
+  const ipGroup = gs.find((g) => g.getAttribute("label") === "ip")!;
+  const ipCols = [...ipGroup.querySelectorAll("option")].map((o) => o.textContent!);
+  expect(ipCols.length).toBe(29);
+  expect(ipCols).toContain("netlog.zone_01.dst_endpoint.ip");
+  for (const c of ipCols) expect(p.graph.columns.find((x) => x.key === c)?.type).toBe("ip");
+  const all = gs.slice(1).flatMap((g) => [...g.querySelectorAll("option")]);
+  expect(all.length).toBe(p.graph.columns.length);
   d.fill(row, "type:ip");
   expect(store.state.refs.starts).toEqual([{ kind: "type", type: "ip" }]);
   d.fill(d.q("div.ref-row select"), "column:cloud.ec2_ips.public_ip");
@@ -70,8 +71,11 @@ test("the field search narrows every chooser's options to the fields that match"
   d.click(`button[data-action="add-goal"]`);
   d.fill(d.q(`input[aria-label="Search fields"]`), "ec2_ips");
   const row = d.q("div.ref-row select");
-  expect([...row.querySelectorAll("optgroup")[1]!.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["cloud.ec2_ips.account_id", "cloud.ec2_ips.public_ip"]);
-  expect([...row.querySelectorAll("optgroup")[0]!.querySelectorAll("option")].length).toBe(0);
+  const gs = [...row.querySelectorAll("optgroup")];
+  expect(gs.flatMap((g) => [...g.querySelectorAll("option")].map((o) => o.textContent)).sort()).toEqual(["cloud.ec2_ips.account_id", "cloud.ec2_ips.public_ip"]);
+  expect(gs.find((g) => g.getAttribute("label") === "Types")!.querySelectorAll("option").length).toBe(0);
+  // the search filters every group, and the groups that empty are those with no match
+  expect(gs.every((g) => g.querySelectorAll("option").length > 0 || g.getAttribute("label") === "Types")).toBe(true);
   d.fill(d.q(`input[aria-label="Search fields"]`), "");
   expect(d.q("div.ref-row select").querySelectorAll("option").length).toBeGreaterThan(30);
 });
@@ -201,4 +205,13 @@ test("no run, follow, render or take control or text; the api's run and render a
   expect(d.text()).not.toMatch(/\b(run|follow|render|take)\b/i);
   expect(d.all("[data-action]").map((e) => e.getAttribute("data-action")).filter((a) => /run|follow|render|take/.test(a!))).toEqual([]);
   expect(api.calls.filter((c) => ["run", "render", "follow"].includes(c.name))).toEqual([]);
+});
+
+test("start and goal rows offer the same category groups (the options are built once per catalogue); goals add Inventories", () => {
+  mount();
+  d.click(`button[data-action="add-start"]`);
+  d.click(`button[data-action="add-goal"]`);
+  const labels = (r: string): (string | null)[] => [...d.q(`div.ref-row[data-role="${r}"] select`).querySelectorAll("optgroup")].map((g) => g.getAttribute("label")).filter((l) => l !== "Inventories");
+  expect(labels("goals")).toEqual(labels("starts"));
+  expect(labels("starts")[0]).toBe("Types");
 });

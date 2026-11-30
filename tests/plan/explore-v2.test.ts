@@ -175,3 +175,14 @@ test("determinism: the pivot files loaded in reverse order give the same bytes",
   const b = JSON.stringify(explore(rev, new Observables(rev.types()), SCENE()));
   expect(b).toBe(a);
 });
+
+test("a column start is honoured: a first hop from the host column start reads exactly that column; a type start is unchanged", () => {
+  const goals = [type("account"), col(QUERY)];
+  const byCol = explore(stack, stackObs, { starts: [{ column: AGENT }], goals, window: OPEN, filters: {} });
+  const firsts = byCol.routes.map((r) => r.hops[0]!).filter((h) => h.from === "host");
+  expect(firsts.length).toBeGreaterThan(0);
+  for (const h of firsts) expect(h.in_columns).toContain(AGENT);
+  const byType = explore(stack, stackObs, { starts: [{ type: "host" }], goals, window: OPEN, filters: {} });
+  const typeFirsts = new Set(byType.routes.map((r) => r.hops[0]!.pivot));
+  expect(typeFirsts.size).toBeGreaterThan(new Set(firsts.map((h) => h.pivot)).size);
+});

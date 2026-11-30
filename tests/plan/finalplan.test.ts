@@ -150,3 +150,18 @@ test("docs/plan-json.md holds the example JSON this test generates, byte for byt
   const example = planJson(assemblePlan(five()), "0.8.0");
   expect(doc).toContain("```json\n" + example + "```");
 });
+const DOM_X = hop("domain_to_whois", "domain", ["whois_record"], "dnsdb.whois.domain", ["dnsdb.whois.registrant"]);
+test("waypoints chain: ip>account, account>domain, domain>whois give one plan in any click order", () => {
+  const w = [IP_ACC, ACC_DOM, DOM_X];
+  const orders = [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]];
+  const texts = orders.map((o) => planJson(assemblePlan(o.reduce((d, i) => addWaypoint(d, w[i]!), empty)), "t"));
+  for (const t of texts) expect(t).toBe(texts[0]!);
+  expect(assemblePlan(addWaypoint(addWaypoint(addWaypoint(empty, DOM_X), ACC_DOM), IP_ACC)).hops.map((h) => [h.id, h.pivot, h.parent])).toEqual([["h1", "ip_to_aws_account", null], ["h2", "aws_account_to_domain", "h1"], ["h3", "domain_to_whois", "h2"]]);
+});
+test("a waypoint that can never attach is refused alone; the rest of the plan stays", () => {
+  const rest = addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]);
+  const bad = addWaypoint(addWaypoint(rest, ACTOR_URLS), ACC_CUST);
+  expect(() => assemblePlan(bad)).toThrow(new RangeError("pick 2: actor_to_urls takes an actor, which the plan does not have"));
+  const kept = assemblePlan({ ...bad, picks: bad.picks.filter((_, i) => i !== 1) });
+  expect(kept.hops.map((h) => h.pivot)).toEqual(["ip_to_aws_account", "aws_account_to_customer", "aws_account_to_domain"]);
+});

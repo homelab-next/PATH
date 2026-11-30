@@ -96,20 +96,48 @@ export function makeSetup(h: H, _s: S, store: Store, api: Api): HTMLElement {
   const goalRows = h("div", { class: "ref-rows goals" });
   const summary = h("p", { class: "path-summary" });
 
-  const chooser = (role: Role, current: GoalRef | null): HTMLElement => {
+  // the options are built once per catalogue (and search text) and cloned into each row: a "Types" group, then one group per category
+  // holding that category's real source.table.column fields, then the untyped columns, then (for goals) the inventories
+  const built = new Map<string, DocumentFragment>();
+  let builtFor: unknown[] = [];
+  const optionsFor = (role: Role, keep: string): DocumentFragment => {
     const st = store.state;
     const g = st.xgraph;
+    if (builtFor[0] !== g || builtFor[1] !== st.catalogue || builtFor[2] !== needle) { built.clear(); builtFor = [g, st.catalogue, needle]; }
     const hit = (text: string): boolean => needle === "" || text.toLowerCase().includes(needle);
+    const id = role;
+    let frag = built.get(id);
+    if (frag === undefined) {
+      frag = el.ownerDocument.createDocumentFragment();
+      const types = (g?.types ?? []).filter((t) => hit(t.id) || hit(t.title));
+      frag.append(h("optgroup", { label: "Types" }, ...types.map((t) => h("option", { value: `type:${t.id}`, title: `${t.title}; ${t.columns.length} column(s)` }, t.id))));
+      const byType = new Map<string | null, string[]>();
+      for (const k of columnOrder.keys) {
+        const t = g?.columns.find((c) => c.key === k)?.type ?? null;
+        if (hit(k)) byType.set(t, [...(byType.get(t) ?? []), k]);
+      }
+      for (const t of g?.types ?? []) {
+        const ks = byType.get(t.id);
+        if (ks !== undefined) frag.append(h("optgroup", { label: t.id }, ...ks.map((k) => h("option", { value: `column:${k}` }, k))));
+      }
+      const rest = byType.get(null);
+      if (rest !== undefined) frag.append(h("optgroup", { label: "Other columns" }, ...rest.map((k) => h("option", { value: `column:${k}` }, k))));
+      const invs = role === "goals" ? (st.catalogue?.inventories ?? []).filter((i) => hit(i.id)) : [];
+      if (invs.length > 0) frag.append(h("optgroup", { label: "Inventories" }, ...invs.map((i) => h("option", { value: `inventory:${i.id}`, title: i.title }, `inventory ${i.id}`))));
+      built.set(id, frag);
+    }
+    const out = frag.cloneNode(true) as DocumentFragment;
+    // the row's own value stays choosable even when the search hides it
+    if (keep !== "" && ![...out.querySelectorAll("option")].some((o) => o.getAttribute("value") === keep)) {
+      const r = refOf(keep);
+      if (r !== null) out.append(h("optgroup", { label: "Current" }, h("option", { value: keep }, r.kind === "type" ? r.type : r.kind === "column" ? r.column : `inventory ${r.inventory}`)));
+    }
+    return out;
+  };
+  const chooser = (role: Role, current: GoalRef | null): HTMLElement => {
     const keep = current === null ? "" : valueOf(current);
-    const types = (g?.types ?? []).filter((t) => hit(t.id) || hit(t.title) || `type:${t.id}` === keep);
-    const cols = g === null ? [] : columnOrder.keys.filter((k) => hit(k) || `column:${k}` === keep);
-    const invs = role === "goals" ? (st.catalogue?.inventories ?? []).filter((i) => hit(i.id) || `inventory:${i.id}` === keep) : [];
-    const select = h("select", { name: role === "starts" ? "Start" : "Goal" },
-      current === null ? h("option", { value: "" }, "choose…") : null,
-      h("optgroup", { label: "Types" }, ...types.map((t) => h("option", { value: `type:${t.id}`, title: `${t.title}; ${t.columns.length} column(s)` }, t.id))),
-      h("optgroup", { label: "Columns (source.table.column)" }, ...cols.map((k) => h("option", { value: `column:${k}` }, k))),
-      invs.length === 0 ? null : h("optgroup", { label: "Inventories" }, ...invs.map((i) => h("option", { value: `inventory:${i.id}`, title: i.title }, `inventory ${i.id}`))),
-    ) as HTMLSelectElement;
+    const select = h("select", { name: role === "starts" ? "Start" : "Goal" }, current === null ? h("option", { value: "" }, "choose…") : null) as HTMLSelectElement;
+    select.append(optionsFor(role, keep));
     select.value = keep;
     select.addEventListener("change", () => choose(role, current, select.value));
     return h("div", { class: "ref-row", data: { role } }, select, h("button", { type: "button", class: "remove", data: { action: "remove" }, name: "Remove", on: { click: () => remove(role, current) } }, "×"));
