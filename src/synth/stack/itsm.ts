@@ -3,7 +3,7 @@
 // `itsm_cmdb_ci`). The owner's stack has neither; they are modelled so that a benign alert can be proven benign by a change that
 // authorises it, and so that a host's criticality is in the data. Changes: a night's server patching every day (from
 // stream(seed, "stack:itsm:changes:<day>")), and a change covering every archive row of a queue line that a change authorises
-// (from stream(seed, "stack:itsm:cover:<line>")); a standing line gets one change for the whole period. A change is one row per
+// (from stream(seed, "stack:itsm:cover:<line>")), one a burst of its rows on a host. A change is one row per
 // affected CI, numbered CHG0010001 onward by (opened_at, canonical row) over the period, storyline and background alike: the
 // noise numbers its own rows, and the numbering transform renumbers them with whatever a source adds. The CMDB: one row per
 // host and infrastructure agent of the stack world (from stream(seed, "stack:itsm:cmdb")), by its original name (the mess's
@@ -58,6 +58,9 @@ function people(c: Company, r: Rng): { requested_by: string; assigned_to: string
   const rest = others.length > 0 ? others : c.users.filter((u) => u.account !== requested_by && u.role !== "service");
   return { requested_by, assigned_to: r.pick(rest.length > 0 ? rest : c.users).account };
 }
+
+/** Whether a change row is the background's night patching (a routine or an emergency one), which covers a server by the clock alone. */
+export const isPatching = (row: Row): boolean => /^(Server patching|Emergency patch)/.test(String(row.short_description));
 
 function changeOf(id: string, cis: readonly string[], f: Omit<Row, "number" | "cmdb_ci">, line?: string): Change {
   const rows = [...cis].sort(byString).map((ci) => ({ ...f, number: `${CHANGE_PENDING}${id}`, cmdb_ci: ci }));
@@ -125,9 +128,10 @@ export function rowHost(c: Company, row: Row): string | null {
 
 const COVERING = new WeakMap<Company, Change[]>();
 /**
- * The changes that cover the queue lines a change authorises: for every archive row of a covered line, a standard, approved change
- * on its host opened 1 to 3 days before it (never before the period) whose window holds it; for a standing line, one change for the
- * period on every host its rows touch, opened on day 0 before its first row. None for a company built without the queue.
+ * The changes that cover the queue lines a change authorises: for every burst of a covered line's archive rows on one host (rows
+ * within two hours of each other), a standard, approved change on that host opened 1 to 3 days before it (never before the
+ * period) whose window holds the whole burst and only its neighbourhood (5 to 120 minutes before the first row, 5 to 180 after the
+ * last), so no change covers a stretch of the period the line was not active in. None for a company built without the queue.
  */
 export function coveringChanges(c: Company): Change[] {
   let out = COVERING.get(c);
@@ -139,29 +143,23 @@ export function coveringChanges(c: Company): Change[] {
     const rows = new Map<string, Row[]>();
     for (let d = 0; d < p.days; d++) for (const x of queueLineRows(c, d)) rows.set(x.line, [...(rows.get(x.line) ?? []), x.row]);
     for (const l of QUEUE_LINES.filter((x) => x.covered)) {
-      const mine = rows.get(l.name) ?? [];
-      if (mine.length === 0) continue;
       const r = stream(p.seed, `stack:itsm:cover:${l.name}`);
       const text = COVER_TEXT[l.name]!;
-      if (l.standing) {
-        const hosts = [...new Set(mine.map((row) => rowHost(c, row)).filter((h): h is string => h !== null))];
-        const first = Math.min(...mine.map((row) => Date.parse(String(row.event_timestamp))));
-        const opened = floorMinute(periodStart + r.int(0, Math.max(0, Math.min(first, periodStart + DAY) - periodStart - 1)));
-        out.push(changeOf(`cover:${l.name}`, hosts, {
-          opened_at: iso(opened), type: "standard", approval: "approved", short_description: text, ...people(c, r),
-          start_date: iso(opened), end_date: iso(periodEnd), state: "implement", closed_at: null,
-        }, l.name));
-        continue;
+      // the line's rows by host, then in time; a burst runs while each row is less than two hours after the one before
+      const timed = (rows.get(l.name) ?? []).flatMap((row) => { const host = rowHost(c, row); return host === null ? [] : [{ host, t: Date.parse(String(row.event_timestamp)) }]; })
+        .sort((a, b) => byString(a.host, b.host) || a.t - b.t);
+      const bursts: { host: string; first: number; last: number }[] = [];
+      for (const x of timed) {
+        const open = bursts[bursts.length - 1];
+        if (open !== undefined && open.host === x.host && x.t - open.last < 2 * HOUR) open.last = x.t;
+        else bursts.push({ host: x.host, first: x.t, last: x.t });
       }
-      mine.forEach((row, i) => {
-        const t = Date.parse(String(row.event_timestamp));
-        const host = rowHost(c, row);
-        if (host === null) return;
-        const opened = Math.max(periodStart, floorMinute(t - r.int(DAY + MINUTE, 3 * DAY - MINUTE)));
-        const start = Math.max(opened, floorMinute(t - r.int(5, 120) * MINUTE));
-        const end = ceilMinute(t + r.int(5, 180) * MINUTE);
+      bursts.forEach((x, i) => {
+        const opened = Math.max(periodStart, floorMinute(x.first - r.int(DAY + MINUTE, 3 * DAY - MINUTE)));
+        const start = Math.max(opened, floorMinute(x.first - r.int(5, 120) * MINUTE));
+        const end = ceilMinute(x.last + r.int(5, 180) * MINUTE);
         const closed = end + r.int(30, 180) * MINUTE;
-        out!.push(changeOf(`cover:${l.name}:${i}`, [host], {
+        out!.push(changeOf(`cover:${l.name}:${i}`, [x.host], {
           opened_at: iso(opened), type: "standard", approval: "approved", short_description: text, ...people(c, r),
           start_date: iso(start), end_date: iso(end), ...stateAt(periodEnd, start, end, closed),
         }, l.name));

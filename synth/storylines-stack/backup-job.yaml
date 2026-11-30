@@ -27,10 +27,17 @@ events:
     repeat: { count: 3, every_s: 86400, jitter_s: 0 }
     on: "{{server.name}}"
     fields: { src_ip: "{{server.ip}}", dst_ip: "{{store.address}}", dst_port: 443, bytes_out: 48000000000, bytes_in: 2400000, pkts_out: 40000000, pkts_in: 900000, duration_s: 5400, conn_state: SF }
-  # The standing change for the nightly backup of the server (ITSM): standard, approved, for the three nights.
+  # The change for each night of the nightly backup of the server (ITSM): standard, approved, a window round the night's run only,
+  # so it covers nothing else on the server.
   - table: itsm_change_request
     at: "+00:00:00"
-    row: { number: "CHG?c4", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+00:00:00", end_date: "+2d 03:00:00", closed_at: "+2d 04:00:00" }
+    row: { number: "CHG?c4n0", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+00:00:00", end_date: "+02:30:00", closed_at: "+03:30:00" }
+  - table: itsm_change_request
+    at: "+1d 00:00:00"
+    row: { number: "CHG?c4n1", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+1d 00:00:00", end_date: "+1d 02:30:00", closed_at: "+1d 03:30:00" }
+  - table: itsm_change_request
+    at: "+2d 00:00:00"
+    row: { number: "CHG?c4n2", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+2d 00:00:00", end_date: "+2d 02:30:00", closed_at: "+2d 03:30:00" }
 task:
   title: A large transfer from {{server.name}}
   question: Why does {{server.name}} send so much data to one outside address every night, and is it exfiltration?

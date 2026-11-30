@@ -184,7 +184,7 @@ test("every row of a covered queue line has a change on its host whose window ho
   const changes = all("SELECT * FROM itsm_change_request");
   const start = dayStart(TINY, 0);
   let checked = 0;
-  for (const l of QUEUE_LINES.filter((x) => x.covered && !x.standing)) {
+  for (const l of QUEUE_LINES.filter((x) => x.covered)) {
     for (let d = 0; d < TINY.days; d++) {
       for (const { row } of queueLineRows(company, d).filter((x) => x.line === l.name)) {
         const t = Date.parse(String(row.event_timestamp));
@@ -192,7 +192,7 @@ test("every row of a covered queue line has a change on its host whose window ho
         const cover = changes.filter((c) => c.cmdb_ci === host && Date.parse(String(c.start_date)) <= t && t < Date.parse(String(c.end_date)) && c.type === "standard" && c.approval === "approved");
         const fits = cover.filter((c) => {
           const o = Date.parse(String(c.opened_at));
-          return o >= start && t - o <= 3 * DAY && (t - o >= DAY || o === start);
+          return o >= start && Date.parse(String(c.start_date)) - o <= 3 * DAY && (Date.parse(String(c.start_date)) - o >= DAY - 2 * HOUR || o === start);
         });
         expect({ line: l.name, at: row.event_timestamp, covered: fits.length >= 1 }).toEqual({ line: l.name, at: row.event_timestamp, covered: true });
         checked++;
@@ -202,35 +202,27 @@ test("every row of a covered queue line has a change on its host whose window ho
   expect(checked).toBeGreaterThan(0);
 });
 
-test("each standing line has one change for the period, opened on day 0 before its first row, on every host it touches", () => {
-  const changes = all("SELECT * FROM itsm_change_request");
-  const start = dayStart(TINY, 0), end = dayStart(TINY, TINY.days);
-  const found: string[] = [];
-  for (const l of QUEUE_LINES.filter((x) => x.standing)) {
-    const rows = Array.from({ length: TINY.days }, (_, d) => queueLineRows(company, d).filter((x) => x.line === l.name).map((x) => x.row)).flat();
-    if (rows.length === 0) continue;
-    const hosts = new Set(rows.map((r) => hostOf(company, r)));
-    const first = Math.min(...rows.map((r) => Date.parse(String(r.event_timestamp))));
-    const numbers = new Set(changes.filter((c) => Date.parse(String(c.start_date)) <= first && Date.parse(String(c.end_date)) >= end).map((c) => String(c.number)));
-    const fit = [...numbers].filter((n) => {
-      const xs = changes.filter((c) => c.number === n);
-      const o = Date.parse(String(xs[0]!.opened_at));
-      return o >= start && o < Math.min(first, start + DAY) && [...hosts].every((h) => xs.some((c) => c.cmdb_ci === h)) && xs.length === hosts.size;
-    });
-    expect({ line: l.name, changes: fit.length }).toEqual({ line: l.name, changes: 1 });
-    found.push(fit[0]!);
+test("no covering change is longer than its burst's neighbourhood: a window is at most seven hours: the burst's two, two before and three after (no standing change)", () => {
+  const c = makeCompany(TINY);
+  for (const ch of coveringChanges(c)) {
+    const r = ch.rows[0]!;
+    expect(Date.parse(String(r.end_date)) - Date.parse(String(r.start_date))).toBeLessThanOrEqual(7 * HOUR);
   }
-  expect(found.length).toBe(2);
-  expect(new Set(found).size).toBe(2);
 });
 
-test("coveringChanges: one change per row of a covered line that is not standing, one per standing line; none without the queue", () => {
+test("coveringChanges: one change per burst of a covered line on a host (rows less than two hours apart); none for an uncovered line, none without the queue", () => {
   const c = makeCompany(TINY);
   const covering = coveringChanges(c);
-  const rows = (name: string): number => Array.from({ length: TINY.days }, (_, d) => queueLineRows(c, d).filter((x) => x.line === name).length).reduce((s, n) => s + n, 0);
+  const bursts = (name: string): number => {
+    const rows = Array.from({ length: TINY.days }, (_, d) => queueLineRows(c, d).filter((x) => x.line === name).map((x) => ({ h: hostOf(c, x.row), t: Date.parse(String(x.row.event_timestamp)) }))).flat()
+      .sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : a.t - b.t));
+    let n = 0;
+    rows.forEach((x, i) => { const p = rows[i - 1]; if (p === undefined || p.h !== x.h || x.t - p.t >= 2 * HOUR) n++; });
+    return n;
+  };
   for (const l of QUEUE_LINES) {
     const n = covering.filter((ch) => ch.line === l.name).length;
-    expect({ line: l.name, n }).toEqual({ line: l.name, n: !l.covered ? 0 : l.standing ? (rows(l.name) > 0 ? 1 : 0) : rows(l.name) });
+    expect({ line: l.name, n }).toEqual({ line: l.name, n: l.covered ? bursts(l.name) : 0 });
   }
   const q = makeCompany(TINY);
   leaveOutQueue(q);
@@ -271,9 +263,13 @@ test("two builds give the same ITSM rows: the lake's are the pure functions' of 
   const story = placeStorylines(loadStorylines(SYNTH_STORYLINES_STACK, "stack"), makeCompany(TINY)).placed.flatMap((pl) => pl.rows.get("itsm_change_request") ?? []);
   expect(story.length).toBeGreaterThan(0);
   const pure = Array.from({ length: TINY.days }, (_, d) => changeRows(c, d)).flat();
-  expect(lake.map(unnumbered).sort()).toEqual([...pure, ...story].map((r) => unnumbered(r as Record<string, Json>)).sort());
-  // with no storyline change, the background's numbers are the lake's; the storylines' changes take their places in the series
-  expect(new Set(lake.map((r) => String(r.number))).size).toBe(new Set(pure.map((r) => String(r.number))).size + new Set(story.map((r) => String(r.number))).size);
+  // the lake holds every one of them but the night patching's rows a patch window of which holds a false or a true alert (they are dropped)
+  const want = [...pure, ...story].map((r) => unnumbered(r as Record<string, Json>)), got = lake.map(unnumbered);
+  expect(got.every((x) => want.includes(x))).toBe(true);
+  const gone = want.filter((x) => !got.includes(x));
+  expect(gone.every((x) => /Server patching|Emergency patch/.test(x))).toBe(true);
+  // the storylines' changes take their places in the series
+  expect(new Set(lake.map((r) => String(r.number))).size).toBeLessThanOrEqual(new Set(pure.map((r) => String(r.number))).size + new Set(story.map((r) => String(r.number))).size);
   const cmdb = all("SELECT * FROM itsm_cmdb_ci").map((r) => canonical(r)).sort();
   expect(cmdb).toEqual(cmdbRows(c).map((r) => canonical(r as Record<string, Json>)).sort());
 });

@@ -13,7 +13,7 @@ import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLI
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
-import { originMap, triageQueue } from "./stack/triage";
+import { clearPatching, originMap, triageQueue } from "./stack/triage";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
 
@@ -125,12 +125,13 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     if (opts.queue === false) leaveOutQueue(company);
     const placed = placeStorylines(stories, company);
     const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
-    // the stack's change numbers run over the period, the storylines' changes and the background's alike
-    const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet])] : [];
     // the stack's queue: where each queue-level archive row came from, kept while the rows are placed (never a column of the lake)
     const queued = layout === "stack" && opts.queue !== false;
     const origins = queued ? originMap(company, placed.placed) : null;
-    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...numbers, ...mess.transforms] });
+    // no night's patching covers an alert the queue calls false or true (the covering-change rule), then the change numbers run over the period, the storylines' changes and the background's alike
+    const clear = origins === null ? [] : [clearPatching(company, placed.placed, origins)];
+    const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet, ...clear])] : [];
+    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...mess.transforms] });
     const triage = origins === null ? null : triageQueue(lake, company, placed.placed, origins);
     if (typeof triage === "string") throw new SynthRefused(triage);
 

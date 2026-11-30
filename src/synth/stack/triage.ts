@@ -13,7 +13,12 @@ import type { Placed } from "../storyline";
 import type { Row } from "../tables";
 import { GROUND_TRUTH_FORMAT, TRIAGE_COSTS, type GroundTruth, type TruthFinding, type TruthPart } from "../truth";
 import { ARCHIVE_COLUMNS } from "./kinds";
-import { cmdbRows, CHANGE_TABLE } from "./itsm";
+import { cmdbRows, CHANGE_TABLE, isPatching, rowHost } from "./itsm";
+import type { DayTransform } from "../lake";
+import { noiseRows } from "../noise";
+import { dayStart } from "../params";
+import { ARCHIVE } from "./events";
+import { STACK_TABLES } from "./tables";
 import { worldOf } from "./noise";
 import { QUEUE_LINES, queueLineRows } from "./queue-noise";
 import { groupQueue, itemTask, QUEUE_LEVEL, queueEntity, queueLimitProblem, type QueueAlert, type QueueEntity, type QueueItem } from "./queue";
@@ -35,8 +40,9 @@ const LINE_CAUSES: Readonly<Record<string, string>> = {
   "q.ssh_burst": "A monitoring job whose password had expired kept retrying from an internal host; its failures trip the many-failures rule, and nothing signed in.",
   "q.group_add": "An administrator added a member of staff to a file share's read group in an onboarding that an approved change request covers.",
   "q.encoded": "The deployment agent ran its scheduled inventory with an encoded command line fetching from deploy.corp.example, in a window an approved change request covers.",
-  "q.ssh_outside": "The deployment key signed in to the web front from the build service outside, as a standing approved change request allows.",
-  "q.big_upload": "A server's nightly off-site backup sent a large upload to the cloud storage service, as a standing approved change request allows.",
+  "q.encoded_fp": "A user's own reporting tool ran with an encoded command line while they worked: routine report generation that trips the encoded-command rule, with no change request behind it.",
+  "q.ssh_outside": "The deployment key signed in to the web front from the build service outside, as an approved change request allows.",
+  "q.big_upload": "A host's scheduled off-site backup sent a large upload to the cloud storage service, as an approved change request allows.",
 };
 /** The v0.6.2 shapes' causes, by rule (the top-up writes the same shapes). */
 const RULE_CAUSES: Readonly<Record<string, string>> = {
@@ -89,6 +95,42 @@ export function originMap(company: Company, placed: readonly Placed[]): Map<stri
 /** A row the origin map does not hold: the v0.6.2 background's, fp. */
 function baseOrigin(rule: string): Origin {
   return { line: rule === "100610" ? SURICATA_FP_LINE : SYSMON_FP_LINE, disposition: "fp" };
+}
+
+/**
+ * The covering-change rule's guard: drops a night-patching change's row for a CI when the patch window holds a queue-level archive
+ * row on that host that is not a benign-tp's (a storyline's hostile row, a v0.6.2 background row or a false line's), so only a
+ * change that authorises the activity covers a queue item: the benign-tp items'. A change whose every CI goes is gone. Rows are
+ * read per day from the archive noise and the placed storylines, never from the lake; the mess's drops only make it conservative.
+ */
+export function clearPatching(company: Company, placed: readonly Placed[], origins: ReadonlyMap<string, Origin>): DayTransform {
+  const archive = STACK_TABLES.find((t) => t.name === ARCHIVE)!;
+  const p = company.params;
+  const avoided = (row: Row): { host: string; t: number } | null => {
+    if (Number(row.rule_level) < QUEUE_LEVEL || origins.get(keyOf(row))?.disposition === "benign-tp") return null;
+    const host = rowHost(company, row);
+    return host === null ? null : { host, t: Date.parse(String(row.event_timestamp)) };
+  };
+  const story = placed.flatMap((pl) => (pl.rows.get(ARCHIVE) ?? []).map(avoided).filter((x): x is { host: string; t: number } => x !== null));
+  const days = new Map<number, { host: string; t: number }[]>();
+  const dayOf = (d: number): { host: string; t: number }[] => {
+    let x = days.get(d);
+    if (x === undefined) { x = noiseRows(archive, d, company).map(avoided).filter((y): y is { host: string; t: number } => y !== null); days.set(d, x); }
+    return x;
+  };
+  const clash = (ci: string, from: number, to: number): boolean => {
+    for (const x of story) if (x.host === ci && from <= x.t && x.t < to) return true;
+    const lo = Math.max(0, Math.floor((from - dayStart(p, 0)) / 86_400_000)), hi = Math.min(p.days - 1, Math.floor((to - dayStart(p, 0)) / 86_400_000));
+    for (let d = lo; d <= hi; d++) for (const x of dayOf(d)) if (x.host === ci && from <= x.t && x.t < to) return true;
+    return false;
+  };
+  return {
+    name: "itsm:clear-patching",
+    apply(t, _day, rows) {
+      if (t.name !== CHANGE_TABLE) return rows;
+      return rows.filter((r) => !isPatching(r) || !clash(String(r.cmdb_ci), Date.parse(String(r.start_date)), Date.parse(String(r.end_date))));
+    },
+  };
 }
 
 // ---- the truths ---------------------------------------------------------------------------------------------------------

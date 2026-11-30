@@ -7,6 +7,8 @@
 // background has fewer. Their rows come from the event-kind renderers, as every archive row does.
 // Each line draws which days from stream(seed, "stack:noise:queue:<line>:days") and a day's rows from
 // stream(seed, "stack:noise:queue:<line>:<day>"), never from a v0.6.2 stream, so the v0.6.2 background is unchanged.
+// An event is a burst: BURST_MIN to BURST_MAX alerts on one host within two hours (sizes and offsets from stream(seed,
+// "stack:noise:queue:<line>:burst:<day>")), as a storyline's are, so that an item's size does not tell true from false.
 // Every value is invented: /tmp/build-<4 hex>/install.sh, C:\Programs\ExampleDeploy\deployagent.exe, deploy.corp.example.
 import type { Company, External, Host } from "../company";
 import { dayStart } from "../params";
@@ -28,18 +30,25 @@ export const QUEUE_MIN_PER_RULE = 2;
 export type QueueMembers = "linux_servers" | "windows_servers" | "workstations" | "bak_file_servers" | "once";
 export interface QueueLine {
   name: string; rule: string; members: QueueMembers; rate: number; disposition: "fp" | "benign-tp";
-  /** Whether a change request covers its rows (the ITSM source writes them); `standing`: one change for the whole period. */
-  covered: boolean; standing: boolean;
+  /** Whether a change request covers its rows (the ITSM source writes them): one change a burst, its window round the burst. */
+  covered: boolean;
 }
 
-/** The queue's lines (global constraints, the queue-lines table). A line's events a period: max(2, round(rate × members × volume × days)). */
+/** An event is a burst of this many alerts at least, and at most, on one host within BURST_SPAN. */
+export const BURST_MIN = 2;
+export const BURST_MAX = 4;
+export const BURST_SPAN = 2 * HOUR;
+
+/** The queue's lines (global constraints, the queue-lines table). A line's events a period: max(2, round(rate × members × volume × days)); each event is a burst of BURST_MIN to BURST_MAX alerts. */
 export const QUEUE_LINES: readonly QueueLine[] = Object.freeze([
-  { name: "q.tmp_exec", rule: "100310", members: "linux_servers", rate: 0.01, disposition: "fp", covered: false, standing: false },
-  { name: "q.ssh_burst", rule: "100402", members: "linux_servers", rate: 0.004, disposition: "fp", covered: false, standing: false },
-  { name: "q.group_add", rule: "100104", members: "windows_servers", rate: 0.05, disposition: "benign-tp", covered: true, standing: false },
-  { name: "q.encoded", rule: "100213", members: "workstations", rate: 0.004, disposition: "benign-tp", covered: true, standing: false },
-  { name: "q.ssh_outside", rule: "100404", members: "once", rate: 0.5, disposition: "benign-tp", covered: true, standing: true },
-  { name: "q.big_upload", rule: "100702", members: "bak_file_servers", rate: 0.1, disposition: "benign-tp", covered: true, standing: true },
+  { name: "q.tmp_exec", rule: "100310", members: "linux_servers", rate: 0.01, disposition: "fp", covered: false },
+  { name: "q.ssh_burst", rule: "100402", members: "linux_servers", rate: 0.004, disposition: "fp", covered: false },
+  { name: "q.group_add", rule: "100104", members: "windows_servers", rate: 0.05, disposition: "benign-tp", covered: true },
+  { name: "q.encoded", rule: "100213", members: "workstations", rate: 0.004, disposition: "benign-tp", covered: true },
+  { name: "q.ssh_outside", rule: "100404", members: "once", rate: 0.5, disposition: "benign-tp", covered: true },
+  { name: "q.big_upload", rule: "100702", members: "bak_file_servers", rate: 0.1, disposition: "benign-tp", covered: true },
+  // the same rule as q.encoded from a user's own tool, no change request: false, so rule 100213 does not mean benign
+  { name: "q.encoded_fp", rule: "100213", members: "workstations", rate: 0.003, disposition: "fp", covered: false },
 ].map((l) => Object.freeze(l as QueueLine)));
 
 /** The rules the top-up holds at QUEUE_MIN_PER_RULE background alerts a period: the Sysmon custom rules and Suricata's alert at level 9 or 12. */
@@ -90,13 +99,27 @@ export function queueQuota(c: Company, l: QueueLine): number {
 const daysStream = (c: Company, line: string): Rng => stream(c.params.seed, `stack:noise:queue:${line}:days`);
 const dayStream = (c: Company, line: string, day: number): Rng => stream(c.params.seed, `stack:noise:queue:${line}:${day}`);
 
+const burstStream = (c: Company, line: string, day: number): Rng => stream(c.params.seed, `stack:noise:queue:${line}:burst:${day}`);
+/** The alerts of each of a line's events on a day (BURST_MIN to BURST_MAX), in the order of the day's events. */
+export function queueBurstSizes(c: Company, l: QueueLine, day: number): number[] {
+  const n = queueLineDays(c, l).filter((d) => d === day).length;
+  const r = burstStream(c, l.name, day);
+  return Array.from({ length: n }, () => r.int(BURST_MIN, BURST_MAX));
+}
+/** A line's alerts in the whole period: its events' burst sizes added up. */
+export function queueLineAlerts(c: Company, l: QueueLine): number {
+  let n = 0;
+  for (let d = 0; d < c.params.days; d++) n += queueBurstSizes(c, l, d).reduce((a, b) => a + b, 0);
+  return n;
+}
+
 /** The day of each of a line's events in the period, in the order drawn. */
 export function queueLineDays(c: Company, l: QueueLine): number[] {
   const r = daysStream(c, l.name);
   return Array.from({ length: queueQuota(c, l) }, () => r.int(0, c.params.days - 1));
 }
 
-/** A standing line's one counterpart outside for the period, drawn after its days: a benign build service, a benign storage site. */
+/** A line's one counterpart outside for the period, drawn after its days: a benign build service, a benign storage site. */
 function standingExternal(c: Company, l: QueueLine): External {
   const r = daysStream(c, l.name);
   for (let i = queueQuota(c, l); i > 0; i--) r.int(0, c.params.days - 1);
@@ -113,6 +136,9 @@ const anyTime = (r: Rng, base: number): number => base + r.int(0, DAY - 1);
 /** The deployment agent's encoded command: a fixed synthetic text, base64. */
 const DEPLOY_COMMAND = btoa("inventory --from https://deploy.corp.example/agents/inventory --report");
 const DEPLOY_AGENT = "C:\\Programs\\ExampleDeploy\\deployagent.exe";
+/** A user's own reporting tool and its encoded command: a fixed synthetic text, base64. */
+const REPORT_TOOL = "C:\\Programs\\ExampleTools\\reportgen.exe";
+const REPORT_COMMAND = btoa("report --format csv --out C:\\Temp\\report.csv");
 /** The account a package build and a deployment run as, and the one a monitoring job signs in with. */
 const BUILD_ACCOUNT = "s.deploy";
 const MONITOR_ACCOUNT = "s.scanner";
@@ -129,58 +155,86 @@ function lineRows(c: Company, l: QueueLine, day: number, events: number): Row[] 
   const admins = c.users.filter((u) => u.role === "admin");
   const staff = c.users.filter((u) => u.role === "staff");
   const hosts = membersOf(w, l.members);
+  const workstations = membersOf(w, "workstations");
+  // each event is a burst: its alerts' times, the first as the line draws it, the rest within the burst's span (a fresh stream)
+  const sizes = queueBurstSizes(c, l, day);
+  const b = burstStream(c, l.name, day);
+  for (let k = 0; k < sizes.length; k++) b.int(BURST_MIN, BURST_MAX);
+  const burst = (first: number, n: number): number[] =>
+    [first, ...Array.from({ length: n - 1 }, () => first + b.int(MINUTE, BURST_SPAN - 15 * MINUTE)).sort((x, y) => x - y)];
   for (let i = 0; i < events; i++) {
+    const n = sizes[i]!;
     switch (l.name) {
       case "q.tmp_exec": {
-        // a package build unpacks its installer under /tmp and runs it
+        // a package build unpacks its installer under /tmp and runs it, a few times in a row
         const h = r.pick(hosts);
-        const dir = `/tmp/build-${r.hex(4)}`;
-        emit("auditd.execve", anyTime(r, base), h.name, { user: BUILD_ACCOUNT, exe: `${dir}/install.sh`, argv: `${dir}/install.sh --prefix /opt/example`, cwd: dir, rule: 100310 });
+        for (const at of burst(base + r.int(0, DAY - BURST_SPAN - 1), n)) {
+          const dir = `/tmp/build-${r.hex(4)}`;
+          emit("auditd.execve", at, h.name, { user: BUILD_ACCOUNT, exe: `${dir}/install.sh`, argv: `${dir}/install.sh --prefix /opt/example`, cwd: dir, rule: 100310 });
+        }
         break;
       }
       case "q.ssh_burst": {
-        // a monitoring job whose password expired: eight failures from one internal host within ten minutes, then the burst rule
+        // a monitoring job whose password expired: eight failures from one internal host within ten minutes, then the burst rule; it retries
         const h = r.pick(hosts);
         const from = r.pick([w.manager.ip, ...hosts.filter((x) => x.name !== h.name).map((x) => x.ip)]);
-        let at = base + r.int(0, DAY - 11 * MINUTE);
-        for (let k = 0; k < 8; k++) {
-          emit("sshd.failed", at, h.name, { user: MONITOR_ACCOUNT, ip: from, method: "password" });
-          at += r.int(55_000, 70_000);
+        for (let at of burst(base + r.int(0, DAY - BURST_SPAN - 1), n)) {
+          for (let k = 0; k < 8; k++) {
+            emit("sshd.failed", at, h.name, { user: MONITOR_ACCOUNT, ip: from, method: "password" });
+            at += r.int(55_000, 70_000);
+          }
+          emit("sshd.failed", at, h.name, { user: MONITOR_ACCOUNT, ip: from, method: "password", rule: 100402 });
         }
-        emit("sshd.failed", at, h.name, { user: MONITOR_ACCOUNT, ip: from, method: "password", rule: 100402 });
         break;
       }
       case "q.group_add": {
-        // an administrator onboards a member of staff to a share's read group
+        // an administrator onboards members of staff to a share's read group, one after another
         const h = r.pick(hosts);
-        const member = r.pick(staff.length > 0 ? staff : people);
-        const dept = member.groups.find((g) => g !== "all-staff" && g !== "admins") ?? "staff";
-        emit("winsec.group_member_added", workHours(r, base), h.name, { subject_user: r.pick(admins.length > 0 ? admins : people).account, member: member.account, group: `fs-${dept}-read` });
+        const by = r.pick(admins.length > 0 ? admins : people);
+        for (const at of burst(workHours(r, base), n)) {
+          const member = r.pick(staff.length > 0 ? staff : people);
+          const dept = member.groups.find((g) => g !== "all-staff" && g !== "admins") ?? "staff";
+          emit("winsec.group_member_added", at, h.name, { subject_user: by.account, member: member.account, group: `fs-${dept}-read` });
+        }
         break;
       }
       case "q.encoded": {
-        // the deployment agent runs its inventory with an encoded command line
+        // the deployment agent runs its inventory with an encoded command line, again as it retries
         const h = r.pick(hosts);
-        emit("sysmon.process_create", workHours(r, base), h.name, {
-          image: DEPLOY_AGENT, command_line: `"${DEPLOY_AGENT}" -enc ${DEPLOY_COMMAND}`, parent_image: "C:\\System\\services.exe", user: h.owner,
-        });
+        for (const at of burst(workHours(r, base), n)) {
+          emit("sysmon.process_create", at, h.name, {
+            image: DEPLOY_AGENT, command_line: `"${DEPLOY_AGENT}" -enc ${DEPLOY_COMMAND}`, parent_image: "C:\\System\\services.exe", user: h.owner,
+          });
+        }
+        break;
+      }
+      case "q.encoded_fp": {
+        // a user's own reporting tool runs with an encoded command line, a few times while they work: no change request authorises it
+        const h = r.pick(hosts);
+        for (const at of burst(workHours(r, base), n)) {
+          emit("sysmon.process_create", at, h.name, {
+            image: REPORT_TOOL, command_line: `"${REPORT_TOOL}" -enc ${REPORT_COMMAND}`, parent_image: "C:\\System\\explorer.exe", user: h.owner,
+          });
+        }
         break;
       }
       case "q.ssh_outside": {
-        // the deployment key signs in to the web front from the build service outside, in working hours
+        // the deployment key signs in to the web front from the build service outside, in working hours, a few times in a row
         const e = standingExternal(c, l);
-        emit("sshd.accepted", workHours(r, base), w.dmz.web.name, { user: BUILD_ACCOUNT, ip: e.address, method: "publickey" });
+        for (const at of burst(workHours(r, base), n)) emit("sshd.accepted", at, w.dmz.web.name, { user: BUILD_ACCOUNT, ip: e.address, method: "publickey" });
         break;
       }
       case "q.big_upload": {
-        // a night's backup upload to the storage service outside
-        const h = r.pick(hosts);
+        // a night's backup upload to the storage service outside, from a backup or file server or, now and then, a workstation's own sync
         const e = standingExternal(c, l);
-        const out_ = r.int(2_000, 60_000) * 1_000_000 + r.int(0, 999_999), in_ = r.int(1_000_000, 5_000_000);
-        emit("sensor.connection", base + r.int(0, 5 * HOUR - 1), h.name, {
-          src_ip: h.ip, dst_ip: e.address, dst_port: 443, bytes_out: out_, bytes_in: in_, pkts_out: Math.ceil(out_ / 1200), pkts_in: Math.ceil(in_ / 1200),
-          duration_s: r.int(1800, 7200), conn_state: "SF",
-        });
+        const h = workstations.length > 0 && r.next() < 0.4 ? r.pick(workstations) : r.pick(hosts);
+        for (const at of burst(base + r.int(0, 5 * HOUR - 1), n)) {
+          const out_ = r.int(2_000, 60_000) * 1_000_000 + r.int(0, 999_999), in_ = r.int(1_000_000, 5_000_000);
+          emit("sensor.connection", at, h.name, {
+            src_ip: h.ip, dst_ip: e.address, dst_port: 443, bytes_out: out_, bytes_in: in_, pkts_out: Math.ceil(out_ / 1200), pkts_in: Math.ceil(in_ / 1200),
+            duration_s: r.int(1800, 7200), conn_state: "SF",
+          });
+        }
         break;
       }
       default: throw new Error(`no rows are made for queue line ${l.name}`);

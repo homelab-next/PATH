@@ -19,7 +19,7 @@ import { loadStorylines, placeStorylines, type Placed } from "../../../src/synth
 import { tablesOf, type Row } from "../../../src/synth/tables";
 import { RULES } from "../../../src/synth/stack/kinds";
 import { noisePlan, worldOf } from "../../../src/synth/stack/noise";
-import { QUEUE_LINES, QUEUE_MIN_PER_RULE, queueLineDays, queueLineRows, queueQuota, TOPUP_RULES, topUp } from "../../../src/synth/stack/queue-noise";
+import { QUEUE_LINES, BURST_MAX, BURST_MIN, QUEUE_MIN_PER_RULE, queueBurstSizes, queueLineAlerts, queueLineDays, queueLineRows, queueQuota, TOPUP_RULES, topUp } from "../../../src/synth/stack/queue-noise";
 import { stackProjectedBytes, stackQueueRows } from "../../../src/synth/stack/tables";
 import { isWindowsHost, serverRole } from "../../../src/synth/stack/world";
 
@@ -44,14 +44,15 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("QUEUE_LINES is the global constraints' table: name, rule, members, rate, disposition, covered", () => {
+test("QUEUE_LINES is the global constraints' table: name, rule, members, rate, disposition, covered (a line's event is a burst of 2 to 4 alerts)", () => {
   expect(QUEUE_LINES.map((l) => ({ ...l }))).toEqual([
-    { name: "q.tmp_exec", rule: "100310", members: "linux_servers", rate: 0.01, disposition: "fp", covered: false, standing: false },
-    { name: "q.ssh_burst", rule: "100402", members: "linux_servers", rate: 0.004, disposition: "fp", covered: false, standing: false },
-    { name: "q.group_add", rule: "100104", members: "windows_servers", rate: 0.05, disposition: "benign-tp", covered: true, standing: false },
-    { name: "q.encoded", rule: "100213", members: "workstations", rate: 0.004, disposition: "benign-tp", covered: true, standing: false },
-    { name: "q.ssh_outside", rule: "100404", members: "once", rate: 0.5, disposition: "benign-tp", covered: true, standing: true },
-    { name: "q.big_upload", rule: "100702", members: "bak_file_servers", rate: 0.1, disposition: "benign-tp", covered: true, standing: true },
+    { name: "q.tmp_exec", rule: "100310", members: "linux_servers", rate: 0.01, disposition: "fp", covered: false },
+    { name: "q.ssh_burst", rule: "100402", members: "linux_servers", rate: 0.004, disposition: "fp", covered: false },
+    { name: "q.group_add", rule: "100104", members: "windows_servers", rate: 0.05, disposition: "benign-tp", covered: true },
+    { name: "q.encoded", rule: "100213", members: "workstations", rate: 0.004, disposition: "benign-tp", covered: true },
+    { name: "q.ssh_outside", rule: "100404", members: "once", rate: 0.5, disposition: "benign-tp", covered: true },
+    { name: "q.big_upload", rule: "100702", members: "bak_file_servers", rate: 0.1, disposition: "benign-tp", covered: true },
+    { name: "q.encoded_fp", rule: "100213", members: "workstations", rate: 0.003, disposition: "fp", covered: false },
   ]);
   expect(QUEUE_MIN_PER_RULE).toBe(2);
   expect([...TOPUP_RULES]).toEqual(["100210", "100211", "100212", "100610"]);
@@ -80,7 +81,7 @@ test("a line's quota a period is max(2, round(rate x members x volume x days)): 
   }
   const d = makeCompany(DEFAULT);
   expect(Object.fromEntries(QUEUE_LINES.map((l) => [l.name, queueQuota(d, l)]))).toEqual({
-    "q.tmp_exec": 6, "q.ssh_burst": 3, "q.group_add": 14, "q.encoded": 32, "q.ssh_outside": 15, "q.big_upload": 18,
+    "q.tmp_exec": 6, "q.ssh_burst": 3, "q.group_add": 14, "q.encoded": 32, "q.encoded_fp": 24, "q.ssh_outside": 15, "q.big_upload": 18,
   });
 });
 
@@ -95,13 +96,14 @@ test("a line's days come from its own stream stack:noise:queue:<line>:days, one 
 /** The archive's queue rows of a period, by line. */
 const periodRows = (c: Company): { line: string; row: Row }[] => Array.from({ length: c.params.days }, (_, d) => queueLineRows(c, d)).flat();
 
-test("each line's rows carry its rule, as many events as its quota, on the days its stream drew; a day's rows are a pure function of the day", () => {
+test("each line's rows carry its rule, as many alerts as its events' bursts add up to, on the days its stream drew; a day's rows are a pure function of the day", () => {
   const rows = periodRows(company);
   const perEvent: Record<string, number> = { "q.ssh_burst": 9, "q.big_upload": 2 };
   for (const l of QUEUE_LINES) {
     const mine = rows.filter((x) => x.line === l.name).map((x) => x.row);
-    expect({ line: l.name, n: mine.length }).toEqual({ line: l.name, n: queueQuota(company, l) * (perEvent[l.name] ?? 1) });
-    expect({ line: l.name, rule: mine.filter((r) => r.rule_id === l.rule).length }).toEqual({ line: l.name, rule: queueQuota(company, l) });
+    const alerts = queueLineAlerts(company, l);
+    expect({ line: l.name, n: mine.length }).toEqual({ line: l.name, n: alerts * (perEvent[l.name] ?? 1) });
+    expect({ line: l.name, rule: mine.filter((r) => r.rule_id === l.rule).length }).toEqual({ line: l.name, rule: alerts });
     const days = new Set(queueLineDays(company, l));
     for (const r of mine) expect(days.has(Math.floor((Date.parse(String(r.event_timestamp)) - Date.parse(`${TINY.start}T00:00:00.000Z`)) / 86_400_000))).toBe(true);
   }
@@ -238,12 +240,26 @@ test("DEFAULT, by its plan: every queue-level rule a stack storyline carries has
 test("the projection counts the queue lines: DEFAULT stays at most 1.4 GB", () => {
   const q = stackQueueRows(DEFAULT);
   const c = makeCompany(DEFAULT);
-  const n = (name: string): number => queueQuota(c, QUEUE_LINES.find((l) => l.name === name)!);
-  expect(q.wazuh_events).toBe(n("q.tmp_exec") + 9 * n("q.ssh_burst") + n("q.group_add") + n("q.encoded") + n("q.ssh_outside") + 2 * n("q.big_upload"));
-  expect(q.wazuh_alerts).toBe(n("q.tmp_exec") + 9 * n("q.ssh_burst") + n("q.group_add") + n("q.encoded") + n("q.ssh_outside") + n("q.big_upload"));
+  const n = (name: string): number => queueLineAlerts(c, QUEUE_LINES.find((l) => l.name === name)!);
+  expect(q.wazuh_events).toBe(n("q.tmp_exec") + 9 * n("q.ssh_burst") + n("q.group_add") + n("q.encoded") + n("q.encoded_fp") + n("q.ssh_outside") + 2 * n("q.big_upload"));
+  expect(q.wazuh_alerts).toBe(n("q.tmp_exec") + 9 * n("q.ssh_burst") + n("q.group_add") + n("q.encoded") + n("q.encoded_fp") + n("q.ssh_outside") + n("q.big_upload"));
   expect(q.ocsf_authentication).toBe(9 * n("q.ssh_burst") + n("q.ssh_outside"));
   expect(q.ocsf_network_activity).toBe(2 * n("q.big_upload"));
   // the content rules give detection findings too (ruling K4)
-  expect(q.ocsf_detection_finding).toBe(n("q.tmp_exec") + n("q.ssh_burst") + n("q.encoded") + n("q.ssh_outside") + n("q.big_upload"));
+  expect(q.ocsf_detection_finding).toBe(n("q.tmp_exec") + n("q.ssh_burst") + n("q.encoded") + n("q.encoded_fp") + n("q.ssh_outside") + n("q.big_upload"));
   expect(stackProjectedBytes(DEFAULT)).toBeLessThanOrEqual(1_400_000_000);
+});
+
+test("an event is a burst of 2 to 4 alerts on one host within two hours, drawn from the line's own stream stack:noise:queue:<line>:burst:<day>", () => {
+  const c = makeCompany(DEFAULT);
+  for (const l of QUEUE_LINES) {
+    for (let d = 0; d < 3; d++) {
+      const sizes = queueBurstSizes(c, l, d);
+      expect(sizes.length).toBe(queueLineDays(c, l).filter((x) => x === d).length);
+      const r = stream(c.params.seed, `stack:noise:queue:${l.name}:burst:${d}`);
+      expect(sizes).toEqual(sizes.map(() => r.int(BURST_MIN, BURST_MAX)));
+      for (const n of sizes) expect(n >= BURST_MIN && n <= BURST_MAX).toBe(true);
+    }
+  }
+  expect([BURST_MIN, BURST_MAX]).toEqual([2, 4]);
 });

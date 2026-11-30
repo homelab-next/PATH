@@ -127,8 +127,9 @@ an approved change that authorises an alerted activity, and a host's criticality
 - `itsm_change_request` (partitioned on `opened_at`): one row per change and affected CI, numbered `CHG0010001` onward
   by time over the period. Every day a night's server patching (standard, approved, requested by an administrator and
   carried out by another; 5 in 100 are emergency changes, opened after their work began), and a change covering every
-  row of a queue line that a change authorises: opened one to three days before it, on its host, its window holding it;
-  a standing line (the deployment key from outside, the backup's upload) has one change for the whole period. A change
+  burst of a queue line's rows that a change authorises: opened one to three days before it, on its host, its window
+  round the burst only (no change covers a stretch the activity was not in, so a change covers an alert only when it
+  authorises it). A change
   is found by its planned window (`start_date` to `end_date`) overlapping the case's window, not by when it was opened,
   so the change that covers an event is found from the event's own window; the table is therefore not guarded (it is
   small, and partitioned on `opened_at`, which the change pivots do not filter on).

@@ -8,7 +8,7 @@ import type { ColumnSpec, TableSpec } from "../tables";
 import { deriveAlert, deriveOcsf } from "./derive";
 import { LINES, lineLevel, noisePlan, SCAN_EVERY, worldOf } from "./noise";
 import { itsmRowsADay } from "./itsm";
-import { QUEUE_LINES, queueQuota } from "./queue-noise";
+import { QUEUE_LINES, queueLineAlerts } from "./queue-noise";
 
 const T = (name: string, width: number): ColumnSpec => ({ name, sql: "TEXT", width });
 const I = (name: string, width: number): ColumnSpec => ({ name, sql: "INTEGER", width });
@@ -76,18 +76,19 @@ const QUEUE_ROWS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
   "q.group_add": { wazuh_events: 1, wazuh_alerts: 1 },
   "q.encoded": { wazuh_events: 1, wazuh_alerts: 1, ocsf_detection_finding: 1 },
   "q.ssh_outside": { wazuh_events: 1, wazuh_alerts: 1, ocsf_authentication: 1, ocsf_detection_finding: 1 },
+  "q.encoded_fp": { wazuh_events: 1, wazuh_alerts: 1, ocsf_detection_finding: 1 },
   "q.big_upload": { wazuh_events: 2, wazuh_alerts: 1, ocsf_network_activity: 2, ocsf_detection_finding: 1 },
 };
 
-/** The queue lines' rows of each stack table over the whole period (the top-up's few rows, at most eight, are left out). */
+/** The queue lines' rows of each stack table over the whole period (the top-up's few rows, at most eight, are left out; a burst's alerts counted). */
 export function stackQueueRows(p: SynthParams): Record<string, number> {
   const c = companyOf(p);
   const out: Record<string, number> = {};
   for (const l of QUEUE_LINES) {
-    const n = queueQuota(c, l);
+    const n = queueLineAlerts(c, l);
     for (const [t, k] of Object.entries(QUEUE_ROWS[l.name]!)) out[t] = (out[t] ?? 0) + n * k;
-    // a covered line's changes: one a row, or one for the period on each of its hosts (at most its members, or one)
-    if (l.covered && n > 0) out.itsm_change_request = (out.itsm_change_request ?? 0) + (l.standing ? 3 : n);
+    // a covered line's changes: one a burst, at most one an alert
+    if (l.covered && n > 0) out.itsm_change_request = (out.itsm_change_request ?? 0) + n;
   }
   return out;
 }

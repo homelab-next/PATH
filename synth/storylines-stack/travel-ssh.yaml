@@ -30,10 +30,17 @@ events:
     repeat: { count: 3, every_s: 86400, jitter_s: 600 }
     on: "{{params.server}}"
     fields: { user: "{{traveller.account}}", command: /opt/example/bin/service-status --all }
-  # The change the traveller raised before leaving (ITSM): standard, approved, for the server and the three days.
+  # The change the traveller raised before leaving (ITSM): standard, approved, one window a day round the sign-in and the command,
+  # so it covers nothing else on the server.
   - table: itsm_change_request
     at: "+00:00:00"
-    row: { number: "CHG?c3", type: standard, state: closed, approval: approved, short_description: "Remote administration while travelling", requested_by: "{{traveller.account}}", assigned_to: "{{traveller.account}}", cmdb_ci: "{{params.server}}", start_date: "+00:00:00", end_date: "+2d 12:00:00", closed_at: "+2d 13:00:00" }
+    row: { number: "CHG?c3d0", type: standard, state: closed, approval: approved, short_description: "Remote administration while travelling", requested_by: "{{traveller.account}}", assigned_to: "{{traveller.account}}", cmdb_ci: "{{params.server}}", start_date: "+00:00:00", end_date: "+02:00:00", closed_at: "+03:00:00" }
+  - table: itsm_change_request
+    at: "+1d 00:00:00"
+    row: { number: "CHG?c3d1", type: standard, state: closed, approval: approved, short_description: "Remote administration while travelling", requested_by: "{{traveller.account}}", assigned_to: "{{traveller.account}}", cmdb_ci: "{{params.server}}", start_date: "+1d 00:00:00", end_date: "+1d 02:00:00", closed_at: "+1d 03:00:00" }
+  - table: itsm_change_request
+    at: "+2d 00:00:00"
+    row: { number: "CHG?c3d2", type: standard, state: closed, approval: approved, short_description: "Remote administration while travelling", requested_by: "{{traveller.account}}", assigned_to: "{{traveller.account}}", cmdb_ci: "{{params.server}}", start_date: "+2d 00:00:00", end_date: "+2d 02:00:00", closed_at: "+2d 03:00:00" }
 task:
   title: SSH sign-ins as {{traveller.account}} from an outside address
   question: Why is {{traveller.account}} signing in over SSH from an address outside the company, and is the account compromised?
