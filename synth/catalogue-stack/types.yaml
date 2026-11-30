@@ -4,24 +4,24 @@ kind: types
 # account (one letter, a dot, a surname) also reads as a two-label name. address, account, domain, host, mac, url and
 # access_point keep the generic catalogue's patterns.
 types:
-  - { id: address, title: Address, pattern: '(?:\d{1,3}\.){3}\d{1,3}' }
-  - { id: account, title: Account, pattern: '[a-z]\.[a-z]{2,20}' }
-  - { id: domain, title: Domain, pattern: '(?=.{1,253}$)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}' }
-  - { id: host, title: Host, pattern: '[a-z]{2,6}-[a-z0-9]{2,12}' }
-  - { id: mac, title: MAC address, pattern: '(?:[0-9a-f]{2}:){5}[0-9a-f]{2}' }
+  - { id: address, title: Address, pattern: '(?:\d{1,3}\.){3}\d{1,3}', normalise: 'dotted quad, no leading zeros', stix: [ipv4-addr], tags: [network, time-sensitive] }
+  - { id: account, title: Account, pattern: '[a-z]\.[a-z]{2,20}', normalise: 'lower case, as the directory writes it', stix: [user-account], tags: [identity, personal-data] }
+  - { id: domain, title: Domain, pattern: '(?=.{1,253}$)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}', normalise: 'lower case, no trailing dot, IDN as punycode', stix: [domain-name], tags: [network] }
+  - { id: host, title: Host, pattern: '[a-z]{2,6}-[a-z0-9]{2,12}', normalise: 'lower case short name, no domain', stix: [x-oca-asset], tags: [asset] }
+  - { id: mac, title: MAC address, pattern: '(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', normalise: 'lower case, colon-separated pairs', stix: [mac-addr], tags: [network, asset] }
   # Sysmon writes a hash in upper case, FIM and OCSF in lower case: the type takes either, and the pivots compare lower().
-  - { id: hash, title: SHA-256 hash, pattern: '[0-9a-fA-F]{64}' }
-  - { id: url, title: URL, pattern: 'https?://[^\s"'']{1,2000}' }
-  - { id: access_point, title: Access point, pattern: 'ap-[a-z]-\d{2}' }
-  - { id: cve, title: CVE id, pattern: 'CVE-\d{4}-\d{4,7}' }
-  - { id: technique, title: ATT&CK technique, pattern: 'T\d{4}(?:\.\d{3})?' }
-  - { id: community_id, title: Community ID, pattern: '1:[A-Za-z0-9+/]{27}=' }
-  - { id: zeek_uid, title: Zeek connection uid, pattern: 'C[A-Za-z0-9]{17}' }
-  - { id: process_guid, title: Sysmon process GUID, pattern: '\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}' }
+  - { id: hash, title: SHA-256 hash, pattern: '[0-9a-fA-F]{64}', normalise: 'hex, 64 characters; compare in lower case', stix: [file], tags: [file, stable] }
+  - { id: url, title: URL, pattern: 'https?://[^\s"'']{1,2000}', normalise: 'as seen; scheme and host in lower case', stix: [url], tags: [network] }
+  - { id: access_point, title: Access point, pattern: 'ap-[a-z]-\d{2}', normalise: 'as the controller names it, lower case', stix: [x-oca-asset], tags: [network, asset] }
+  - { id: cve, title: CVE id, pattern: 'CVE-\d{4}-\d{4,7}', normalise: 'upper-case CVE prefix, as published', stix: [vulnerability], tags: [vulnerability] }
+  - { id: technique, title: ATT&CK technique, pattern: 'T\d{4}(?:\.\d{3})?', normalise: 'ATT&CK id: upper-case T, sub-technique after a dot', stix: [attack-pattern], tags: [behaviour] }
+  - { id: community_id, title: Community ID, pattern: '1:[A-Za-z0-9+/]{27}=', normalise: 'as computed (version 1, base64)', stix: [network-traffic], tags: [network, flow] }
+  - { id: zeek_uid, title: Zeek connection uid, pattern: 'C[A-Za-z0-9]{17}', normalise: 'as Zeek writes it, case kept', stix: [network-traffic], tags: [network, flow] }
+  - { id: process_guid, title: Sysmon process GUID, pattern: '\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}', normalise: 'upper-case hex in braces, as Sysmon writes it', stix: [process], tags: [endpoint] }
   # Free text and short numbers: never recognised in a question or a cell, since too much else matches them.
-  - { id: signature, title: Detection signature, pattern: '[A-Za-z0-9][A-Za-z0-9 ._:/()&-]{2,120}', recognise: false }
-  - { id: rule, title: Wazuh rule id, pattern: '\d{4,6}', recognise: false }
-  - { id: agent, title: Wazuh agent id, pattern: '\d{3,5}', recognise: false }
-  - { id: waf_event, title: WAF attack event id, pattern: '\d{1,12}', recognise: false }
+  - { id: signature, title: Detection signature, pattern: '[A-Za-z0-9][A-Za-z0-9 ._:/()&-]{2,120}', recognise: false, normalise: 'as the sensor writes it', stix: [], tags: [detection] }
+  - { id: rule, title: Wazuh rule id, pattern: '\d{4,6}', recognise: false, normalise: 'digits, no leading zeros', stix: [], tags: [detection] }
+  - { id: agent, title: Wazuh agent id, pattern: '\d{3,5}', recognise: false, normalise: 'digits, zero-padded to three, as Wazuh writes it', stix: [], tags: [endpoint] }
+  - { id: waf_event, title: WAF attack event id, pattern: '\d{1,12}', recognise: false, normalise: 'digits', stix: [], tags: [detection] }
   # A source of the catalogue, by its id: what a profile pivot starts from.
-  - { id: source, title: Source, pattern: '[a-z][a-z0-9_-]{1,40}', recognise: false }
+  - { id: source, title: Source, pattern: '[a-z][a-z0-9_-]{1,40}', recognise: false, normalise: 'a catalogue source id', stix: [], tags: [catalogue] }

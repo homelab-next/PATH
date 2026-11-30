@@ -54,7 +54,8 @@ const V062: Record<string, string> = {
   "sources/wazuh-agents.yaml": "8f2ef319dd15164f3aa42f685b77763a51b92d7b7724dee15894093ac2b0af90",
   "sources/wazuh-alerts.yaml": "229ac81643a58e82325e653ab12b4c3999fabe1e0a122934005aeb9de1db954f",
   "sources/wazuh-archive.yaml": "910a8e2bf396288343fab5ffd24c245052d7c0e06cfc7a00278be358e662ef9e",
-  "types.yaml": "b311ef56f6c90ad39b401323afbbf662450ba854c1ea247e7287fb49d9f9daf5",
+  // v0.8.0 (ruling C6) adds normalise, stix and tags to each type; this is the hash of types.yaml with them
+  "types.yaml": "e34545d3a95c76b395d34284a61b3b33117850c6fc51b1b8957ce2e8f14ee3d3",
 };
 const ROUTES = [
   "address_to_agent", "address_to_unifi_client", "address_blocked_from", "address_blocked_to", "address_conns_out", "address_conns_in", "address_to_dns_queries",

@@ -105,3 +105,14 @@ test("a column may state `native`, its source's own name for what it holds; unst
   const plain = load({ "types.yaml": bare, "s.yaml": src("name: a, type: t") });
   expect(Object.keys(plain.source("s")!.tables[0]!.columns[0]!)).toEqual(["name", "type", "meaning"]);
 });
+
+// Ruling C6: the stack catalogue's types carry normalise, stix (an empty list means none fits) and tags; the generic synthetic catalogue
+// and the sample keep their type files byte for byte (their goldens pin the hashes).
+test("every stack catalogue type states normalise, stix and tags", () => {
+  const r = Registry.load([{ path: SYNTH_CATALOGUE_STACK, trusted: true, credentials: [] }]);
+  expect(r.problems).toEqual([]);
+  for (const t of r.types()) {
+    expect([t.id, t.normalise !== undefined && t.normalise !== "", Array.isArray(t.stix), (t.tags ?? []).length > 0]).toEqual([t.id, true, true, true]);
+  }
+  expect(r.types().find((t) => t.id === "address")).toMatchObject({ normalise: "dotted quad, no leading zeros", stix: ["ipv4-addr"], tags: ["network", "time-sensitive"] });
+});

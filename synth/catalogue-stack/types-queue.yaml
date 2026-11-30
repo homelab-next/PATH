@@ -1,5 +1,5 @@
 kind: types
 # The types the stack's queue and its ITSM source add (slice 18). An alert id is digits, so it is never recognised in text.
 types:
-  - { id: alert, title: Wazuh alert id, pattern: '\d{10}\.\d{6}', recognise: false }
-  - { id: change, title: Change request, pattern: 'CHG\d{7}' }
+  - { id: alert, title: Wazuh alert id, pattern: '\d{10}\.\d{6}', recognise: false, normalise: 'seconds.fraction, as Wazuh writes it', stix: [], tags: [detection, time-sensitive] }
+  - { id: change, title: Change request, pattern: 'CHG\d{7}', normalise: 'upper-case CHG and seven digits', stix: [], tags: [itsm] }
