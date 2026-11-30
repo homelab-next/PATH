@@ -2,7 +2,7 @@
 /** The only place that makes elements. Text goes in as text nodes; tags and props are fixed lists; a link is made only for https. */
 export type Child = Node | string | number | null | undefined | false | Child[];
 export interface Props {
-  class?: string; id?: string; title?: string; name?: string;            // name → aria-label
+  class?: string; id?: string; title?: string; name?: string; label?: string;   // name → aria-label; label is an optgroup's group name
   role?: string; tabindex?: number; type?: string; value?: string; placeholder?: string; for?: string;
   disabled?: boolean; checked?: boolean; hidden?: boolean; readonly?: boolean; current?: boolean;   // current → aria-current="true"
   data?: Record<string, string>; aria?: Record<string, string>;
@@ -11,11 +11,11 @@ export interface Props {
 export type H = (tag: string, props?: Props | null, ...children: Child[]) => HTMLElement;
 
 export const TAGS: readonly string[] = [
-  "div", "span", "p", "h1", "h2", "h3", "header", "footer", "main", "nav", "section", "article", "aside", "button", "input", "textarea", "select", "option", "label",
+  "div", "span", "p", "h1", "h2", "h3", "header", "footer", "main", "nav", "section", "article", "aside", "button", "input", "textarea", "select", "option", "optgroup", "label",
   "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "pre", "code", "time", "details", "summary", "form", "fieldset", "legend", "kbd", "dl", "dt", "dd",
 ];
-const PROPS = new Set(["class", "id", "title", "name", "role", "tabindex", "type", "value", "placeholder", "for", "disabled", "checked", "hidden", "readonly", "current", "data", "aria", "on"]);
-const TEXT_ATTRS: Record<string, string> = { class: "class", id: "id", title: "title", role: "role", type: "type", placeholder: "placeholder", for: "for" };
+const PROPS = new Set(["class", "id", "title", "name", "label", "role", "tabindex", "type", "value", "placeholder", "for", "disabled", "checked", "hidden", "readonly", "current", "data", "aria", "on"]);
+const TEXT_ATTRS: Record<string, string> = { class: "class", id: "id", title: "title", label: "label", role: "role", type: "type", placeholder: "placeholder", for: "for" };
 const BOOLEAN_ATTRS = ["disabled", "checked", "hidden", "readonly"] as const;
 const KEY = /^[a-z][a-z0-9-]*$/;
 
