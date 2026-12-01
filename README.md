@@ -237,6 +237,12 @@ bun run synth <synth> --layout stack --org --variants 3 --days 4 --users 12 --ho
 
 The five tables are modelled, not any real product's schema, and they hold invented people only. They are marked TLP:AMBER (`org-hr`, `helpdesk`, `entitlements`) and TLP:GREEN (`org-assets`, the unit's hosts and applications). Their presence is the owner's open question Q3 and is provisional. A build without `--org` writes exactly the bytes v0.8.3 wrote. The details (the role matrix, the storylines, the truth files and the limits) are in `docs/org-company.md`.
 
+**The insider layer (v0.10.0).** `--insider` (only with `--org`; `insider: true` in the params) adds four modelled tables under the org: `badge_events` and `file_access` and `data_inventory` (TLP:AMBER, compartment `insider`), and `exercise_registry` (TLP:RED, compartment `exercise`). Six storylines in three harmful/benign pairs (`departing-insider`/`role-change`, `borrowed-badged-out`/`holder-badged-in`, `exercise-intrusion`/`exercise-activity`) route to `insider-inquiry` and carry the label parts `inquiry`, `deconfliction` and `notify`. The `compartment` field is a label only; enforcement is a future access layer. Details and limits are in `docs/org-company.md`.
+
+```sh
+bun run synth <synth> --layout stack --org --insider
+```
+
 ## Configuration
 
 One YAML file. It is `--config <path>`, else `$PIVOT_CONFIG`, else `~/.config/pivot/config.yaml`, else the defaults below. A key that is not listed is refused by name. A relative path is relative to the file; `~` is the home folder.
@@ -375,7 +381,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.9.0"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.10.0"`.
 
 ## Licence
 

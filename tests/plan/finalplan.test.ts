@@ -41,13 +41,13 @@ test("R18's five picks give exactly R18's tree and summary", () => {
   expect(summaryLine(p)).toBe("5 goal(s) committed · 4 distinct lookup(s) to run · weakest evidence weak · highest cost M · 2 gated hop(s)");
 });
 test("the JSON: ids in preorder, goals per hop in plan goal order, reached_by, key order, and the schema holds", () => {
-  const text = planJson(assemblePlan(five()), "0.9.0");
+  const text = planJson(assemblePlan(five()), "0.10.0");
   expect(text.endsWith("}\n")).toBe(true);
   const j = JSON.parse(text);
   expect(Object.keys(j)).toEqual(["format", "version", "path_version", "starts", "goals", "hops", "summary"]);
   expect(j.format).toBe("path-plan");
   expect(j.version).toBe(1);
-  expect(j.path_version).toBe("0.9.0");
+  expect(j.path_version).toBe("0.10.0");
   expect(j.hops.map((h: { id: string; pivot: string; parent: string | null }) => [h.id, h.pivot, h.parent])).toEqual([
     ["h1", "ip_to_aws_account", null], ["h2", "aws_account_to_domain", "h1"], ["h3", "email_to_actor", null], ["h4", "email_to_customer", null],
   ]);
@@ -67,8 +67,8 @@ test("the 120 orders of the five picks give identical bytes", () => {
   const perms = (xs: number[]): number[][] => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((r) => [x, ...r])));
   const all = perms([0, 1, 2, 3, 4]);
   expect(all.length).toBe(120);
-  const want = planJson(assemblePlan(five()), "0.9.0");
-  for (const o of all) expect(planJson(assemblePlan(five(o)), "0.9.0")).toBe(want);
+  const want = planJson(assemblePlan(five()), "0.10.0");
+  for (const o of all) expect(planJson(assemblePlan(five(o)), "0.10.0")).toBe(want);
 });
 test("picks aws_account and domain share their first hop (it merges)", () => {
   const d = addRoute(addRoute(empty, "type:aws_account", [IP_ACC]), "type:domain", [IP_ACC, ACC_DOM]);
@@ -104,7 +104,7 @@ test("the empty plan: zero summary, nulls in the JSON", () => {
   const p = assemblePlan({ starts: [], goals: [], picks: [] });
   expect(summaryLine(p)).toBe("0 goal(s) committed · 0 distinct lookup(s) to run · weakest evidence none · highest cost none · 0 gated hop(s)");
   expect(treeLines(p)).toEqual([]);
-  const j = JSON.parse(planJson(p, "0.9.0"));
+  const j = JSON.parse(planJson(p, "0.10.0"));
   expect(j.summary).toEqual({ goals_committed: 0, lookups: 0, weakest_evidence: null, highest_cost: null, gated_hops: 0 });
   expect(validate(PLAN_JSON_SCHEMA, j)).toEqual([]);
 });
@@ -115,7 +115,7 @@ test("a column start and a column goal, and an inventory goal", () => {
     picks: [],
   };
   const p = assemblePlan(addRoute(d, "column:cloud.ec2_ips.account_id", [IP_ACC]));
-  const j = JSON.parse(planJson(p, "0.9.0"));
+  const j = JSON.parse(planJson(p, "0.10.0"));
   expect(j.starts).toEqual([{ key: "column:netlog.zone_01.client_ip", kind: "column", type: "ip", column: "netlog.zone_01.client_ip" }]);
   expect(j.goals[0]).toEqual({ key: "column:cloud.ec2_ips.account_id", kind: "column", type: null, column: "cloud.ec2_ips.account_id", inventory: null, committed: true, reached_by: ["h1"] });
   expect(j.goals[1]).toEqual({ key: "inventory:actor_kb", kind: "inventory", type: null, column: null, inventory: "actor_kb", committed: false, reached_by: [] });
@@ -128,11 +128,11 @@ test("a column start and a column goal, and an inventory goal", () => {
 test("removePick, then adding it back, gives the same bytes; the draft is never mutated", () => {
   const d = five();
   const frozen = JSON.stringify(d);
-  const bytes = planJson(assemblePlan(d), "0.9.0");
+  const bytes = planJson(assemblePlan(d), "0.10.0");
   const less = removePick(d, 2);
   expect(JSON.stringify(d)).toBe(frozen);
   expect(less.picks.length).toBe(4);
-  expect(planJson(assemblePlan(addRoute(less, "type:aws_account", [IP_ACC])), "0.9.0")).toBe(bytes);
+  expect(planJson(assemblePlan(addRoute(less, "type:aws_account", [IP_ACC])), "0.10.0")).toBe(bytes);
   expect(JSON.stringify(d)).toBe(frozen);
   assemblePlan(d);
   expect(JSON.stringify(d)).toBe(frozen);
@@ -147,7 +147,7 @@ test("finalplan.ts and plan-schema.ts import only types and ./explorer-types", (
 });
 test("docs/plan-json.md holds the example JSON this test generates, byte for byte", () => {
   const doc = readFileSync(join(import.meta.dir, "..", "..", "docs", "plan-json.md"), "utf8");
-  const example = planJson(assemblePlan(five()), "0.9.0");
+  const example = planJson(assemblePlan(five()), "0.10.0");
   expect(doc).toContain("```json\n" + example + "```");
 });
 const DOM_X = hop("domain_to_whois", "domain", ["whois_record"], "dnsdb.whois.domain", ["dnsdb.whois.registrant"]);

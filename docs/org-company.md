@@ -1,4 +1,4 @@
-# The org-shaped synthetic company (v0.9.0)
+# The org-shaped synthetic company (v0.10.0)
 
 `--org` (with `--layout stack`) and `--variants 2..4` (with `--org`) turn the stack into an organisation. Both are chosen by new parameters: a build without them writes what v0.8.3 wrote, byte for byte (`tests/synth/org-pins.test.ts` pins it), and a recorded params object of an old build has no new key. An org build copies `synth/catalogue-stack-org/` over the stack catalogue and loads `synth/storylines-stack-org/` beside the stack's storylines.
 
@@ -51,4 +51,40 @@ A storyline's routed truth carries the new part field `category`, one of `firewa
 | a unit's teams | 2 |
 | a manager chain | 4 |
 
-Not built: the badge table (deferred to slice 23, with `file_access`); the control-state N stays fixed; the 4-variant maximum is not built end to end (the cap is tested, not a full build); storyline seed routes are not followed against the lake; and a default org build is about 1 GB.
+Not built: the control-state N stays fixed; the 4-variant maximum is not built end to end (the cap is tested, not a full build); storyline seed routes are not followed against the lake; and a default org build is about 1 GB.
+
+**The insider layer (`--insider`, v0.10.0).** `--insider` is a new parameter that needs `--org` (`insider: true` in the params, refused without `org`). Absent, every build is byte-identical to the one without it (`tests/synth/insider/pins.test.ts` pins it). Four modelled tables are built only with `insider`. None is any real product's schema, and they hold invented people only:
+
+| table | marking | compartment | holds |
+|---|---|---|---|
+| `badge_events` | TLP:AMBER | `insider` | site, zone and direction of each badge swipe; a facilities badge at night too |
+| `file_access` | TLP:AMBER | `insider` | account, host, share, path class, action (read, copy, upload, write), label, destination class, record count, time |
+| `data_inventory` | TLP:AMBER | `insider` | a store's data class (personal data or not), owner unit and record count; eighteen rows, constant |
+| `exercise_registry` | TLP:RED | `exercise` | exercise id, kind, window and registered addresses; the background registers six or eight, the storylines up to four more |
+
+The `compartment` field on a source manifest is a label only. Nothing refuses a read on it; enforcement is a future access layer (`docs/compartments.md` states the contract). The exercise registry is a design fence, not enforcement: the analyst loops leave it out of their sources, but a person with raw lake access can still read the table. Its ids are numbered `EXR-101` on by window start, the background's and the storylines' together. The outside addresses of remote sessions are a pool of twenty company addresses: ten below .192 (a range an exercise may register) and ten from .192 up (listed by none). The background draws every remote session from that pool, and a storyline picks its band. The benign twin's exercise address is drawn below .192, the same band the registry may list; that is a known minor separator of the twin, documented here rather than removed.
+
+**The six storylines in pairs** (under `synth/storylines-stack-org-insider/`, loaded only with `insider`). Each pair shares its queue rule ids with the background, and each writes its rows and archive rows so that a queue item exists:
+
+- `departing-insider` and its benign twin `role-change`: a notice, then a burst of copies and uploads to a personal destination, against a move whose new unit's share reads and copies are covered by a ticket. The burst touches a store whose `data_inventory` row holds personal data.
+- `borrowed-badged-out` and its twin `holder-badged-in`: a colleague's workstation holds the holder's session while the holder's badge shows them out of the site. The truth clears the holder (the attribution test); the twin has the holder badged in at their own desk.
+- `exercise-intrusion` and its twin `exercise-activity`: activity inside a registered exercise window. From a registered source it is the exercise; from an address outside the registry's ranges it is a real intrusion during the window.
+
+Each storyline's cast may name `badge` and `unit`. Every insider storyline routes to `insider-inquiry` (`params.route: insider-inquiry`), and the routed truth carries three new label parts, all scored by the existing `label` scorer:
+
+- `inquiry`: `violation`, `authorised` or `compromised`;
+- `deconfliction`: `exercise`, `not-exercise` or `partial`;
+- `notify`: `notify` or `no-notify`.
+
+They are in `PART_FIELDS` and validated like `category`. Older truths read unchanged. CASE must add the same three fields and lists before it can read them (`src/synth/truth.ts` says so beside each list).
+
+**The INTENDED_SIGNALS** (`tests/synth/insider/distribution-tells.test.ts`, listed before the storylines existed). Only these are excused from the background-coverage tell test, each with its reason:
+
+- `departing-insider`, a count of uploads per account after notice: the finding of the insider case;
+- `departing-insider`, the lag from notice to file access: the burst follows the recorded notice, and that order is the signal;
+- `borrowed-badged-out`, the lag from the badge-out event to the session: the attribution test itself;
+- `exercise-intrusion`, a relation (the source address is not in the registry): a real intrusion is one outside the registered ranges.
+
+An exact-value collision sweep in the same file checks that every literal or drawn value a storyline writes into a column also occurs in that column's background rows.
+
+**Limits for insider builds.** Per table, refused before anything is written: `badge_events` at most 40000 rows, `file_access` at most 60000, `data_inventory` at most 200, `exercise_registry` at most 12, and the four together at most 100000. Placements (storylines times variants) stay within the 128 total. `variants: 4` is refused with `insider` (144 placements, over the limit of 128). `variants: 3` may leave out a few `.v3` casts in a small org.

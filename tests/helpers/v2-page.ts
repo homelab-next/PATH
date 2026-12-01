@@ -45,7 +45,7 @@ export function v2Api(p: V2Page, over: Partial<Api> = {}): Api & { calls: { name
   const calls: { name: string; args: unknown }[] = [];
   const no = (what: string) => async (): Promise<never> => { throw new Error(`the page called ${what}`); };
   const base: Api = {
-    health: async () => ({ ok: true, version: "0.9.0", run_enabled: false, goals_enabled: false, problems: 0 }),
+    health: async () => ({ ok: true, version: "0.10.0", run_enabled: false, goals_enabled: false, problems: 0 }),
     catalogue: no("catalogue"), recognise: no("recognise"), routes: no("routes"), explore: no("explore"), planGoals: no("planGoals"),
     graph: async () => p.graph,
     exploreV2: async (req) => answerOf(p, req),
