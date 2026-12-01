@@ -226,6 +226,17 @@ The firewall is not a table of its own: it is the archive's `unifi-cef` decoder,
 
 **The explorer on the stack catalogue.** The explorer is not changed in v0.6.0. Over the stack's 53 route pivots and seventeen types, every single-goal plan between two distinct types completes at five hops, and so does each storyline's start with its truth's entity types as goals. At the default six hops every pair still returns routes, but 5 of the 272 single-goal plans stop at the 100,000-step cap; such a plan says it is incomplete. From v0.7.0 the explorer walks chains only (a minimal route is a chain from a start, each hop starting from a type its predecessor reached first) and leaves a chain that cannot arrive in the hops left; its plans are byte-identical but for `steps`, and on the stack catalogue no single-goal plan stops, at five hops or six.
 
+### The org-shaped company (v0.9.0)
+
+A stack build can also be shaped as an organisation: `--org` (only with `--layout stack`) adds three business units (`unit-a`, `unit-b`, `unit-c`, invented; `unit-c` holds the OT segment), their teams and manager chains, five person-level tables (`org_people`, `hr_events`, `helpdesk_tickets`, `org_entitlements`, `org_unit_assets`), nineteen storylines in harmful/benign pairs, and a truth for each queue item's route. `--variants N` (2 to 4, only with `--org`) places every storyline N times, each variant with its own cast and a neutral key.
+
+```sh
+bun run synth <synth> --layout stack --org                           # the org-shaped company, one variant per storyline
+bun run synth <synth> --layout stack --org --variants 3 --days 4 --users 12 --hosts 16 --sites 2 --volume 0.05
+```
+
+The five tables are modelled, not any real product's schema, and they hold invented people only. They are marked TLP:AMBER (`org-hr`, `helpdesk`, `entitlements`) and TLP:GREEN (`org-assets`, the unit's hosts and applications). Their presence is the owner's open question Q3 and is provisional. A build without `--org` writes exactly the bytes v0.8.3 wrote. The details (the role matrix, the storylines, the truth files and the limits) are in `docs/org-company.md`.
+
 ## Configuration
 
 One YAML file. It is `--config <path>`, else `$PIVOT_CONFIG`, else `~/.config/pivot/config.yaml`, else the defaults below. A key that is not listed is refused by name. A relative path is relative to the file; `~` is the home folder.
@@ -364,7 +375,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.8.3"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.9.0"`.
 
 ## Licence
 

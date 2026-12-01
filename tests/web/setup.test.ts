@@ -182,7 +182,7 @@ test("Suggest with no model: the offline mapping fills the refs, shows its note,
 test("Suggest with a model configured calls planGoals and fills from the checked proposal", async () => {
   d = dom();
   const store = v2Store(p);
-  store.update({ health: { ok: true, version: "0.8.3", run_enabled: false, goals_enabled: true, problems: 0 }, refs: { starts: [{ kind: "type", type: "ip" }], goals: [] } });
+  store.update({ health: { ok: true, version: "0.9.0", run_enabled: false, goals_enabled: true, problems: 0 }, refs: { starts: [{ kind: "type", type: "ip" }], goals: [] } });
   const api = v2Api(p, {
     planGoals: async () => ({ ok: true, proposal: { goals: [{ goal: { kind: "type", type: "domain" }, key: "type:domain", why: "w", reachable: true }, { goal: { kind: "inventory", inventory: "actor_kb" }, key: "inventory:actor_kb", why: "w", reachable: true }], starts: [], start_types: [{ type: "email", why: "w", from: "model" }], dropped: [], note: "n", model: "stand-in" } }),
   });
