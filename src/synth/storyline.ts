@@ -824,7 +824,7 @@ function networkOf(row: Row, company: Company): string {
 }
 
 /** A stack row's time moved off its scheduled whole second or minute (identity in the generic layout, which draws nothing). */
-type Shift = (ms: number, table: string) => number;
+type Shift = (ms: number, table: string, col?: string) => number;
 const NO_SHIFT: Shift = (ms) => ms;
 
 function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT): { table: string; row: Row; ms: number }[] {
@@ -862,7 +862,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
         const m = ORG_TABLE_SET.has(tb.name) ? signedMs(v) : ((x) => (x === null ? null : offsetMs(x)))(OFFSET.exec(v));
         if (m !== null) {
           // an org time as the background's: an HR effective date is a day (midnight, as the background's), any other offset time moves off its scheduled whole minute like a primary time
-          row[c.name] = iso(tb.name === "hr_events" && c.name === "effective_at" ? Math.floor((startMs + m) / DAY) * DAY : ORG_TABLE_SET.has(tb.name) ? shift(startMs + m, tb.name) : startMs + m);
+          row[c.name] = iso(tb.name === "hr_events" && c.name === "effective_at" ? Math.floor((startMs + m) / DAY) * DAY : ORG_TABLE_SET.has(tb.name) ? shift(startMs + m, tb.name, c.name) : startMs + m);
           continue;
         }
       }
@@ -905,10 +905,19 @@ function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]
     const n = e.repeat === null ? 1 : e.repeat.over !== null ? cast[e.repeat.over]!.length : e.repeat.count!;
     return Array.from({ length: n }, (_, k) => startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)));
   }))].sort((a, b) => a - b);
-  return (ms, table) => {
-    if (WHOLE_MINUTE_TABLES.has(table)) return ms;
-    const next = scheduled.find((x) => x > ms) ?? Number.POSITIVE_INFINITY;
-    const dayEnd = Math.floor(ms / DAY) * DAY + DAY;
+  return (ms0, table, col) => {
+    const next0 = scheduled.find((x) => x > ms0) ?? Number.POSITIVE_INFINITY;
+    const dayEnd0 = Math.floor(ms0 / DAY) * DAY + DAY;
+    let ms = ms0;
+    // an org time's minute of the hour falls as the background's do, not on the scheduled whole hour: up to 59 whole minutes later, within the same bounds
+    if (ORG_TABLE_SET.has(table) && ms0 % (60 * S) === 0) {
+      const room = Math.min(59, Math.floor((Math.min(next0, dayEnd0) - ms0 - 1) / (60 * S)));
+      if (room > 0) ms = ms0 + shape.int(0, room) * 60 * S;
+    }
+    // an org time that is a whole minute in the background (HR times, a last use) keeps its whole-minute seconds
+    if (WHOLE_MINUTE_TABLES.has(table) || (table === "org_entitlements" && col === "last_used_at")) return ms;
+    const next = next0;
+    const dayEnd = dayEnd0;
     const room = ms % (60 * S) === 0 ? 60 * S - 1 : ms % S === 0 ? S - 1 : 0;
     const cap = Math.min(room, next - ms - 1, dayEnd - ms - 1);
     if (cap <= 0) return ms;

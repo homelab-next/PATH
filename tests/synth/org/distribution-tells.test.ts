@@ -162,6 +162,10 @@ test("the distributions: every feature a storyline's rows show is one the backgr
     t.add(`${table}.${col}`, `tod=${Math.floor(d.getUTCHours() / 6)}`, ids);
     t.add(`${table}.${col}`, `tod0=${d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0}`, ids);
     t.add(`${table}.${col}`, `sec0=${d.getUTCSeconds() === 0}`, ids);
+    t.add(`${table}.${col}`, `min0=${d.getUTCMinutes() === 0}`, ids);
+    t.add(`${table}.${col}`, `min=${Math.floor(d.getUTCMinutes() / 15)}`, ids);
+    t.add(`${table}.${col}`, `min:sec0=${d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0}`, ids);
+    t.add(`${table}.${col}`, `sec=${Math.floor(d.getUTCSeconds() / 15)}`, ids);
     t.add(`${table}.${col}`, `ms0=${d.getUTCMilliseconds() === 0}`, ids);
   }
   // per-actor counts (over background and storylines together, as an analyst sees them), by the actor's person row's status
