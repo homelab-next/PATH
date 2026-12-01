@@ -15,7 +15,7 @@ export const MAX_ROLE_ENTITLEMENTS = 8;
 export const EXCESS_SHARE = 0.015;
 export const DORMANT_SHARE = 0.02;
 /** Background holders of the `mfa-exempt` grant (a ticket-backed exemption from the sign-in code prompt), as a share of users (at least one). */
-export const MFA_EXEMPT_SHARE = 0.02;
+export const MFA_EXEMPT_SHARE = 0.08;
 
 export interface OrgCounts {
   join: number; move: number; notice: number; leave: number; leave_of_absence: number;

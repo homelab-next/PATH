@@ -130,6 +130,22 @@ export function planOf(c: Company): Plan {
   return p;
 }
 
+/**
+ * When a covering ticket is opened and resolved around the grant it covers. A request is opened minutes to hours before the grant (or, for a third of them, written up
+ * after it), and the helpdesk closes it at the grant or some minutes to hours after (a storyline's covered grant takes the same spread, so neither lag is a mark).
+ */
+function coverLags(r: Rng, granted: number, tEnd: number): { opened: number; resolved: number } {
+  if (r.chance(0.35)) {
+    // a request logged after the fact: the grant was made on a call, the ticket written up and closed later
+    const opened = granted + r.int(1, 300) * MINUTE;
+    return { opened: Math.min(opened, tEnd - 2000), resolved: Math.min(opened + r.int(5, 240) * MINUTE, tEnd - 1000) };
+  }
+  const opened = granted - (r.chance(0.4) ? r.int(10, 59) : r.int(60, 400)) * MINUTE;
+  const k = r.int(0, 2);
+  const after = k === 0 ? 0 : k === 1 ? r.int(1, 59) * MINUTE : r.int(60, 480) * MINUTE;
+  return { opened, resolved: Math.min(granted + after, tEnd - 1000) };
+}
+
 function makePlan(c: Company): Plan {
   const p = c.params;
   const org = orgOf(c);
@@ -193,12 +209,29 @@ function makePlan(c: Company): Plan {
   }
   const rows = drafts.map((d) => {
     const rec = Math.min(days - 1, d.eff + r.int(0, 2));
-    return { d, recorded: at(rec) + 8 * HOUR + r.int(0, 9 * 60 - 1) * MINUTE };
+    // mostly office hours, some at any hour of the day (a notice sent in the evening)
+    return { d, recorded: at(rec) + (r.chance(0.7) ? 8 * HOUR + r.int(0, 9 * 60 - 1) * MINUTE : r.int(0, 24 * 60 - 1) * MINUTE) };
   }).sort((x, y) => x.recorded - y.recorded || byString(x.d.account, y.d.account) || byString(x.d.kind, y.d.kind));
   const events: Row[] = rows.map(({ d, recorded }, i) => ({
     id: `HRE${String(i + 1).padStart(6, "0")}`, recorded_at: iso(recorded), effective_at: iso(at(d.eff)), account: d.account, kind: d.kind, from_unit: d.from, to_unit: d.to,
     manager: mem(d.account).manager, ticket: d.ticket ? `HR${String(100_001 + i)}` : null,
   }));
+
+  // ---- the tickets a person opens around their own join or move: the helpdesk's usual first requests (an account, a folder, a tool), a day's or so after the event is recorded
+  const rH = stream(p.seed, "stack:org:hrtickets");
+  const eventTickets: Cover[] = [];
+  for (const { d, recorded } of rows) {
+    if ((d.kind !== "join" && d.kind !== "move") || !rH.chance(0.6)) continue;
+    const opened = recorded + rH.int(10, 20 * 60) * MINUTE;
+    if (opened >= tEnd - HOUR) continue;
+    const user = userOf(c, d.account);
+    const t = rH.pick(TICKET_POOL.filter((x) => x.category === "access" || x.category === "account" || x.category === "other"));
+    const host = rH.chance(0.7) ? user.host : null;
+    eventTickets.push({ day: Math.floor((opened - t0) / DAY), row: {
+      opened_at: iso(opened), requester: d.account, host, category: t.category, text: t.text.replace("{host}", host ?? user.host ?? "my laptop").replace("{app}", rH.pick(ORG_APPS)), state: "resolved",
+      resolution: rH.pick(RESOLUTIONS[t.category]), resolved_at: iso(Math.min(opened + rH.int(10, 48 * 60) * MINUTE, tEnd - 1000)), assigned_group: GROUP[t.category],
+    } });
+  }
 
   // ---- what the storylines told the plan
   const keep = new Set<string>();
@@ -240,7 +273,7 @@ function makePlan(c: Company): Plan {
     g.row.last_used_at = iso(lo + rE.int(0, Math.floor((dormantAt - lo) / MINUTE)) * MINUTE);
   }
   // a small excess: a grant outside the matrix, each with a covering helpdesk ticket (an access request resolved by that grant)
-  const covers: Cover[] = [];
+  const covers: Cover[] = [...eventTickets];
   const excessPool = rE.shuffle(org.members.filter((m) => !states.get(m.account)!.hasEvent && !heads.has(m.account)).map((m) => m.account).sort(byString));
   let made = 0;
   for (const a of excessPool) {
@@ -251,14 +284,14 @@ function makePlan(c: Company): Plan {
     const ent = rE.pick(options);
     const day = rE.int(0, days - 1);
     const granted = at(day) + 9 * HOUR + rE.int(0, 479) * MINUTE;
-    const opened = granted - rE.int(10, 200) * MINUTE;
+    const lag = coverLags(rE, granted, tEnd);
     const used = Math.min(Math.max(tEnd - rE.int(1, 60 * 24 * 60) * MINUTE, granted + MINUTE), tEnd - 1000);
     entitlements.push({ account: a, entitlement: ent, granted_at: iso(granted), granted_by: rE.pick(grantors), last_used_at: iso(used) });
     held.add(`${a}|${ent}`);
     const user = userOf(c, a);
     covers.push({ day, row: {
-      opened_at: iso(opened), requester: a, host: user.host, category: "access", text: rE.pick(COVER_TEXTS).replace("{ent}", ent), state: "resolved",
-      resolution: `granted ${ent}`, resolved_at: iso(granted), assigned_group: GROUP.access,
+      opened_at: iso(lag.opened), requester: a, host: user.host, category: "access", text: rE.pick(COVER_TEXTS).replace("{ent}", ent), state: "resolved",
+      resolution: `granted ${ent}`, resolved_at: iso(lag.resolved), assigned_group: GROUP.access,
     } });
     made++;
   }
@@ -270,13 +303,13 @@ function makePlan(c: Company): Plan {
   for (const a of mfaPool.slice(0, counts.mfa_exempt)) {
     const day = rM.int(0, days - 1);
     const granted = at(day) + 9 * HOUR + rM.int(0, 479) * MINUTE;
-    const opened = granted - rM.int(10, 200) * MINUTE;
+    const lag = coverLags(rM, granted, tEnd);
     const used = Math.min(Math.max(tEnd - rM.int(1, 60 * 24 * 60) * MINUTE, granted + MINUTE), tEnd - 1000);
     entitlements.push({ account: a, entitlement: MFA_EXEMPT, granted_at: iso(granted), granted_by: rM.pick(grantors), last_used_at: iso(used) });
     const emergency = rM.chance(0.5);
     covers.push({ day, row: {
-      opened_at: iso(opened), requester: a, host: userOf(c, a).host, category: "account", text: emergency ? MFA_EMERGENCY_TEXT : MFA_TRAVEL_TEXT, state: "resolved",
-      resolution: `granted ${MFA_EXEMPT}`, resolved_at: iso(granted), assigned_group: GROUP.account,
+      opened_at: iso(lag.opened), requester: a, host: userOf(c, a).host, category: "account", text: emergency ? MFA_EMERGENCY_TEXT : MFA_TRAVEL_TEXT, state: "resolved",
+      resolution: `granted ${MFA_EXEMPT}`, resolved_at: iso(lag.resolved), assigned_group: GROUP.account,
     } });
   }
 
@@ -302,7 +335,8 @@ function tickets(c: Company, day: number): Row[] {
     const user = userOf(c, who.account);
     const t = r.pick(TICKET_POOL);
     const host = r.chance(0.7) ? user.host : null;
-    const opened = dayStart(p, day) + 6 * HOUR + r.int(0, 12 * 3600 - 1) * 1000;
+    // mostly office hours, some at any hour (a request sent from home, a night shift)
+    const opened = dayStart(p, day) + (r.chance(0.85) ? 6 * HOUR + r.int(0, 12 * 3600 - 1) * 1000 : r.int(0, 24 * 3600 - 1) * 1000);
     const text = t.text.replace("{host}", host ?? user.host ?? "my laptop").replace("{app}", r.pick(ORG_APPS));
     const recent = tEnd - opened < 3 * DAY;
     const open = recent && r.chance(0.5);

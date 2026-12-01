@@ -860,7 +860,11 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
       if (v === null || v === undefined) continue;
       if (stack && typeof v === "string" && OFFSET_COLUMNS[tb.name]?.includes(c.name)) {
         const m = ORG_TABLE_SET.has(tb.name) ? signedMs(v) : ((x) => (x === null ? null : offsetMs(x)))(OFFSET.exec(v));
-        if (m !== null) { row[c.name] = iso(startMs + m); continue; }
+        if (m !== null) {
+          // an org time as the background's: an HR effective date is a day (midnight, as the background's), any other offset time moves off its scheduled whole minute like a primary time
+          row[c.name] = iso(tb.name === "hr_events" && c.name === "effective_at" ? Math.floor((startMs + m) / DAY) * DAY : ORG_TABLE_SET.has(tb.name) ? shift(startMs + m, tb.name) : startMs + m);
+          continue;
+        }
       }
       const text = typeof v === "string" ? render(v, s, cast, each, event) : v;
       if (c.sql === "INTEGER") {
@@ -887,9 +891,9 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 }
 
 /** The tables whose background times fall on whole seconds (SafeLine's event time is its epoch-second start_at). */
-const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events"]);
+const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events", "helpdesk_tickets", "org_entitlements"]);
 /** The tables whose background times fall on whole minutes (an ITSM's change times): never shifted, and no draw is spent on them. */
-const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request"]);
+const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request", "hr_events"]);
 
 /**
  * The stack's shift of a storyline's times, from the storyline's shape stream: a time on a whole minute moves up to 59.999 s

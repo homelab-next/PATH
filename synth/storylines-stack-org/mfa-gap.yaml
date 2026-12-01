@@ -21,11 +21,11 @@ task:
   want: account
   seed_route: [account_to_entitlements]
 truth:
-  summary: "3 accounts of the unit of {{who.account}} hold mfa-exempt."
+  summary: "3 accounts of the unit of {{who.account}} hold mfa-exempt with no ticket granting it."
   entities:
     - { role: unit-member, type: account, value: "{{who.account}}" }
   findings:
-    - { claim: "3 accounts hold mfa-exempt: {{deviating.account}}", likelihood: almost certain, confidence: high }
+    - { claim: "3 accounts hold mfa-exempt with no ticket granting it: {{deviating.account}}", likelihood: almost certain, confidence: high }
   claims_weight: 40
   parts:
     - { id: deviations, scorer: metric, field: items, weight: 60, truth: 3, tolerance: 0, select: "mfa-gap" }

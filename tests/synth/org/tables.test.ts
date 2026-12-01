@@ -162,12 +162,13 @@ test("entitlements: role matrix grants, a small covered excess, a small dormant,
     if (people.get(acc)!.status === "left" && !held.has(acc)) continue;
     for (const x of ROLE_MATRIX[m.role]!) expect(held.get(acc)?.has(x)).toBe(true);
   }
-  // each excess grant has a covering helpdesk ticket: an access request by the account, resolved by that grant at the grant's time
+  // each excess grant has a covering helpdesk ticket: an access request by the account, resolved by that grant around the grant's time
   for (const e of excess) {
     const cover = w.rows.helpdesk_tickets!.find((t) => t.requester === e.account && (t.category === "access" || e.entitlement === "mfa-exempt") && t.resolution === `granted ${e.entitlement}`);
     expect(cover).toBeDefined();
-    expect(cover!.resolved_at).toBe(e.granted_at);
-    expect(Date.parse(String(cover!.opened_at))).toBeLessThanOrEqual(Date.parse(String(e.granted_at)));
+    expect(Math.abs(Date.parse(String(cover!.resolved_at)) - Date.parse(String(e.granted_at)))).toBeLessThan(86_400_000); // resolved around the grant, before or after (a spread, as a storyline's covered grant has)
+    expect(Math.abs(Date.parse(String(cover!.opened_at)) - Date.parse(String(e.granted_at)))).toBeLessThan(86_400_000);
+    expect(Date.parse(String(cover!.resolved_at))).toBeGreaterThanOrEqual(Date.parse(String(cover!.opened_at)));
   }
   const dormant = w.rows.org_entitlements!.filter((e) => Date.parse(String(e.last_used_at)) < end - 90 * DAY);
   expect(dormant.length).toBe(Math.max(1, Math.round(0.02 * MONTH.users)));
