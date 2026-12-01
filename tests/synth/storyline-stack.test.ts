@@ -93,7 +93,7 @@ test("tables a stack storyline may not write, hand-written JSON and kinds in a g
   const gen = (text: string, sentence: string): void => expect(refusedWith(text, "generic")).toBe(`storyline fixture-spray: ${sentence}`);
   gen(g((o) => { o.events[1] = { kind: "sshd.accepted", at: "+00:12:30", on: "srv-db01", fields: {} }; }), "events[1] names an event kind, which only a stack storyline may; a generic storyline writes rows with table: and row:");
   gen(g((o) => { o.events[1].row.user = "{{event.guid}}"; }), "events[1].row.user uses {{event.guid}}, and an event has no guid (ts, index)");
-  expect(refusedWith(spray((o) => { o.events[1].fields.user = "{{event.colour}}"; }), "stack")).toBe("storyline fixture-stack-spray: events[1].fields.user uses {{event.colour}}, and an event has no colour (ts, index, guid, uid, hex, num)");
+  expect(refusedWith(spray((o) => { o.events[1].fields.user = "{{event.colour}}"; }), "stack")).toBe("storyline fixture-stack-spray: events[1].fields.user uses {{event.colour}}, and an event has no colour (ts, index, guid, uid, hex, num, size)");
 });
 
 // ---- Step 1: placing ---------------------------------------------------------------------------------------------------

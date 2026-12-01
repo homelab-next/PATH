@@ -67,7 +67,14 @@ test("with insider on (and its storylines left out), every table an org build ha
   const only = buildSynth(join(base, "only"), { ...P, insider: true }, { only: originals });
   const a = new Database(plain.lake, { readonly: true }), b = new Database(only.lake, { readonly: true });
   try {
-    for (const t of tablesOf("stack", true)) expect(all(b, t.name)).toEqual(all(a, t.name));
+    // the archive gains the background's remote sessions from outside addresses (insider only: the sources a storyline's session may share); with those taken out, and the
+    // archive's own line numbers (renumbered over the day) set aside, it is the plain build's
+    const external = (r: Record<string, unknown>): boolean => Object.values(r).some((v) => typeof v === "string" && /"ipAddress":"(?!10\.)[0-9.]+"/.test(v) && v.includes('"logonType":"10"'));
+    const bare = (rows: Record<string, unknown>[]): Record<string, unknown>[] => rows.map(({ id: _id, ...r }) => r);
+    for (const t of tablesOf("stack", true)) {
+      if (t.name === "wazuh_events" || t.derive?.from === "wazuh_events") { expect(all(b, t.name).filter((r) => external(r as Record<string, unknown>)).length).toBeGreaterThan(t.name === "wazuh_events" ? 0 : -1); expect(bare(all(b, t.name).filter((r) => !external(r as Record<string, unknown>)) as Record<string, unknown>[])).toEqual(bare(all(a, t.name) as Record<string, unknown>[])); }
+      else expect(all(b, t.name)).toEqual(all(a, t.name));
+    }
     for (const n of NAMES) expect(all(b, n).length).toBeGreaterThan(0);
   } finally { a.close(); b.close(); }
 });

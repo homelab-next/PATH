@@ -187,7 +187,7 @@ function makePlan(c: Company): Plan {
       const share = `${unit}-${rr.chance(0.5) ? "common" : "projects"}`;
       const cls = shareClass(share);
       const action = rr.chance(0.7) ? "read" : "copy";
-      const row: Row = { ts: iso(ts), account: who, host: rr.pick(h), share, path_class: rr.pick(cls.path), action, bytes: sized(rr, action), label: cls.label(rr), record_count: 0, dest_class: "internal" };
+      const row: Row = { ts: iso(ts), account: who, host: rr.pick(h), share, path_class: rr.pick(cls.path), action, bytes: sized(rr, action, p.seed), label: cls.label(rr), record_count: 0, dest_class: "internal" };
       const d = Math.floor((ts - t0) / DAY);
       exerciseRows.set(d, [...(exerciseRows.get(d) ?? []), row]);
     }
@@ -198,12 +198,49 @@ function makePlan(c: Company): Plan {
   return { presence, badgeId, facilities, inventory, registry, exerciseRows, members, userHost: new Map(c.users.map((u) => [u.account, u.host])), backup: { account: svc.account, host: bakeHost }, bakery: "backup-store" };
 }
 
-/** Bytes a file action moves: a power of two between 2^e and 2^(e+1), e by action. */
+/**
+ * Bytes a file action moves: a power of two between 2^e and 2^(e+1), e by action. The sizes a company sees are a FINITE menu per action (two values for
+ * each exponent, drawn once per seed from stream(seed, "stack:insider:sizes:<action>")), so that a storyline's size is a value the background holds too:
+ * an exact size is never a mark of a storyline's row.
+ */
 const BYTE_EXPONENTS: Record<string, [number, number]> = { read: [10, 22], copy: [14, 24], usb_write: [14, 24], upload: [12, 24] };
-function sized(r: Rng, action: string): number {
-  const [lo, hi] = BYTE_EXPONENTS[action]!;
-  const e = r.int(lo, hi);
-  return Math.floor(2 ** e * (1 + r.next() * 0.9999));
+const SIZE_POOLS = new Map<string, number[]>();
+export function sizePool(seed: number, action: string): number[] {
+  const key = `${seed}:${action}`;
+  let pool = SIZE_POOLS.get(key);
+  if (pool === undefined) {
+    const range = BYTE_EXPONENTS[action];
+    if (range === undefined) throw new Error(`no file size is drawn for the action ${action}`);
+    const r = stream(seed, `stack:insider:sizes:${action}`);
+    pool = [];
+    for (let e = range[0]; e <= range[1]; e++) for (let k = 0; k < 2; k++) pool.push(Math.floor(2 ** e * (1 + r.next() * 0.9999)));
+    SIZE_POOLS.set(key, pool);
+  }
+  return pool;
+}
+/** One size of the action, as the background draws it; a storyline's `{{event.size}}` is this too, drawn from the storyline's own stream. */
+export const drawSize = (r: Rng, seed: number, action: string): number => r.pick(sizePool(seed, action));
+const sized = (r: Rng, action: string, seed: number): number => drawSize(r, seed, action);
+
+// ---- the outside addresses of remote sessions
+/**
+ * The outside addresses people open remote sessions from (insider builds only): ten of the company's outside addresses below .192 (the range a registered
+ * exercise may list) and ten from .192 up (listed by none), chosen once per company. The archive's background draws every remote session from them
+ * (stack/noise.ts), and a storyline picks its session source from them (`where: { band: low | high }`), so a source address is never a value only a
+ * storyline's rows hold.
+ */
+export const REMOTE_PER_BAND = 10;
+const REMOTE = new WeakMap<Company, { low: string[]; high: string[] }>();
+export function remoteSources(c: Company): { low: string[]; high: string[] } {
+  let r = REMOTE.get(c);
+  if (r === undefined) {
+    const g = stream(c.params.seed, "stack:insider:remote-sources");
+    const all = c.externals.map((e) => e.address).sort(byString);
+    const band = (high: boolean): string[] => g.shuffle(all.filter((a) => (Number(a.split(".")[3]) >= 192) === high)).slice(0, REMOTE_PER_BAND).sort(byString);
+    r = { low: band(false), high: band(true) };
+    REMOTE.set(c, r);
+  }
+  return r;
 }
 
 // ---- badge_events
@@ -270,7 +307,7 @@ function actionRow(r: Rng, ts: number, m: OrgMember, plan: Plan, c: Company, for
   const path = r.pick(cls.path);
   const dest = action === "read" ? "internal" : action === "usb_write" ? "removable" : action === "upload" ? "external" : (() => { const y = r.next(); return y < 0.9 ? "internal" : y < 0.96 ? "removable" : "external"; })();
   return {
-    ts: iso(ts), account: m.account, host: plan.userHost.get(m.account) ?? c.hosts.find((h) => h.role === "server")!.name, share, path_class: path, action, bytes: sized(r, action),
+    ts: iso(ts), account: m.account, host: plan.userHost.get(m.account) ?? c.hosts.find((h) => h.role === "server")!.name, share, path_class: path, action, bytes: sized(r, action, c.params.seed),
     label: cls.label(r), record_count: path === "records" ? r.int(1, 300) : 0, dest_class: dest,
   };
 }

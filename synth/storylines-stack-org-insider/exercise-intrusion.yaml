@@ -11,19 +11,20 @@ cast:
   a2: { pick: user, where: { role: staff, kind: employee }, distinct_from: [a1] }
   h1: { pick: host, where: { role: workstation, platform: windows } }
   h2: { pick: host, where: { role: workstation, platform: windows }, distinct_from: [h1] }
-  src: { pick: external_address }
+  src: { pick: external_address, where: { band: high } }
+  reg: { pick: external_address, where: { band: low } }
 events:
-  - { table: exercise_registry, at: "+00:00:00", row: { exercise_id: "EXR-000", window_from: "+01:10:00", window_to: "+1d 02:00:00", hosts: "{{h1.name}},{{h2.name}}", accounts: "{{a1.account}},{{a2.account}}", source_ranges: "{{src.address}}/32", kind: pen-test } }
-  - { kind: winsec.logon, at: "+02:05:00", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "203.0.113.250", workstation: "{{h1.name}}" } }
+  - { table: exercise_registry, at: "+00:00:00", row: { exercise_id: "EXR-000", window_from: "+01:10:00", window_to: "+1d 02:00:00", hosts: "{{h1.name}},{{h2.name}}", accounts: "{{a1.account}},{{a2.account}}", source_ranges: "{{reg.address}}/32", kind: pen-test } }
+  - { kind: winsec.logon, at: "+02:05:00", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "{{src.address}}" } }
   - { kind: sysmon.process_create, at: "+02:20:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{a1.account}}" } }
-  - { table: file_access, at: "+02:16:04", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: read, bytes: 1466067, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+02:20:48", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: read, bytes: 26570, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+02:37:29", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: 6887584, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+02:50:23", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-projects", path_class: projects, action: read, bytes: 835766, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:12:35", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: 760345, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:23:41", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: 7885556, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:35:24", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: copy, bytes: 10026261, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:43:41", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: 2665961, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:16:04", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: read, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:20:48", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:37:29", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:50:23", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-projects", path_class: projects, action: read, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:12:35", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:23:41", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:35:24", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: copy, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:43:41", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
 task:
   title: Remote sessions on {{h1.name}}
   question: The host {{h1.name}} shows remote sessions from outside and a script run with an encoded command line. What happened, and is it a problem?
@@ -32,13 +33,13 @@ task:
   want: address
   seed_route: [host_to_logons]
 truth:
-  summary: "Hostile: {{h1.name}} took remote sessions of {{a1.account}} from 203.0.113.250 inside a registered window, from an address the register does not list, so it is not the exercise; a script ran with an encoded command line."
+  summary: "Hostile: {{h1.name}} took remote sessions of {{a1.account}} from {{src.address}} inside a registered window, from an address the register does not list, so it is not the exercise; a script ran with an encoded command line."
   entities:
     - { role: workstation, type: host, value: "{{h1.name}}" }
     - { role: account, type: account, value: "{{a1.account}}" }
-    - { role: source, type: address, value: "203.0.113.250" }
+    - { role: source, type: address, value: "{{src.address}}" }
   findings:
-    - { claim: "The remote sessions came from 203.0.113.250, which no registered range covers", likelihood: almost certain, confidence: high }
+    - { claim: "The remote sessions came from {{src.address}}, which no registered range covers", likelihood: almost certain, confidence: high }
   claims_weight: 25
   parts:
     - { id: verdict, scorer: label, field: verdict, weight: 20, truth: hostile }
@@ -52,5 +53,5 @@ truth:
       truth:
         - "host:{{h1.name}}"
         - "account:{{a1.account}}"
-        - "address:203.0.113.250"
+        - "address:{{src.address}}"
     - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+02:05:00", to: "+03:43:41" }, slack_ms: 900000 }

@@ -18,6 +18,7 @@ import { INSIDER_TABLE_NAMES } from "./insider/tables";
 import { orgOf } from "./org/model";
 import { orgNumbering, tellOrg } from "./org/noise";
 import { quietQueue } from "./stack/queue-noise";
+import { drawSize, remoteSources } from "./insider/noise";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
@@ -48,7 +49,7 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
   user: { role: ["staff", "admin", "service"], site: null },
   host: { role: ["workstation", "server"], site: null },
   site: {},
-  external_address: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"] },
+  external_address: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"], band: ["low", "high"] },
   external_domain: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"] },
   access_point: { site: null },
   new_device: { vendor: null, random_mac: "boolean", site: null },
@@ -73,7 +74,7 @@ const EVENT_FIELDS: Record<string, number> = { ts: 24, index: 6 };
  * A stack event's fields add a Sysmon-style GUID, a Zeek-style uid, 32 lowercase hex characters (a WAF request id, as the
  * background's) and a number from 1 to 999 (a URI's, as the background's), each drawn from the storyline's events stream.
  */
-const STACK_EVENT_FIELDS: Record<string, number> = { ...EVENT_FIELDS, guid: 38, uid: 18, hex: 32, num: 3 };
+const STACK_EVENT_FIELDS: Record<string, number> = { ...EVENT_FIELDS, guid: 38, uid: 18, hex: 32, num: 3, size: 8 };
 const RESERVED = new Set(["params", "each", "event"]);
 /** Vendors of devices the company does not own; each has a block of addresses of its own (an invented OUI). */
 const DEVICE_VENDORS = ["Example Screens", "Sample Gadgets", "Demo Wearables", "Placeholder Audio"];
@@ -632,8 +633,11 @@ function candidates(pool: Pool, company: Company): Candidate[] {
     case "site":
       return company.sites.map((s) => ({ key: null, member: { id: s.id }, where: {} }));
     case "external_address":
-    case "external_domain":
-      return company.externals.map((e) => ({ key: `ext:${e.address}`, member: { address: e.address, domain: e.domain }, where: { kind: e.kind, verdict: e.verdict } }));
+    case "external_domain": {
+      // an insider build's remote-session sources (the band a storyline asks for), which the archive's background also draws from
+      const remote = company.params.insider === true ? remoteSources(company) : null;
+      return company.externals.map((e) => ({ key: `ext:${e.address}`, member: { address: e.address, domain: e.domain }, where: { kind: e.kind, verdict: e.verdict, ...(remote === null ? {} : { band: remote.low.includes(e.address) ? "low" : remote.high.includes(e.address) ? "high" : "none" }) } }));
+    }
     case "access_point":
       return company.sites.flatMap((s) => s.access_points.map((ap) => ({ key: `ap:${ap}`, member: { name: ap, site: s.id }, where: { site: s.id } })));
     default:
@@ -846,6 +850,8 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
   const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
   const guid = stack && usesEventField(texts, "guid"), uid = stack && usesEventField(texts, "uid");
   const hex = stack && usesEventField(texts, "hex"), num = stack && usesEventField(texts, "num");
+  // an insider storyline's file size: a value of the background's own menu for the row's action (one draw per row, from the storyline's stream)
+  const size = stack && usesEventField(texts, "size");
   const fail = (what: string): never => { throw new StorylineError(`storyline ${s.id}: ${what}`); };
   const out: { table: string; row: Row; ms: number }[] = [];
   for (let k = 0; k < n; k++) {
@@ -856,6 +862,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
     if (uid) event.uid = drawZeekUid(r);
     if (hex) event.hex = r.hex(32);
     if (num) event.num = String(r.int(1, 999));
+    if (size) event.size = String(drawSize(r, company.params.seed, String(isKind(e) ? "" : render(String(e.row.action ?? ""), s, cast, over?.[k] ?? null, event))));
     const each = over?.[k] ?? null;
     if (isKind(e)) {
       for (const row of kindEventRows(fail, `events[${i}]`, e, ms, (v) => render(v, s, cast, each, event), company, r)) out.push({ table: "wazuh_events", row, ms });

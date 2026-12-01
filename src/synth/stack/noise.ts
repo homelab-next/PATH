@@ -11,6 +11,7 @@ import { internalAddress } from "../company";
 import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row, TableSpec } from "../tables";
+import { remoteSources } from "../insider/noise";
 import { renderKind, RULES, type Fields, type KindContext } from "./kinds";
 import { changeRows, cmdbRows } from "./itsm";
 import { queueLineRows } from "./queue-noise";
@@ -500,11 +501,33 @@ function agents(c: Company): Row[] {
 }
 
 /** The background rows of one stack table for one day. A pure function of its arguments; a derived table has none. */
+/**
+ * An insider build's remote desktop sessions from outside (logon type 10, the source an outside address of remoteSources): a few a day on workstations, as
+ * the people who work from home or a client's site open them. Their own stream; nothing else's draws move.
+ */
+function remoteLogons(c: Company, day: number): Row[] {
+  const w = worldOf(c);
+  const r = stream(c.params.seed, `stack:insider:remote-logons:${day}`);
+  const pool = [...remoteSources(c).low, ...remoteSources(c).high];
+  const hosts = c.hosts.filter((h) => h.role === "workstation" && isWindowsHost(h));
+  if (hosts.length === 0) return [];
+  const ctx: KindContext = { world: w, company: c, rng: r };
+  const base = dayStart(c.params, day);
+  const out: Row[] = [];
+  const n = r.int(4, 14);
+  for (let i = 0; i < n; i++) {
+    const h = r.pick(hosts);
+    const at = base + r.int(7 * 3600, 21 * 3600 - 1) * 1000 + r.int(0, 999);
+    out.push(...renderKind("winsec.logon", at, h.name, { target_user: h.owner, logon_type: "10", ip: r.pick(pool) }, ctx));
+  }
+  return out;
+}
+
 export function stackNoise(table: TableSpec, day: number, company: Company): Row[] {
   if (table.derive !== undefined) throw new Error(`${table.name} is derived from ${table.derive.from}; a derived table is never given noise`);
   switch (table.name) {
     // the v0.6.2 lines' rows, then the queue's rows of the day (the lake sorts them)
-    case "wazuh_events": return [...baseArchive(company, day), ...queueLineRows(company, day).map((x) => x.row)];
+    case "wazuh_events": return [...baseArchive(company, day), ...queueLineRows(company, day).map((x) => x.row), ...(company.params.insider === true ? remoteLogons(company, day) : [])];
     case "honeypot_events": return honeypot(company, day);
     case "safeline_attack_events": return safeline(company, day).map((a) => a.event);
     case "waf_requests": return safeline(company, day).flatMap((a) => a.requests);

@@ -12,6 +12,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { makeCompany, type Company } from "../../../src/synth/company";
 import { noiseRows } from "../../../src/synth/noise";
 import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
+import { ORG_TABLE_NAMES } from "../../../src/synth/org/tables";
 import { INSIDER_TABLE_NAMES, INSIDER_TABLES, INSIDER_VALUES } from "../../../src/synth/insider/tables";
 import { orgOf } from "../../../src/synth/org/model";
 import { planOf } from "../../../src/synth/org/noise";
@@ -432,6 +433,107 @@ test("(2) every signed lag bucket between linked rows (HR event, ticket, badge-o
   expect(t.tells()).toEqual([]);
   expect([...(t.kinds.get("relation:source-not-in-registry")?.story.get("true") ?? [])]).toEqual(["exercise-intrusion"]);
 });
+
+
+// ---- exact-value collisions: a literal or drawn value a storyline writes in a column must occur in that column's background rows too
+/** Columns whose every value is a registry row's identity (an id, lists of hosts, accounts and ranges): the registry relation itself, never a value a query can be joined on without the registry. */
+const COLLISION_TABLES = new Set<string>([...INSIDER_TABLE_NAMES, ...ORG_TABLE_NAMES, "wazuh_events"]);
+/** The logon (100100) and process (100211, 100213) rows of the archive are the stack rows the storylines touch; the other rules are not compared. */
+const COLLISION_RULES = new Set(["100100", "100211", "100213"]);
+/** Wazuh leaves that are intended signals, by key prefix. */
+const COLLISION_INTENDED: { storylines: string[]; leaf: RegExp; reason: string }[] = [
+  { storylines: ["exercise-intrusion", "exercise-activity"], leaf: /^wazuh_events\[100213\]\.(commandLine|description|image|originalFileName|parentCommandLine|parentImage)$/, reason: "the encoded-command run is the alert that makes the queue item; the twin and the intrusion carry the same line, so it separates neither from the other" },
+];
+const COLLISION_EXCUSED = ["exercise_registry.exercise_id", "exercise_registry.hosts", "exercise_registry.accounts", "exercise_registry.source_ranges"];
+/** Volatile leaves of a Windows event (ids, ports, GUIDs, times, hashes) are unique to every row by nature; the rest of the event is compared. */
+const VOLATILE = /([Ll]ogonId|Guid|Port|[Pp]rocess[Ii][Dd]|threadID|RecordID|Time|hashes)$/;
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/;
+function leaves(v: unknown, path: string, out: Map<string, string>): void {
+  if (v !== null && typeof v === "object") { for (const [k, x] of Object.entries(v as Record<string, unknown>)) leaves(x, path === "" ? k : `${path}.${k}`, out); return; }
+  out.set(path, String(v));
+}
+/** A company's own account and host names are members anyone can be asked about, never a value that sets a row apart: they compare as <account> and <host>. A placeholder a later pass numbers (HR?, CHG?c1) is not a value yet. */
+function member(v: string): string {
+  const names = (company as Company & { __names?: { accounts: Set<string>; hosts: Set<string> } });
+  if (names.__names === undefined) names.__names = { accounts: new Set(company.users.map((u) => u.account)), hosts: new Set(company.hosts.map((h) => h.name)) };
+  const { accounts, hosts } = names.__names;
+  return v.replace(/[A-Za-z0-9][A-Za-z0-9.\-]*[A-Za-z0-9]/g, (w) => (accounts.has(w.toLowerCase()) ? "<account>" : hosts.has(w.toLowerCase()) ? "<host>" : w));
+}
+/** The comparable (column, value) pairs of a row: its non-time columns, and for a Windows event the leaves of its eventdata under the rule's id. */
+function columnValues(table: string, row: Row): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [col, v] of Object.entries(row)) {
+    if (v === null || v === undefined || v === "") continue;
+    if (table === "wazuh_events") {
+      if (col === "rule_id" || col === "agent_name") out.set(`${table}.${col}`, String(v));
+      if (col === "full_log") { const l = new Map<string, string>(); try { leaves(JSON.parse(String(v)), "", l); } catch { continue; } for (const [k, x] of l) if (k.startsWith("win.eventdata.") && !VOLATILE.test(k)) out.set(`${table}[${String(row.rule_id)}].${k.slice(14)}`, member(x)); }
+      continue;
+    }
+    if (typeof v === "string" && (ISO.test(v) || v.includes("?"))) continue;
+    if (COLLISION_EXCUSED.includes(`${table}.${col}`)) continue;
+    out.set(`${table}.${col}`, member(String(v)));
+  }
+  return out;
+}
+/** Every (column, value) a storyline's rows hold that no background row of the same table holds in that column. */
+function collisionTells(planted: Planted[], bg: Map<string, Row[]>): string[] {
+  const seen = new Map<string, Set<string>>();
+  for (const [table, rows] of bg) for (const row of rows) for (const [k, v] of columnValues(table, row)) { let s = seen.get(k); if (s === undefined) { s = new Set(); seen.set(k, s); } s.add(v); }
+  const out = new Map<string, Set<string>>();
+  for (const x of planted) for (const [k, v] of columnValues(x.table, x.row)) {
+    if (!COLLISION_TABLES.has(x.table) || (x.table === "wazuh_events" && !COLLISION_RULES.has(String(x.row.rule_id)))) continue;
+    if (seen.get(k)?.has(v) === true) continue;
+    if (COLLISION_INTENDED.some((i) => i.storylines.includes(x.id) && i.leaf.test(k))) continue;
+    const key = `${k}=${v.slice(0, 80)}`;
+    out.set(key, new Set([...(out.get(key) ?? []), x.id]));
+  }
+  return [...out].map(([k, ids]) => `${k} (${[...ids].sort().join(", ")})`).sort();
+}
+let collisionBackground: Map<string, Row[]> | null = null;
+function collisionBackgroundRows(planted: Planted[]): Map<string, Row[]> {
+  if (collisionBackground !== null) return collisionBackground;
+  const out = new Map<string, Row[]>();
+  const rules = new Set(planted.filter((x) => x.table === "wazuh_events").map((x) => String(x.row.rule_id)));
+  for (const table of new Set(planted.map((x) => x.table).filter((t) => COLLISION_TABLES.has(t)))) {
+    const spec = tablesOf("stack", true, true).find((t) => t.name === table)!;
+    out.set(table, Array.from({ length: spec.partitioned ? P.days : 1 }, (_, d) => noiseRows(spec, d, company)).flat().filter((r) => table !== "wazuh_events" || (rules.has(String(r.rule_id)) && COLLISION_RULES.has(String(r.rule_id)))));
+  }
+  return out;
+}
+const everyPlanted = (): Planted[] => ins.flatMap((pl) => [...pl.rows].flatMap(([table, rows]) => rows.map((row) => ({ table, row, id: pl.storyline.id }))));
+
+test("the collision sweep sees a planted exact value: a literal in a column the background never holds is reported, one it holds is not", () => {
+  const bg = new Map<string, Row[]>([["file_access", [{ ts: "2026-10-05T03:03:03.000Z", account: "a.b", bytes: 4096, share: "unit-a-common" }]]]);
+  const odd: Planted[] = [{ table: "file_access", id: "probe", row: { ts: "2026-10-05T04:04:04.000Z", account: "a.b", bytes: 4097, share: "unit-a-common" } }];
+  expect(collisionTells(odd, bg)).toEqual(["file_access.bytes=4097 (probe)"]);
+});
+
+test("(3) exact values: every literal or drawn value the insider storylines write in any column of the insider and org tables and the stack's logon and process rows occurs in the background rows of that column (the registry's own identity columns excused)", () => {
+  const planted = everyPlanted();
+  expect(collisionTells(planted, collisionBackgroundRows(planted))).toEqual([]);
+}, 120_000);
+
+
+test("the session sources: the intrusion's address is in no registered range of any registry row, the twin's is in its own, and both are addresses the background's remote sessions use too (the registry relation is the only separator)", () => {
+  const logonIp = (r: Row): string | null => { try { return (JSON.parse(String(r.full_log)) as { win: { eventdata: { ipAddress: string; logonType: string } } }).win.eventdata.ipAddress; } catch { return null; } };
+  const registry = [...background.get("exercise_registry")!, ...ins.flatMap((pl) => pl.rows.get("exercise_registry") ?? [])];
+  const ranges = (rows: Row[]): string[] => rows.flatMap((r) => String(r.source_ranges).split(","));
+  const planted = (id: string): Row[] => ins.find((x) => x.storyline.id === id)!.rows.get("wazuh_events")!.filter((r) => r.rule_id === "100100");
+  const bgIps = new Map<string, number>();
+  for (let d = 0; d < P.days; d++) for (const r of noiseRows(tablesOf("stack", true, true).find((t) => t.name === "wazuh_events")!, d, company)) if (r.rule_id === "100100") { const ip = logonIp(r); if (ip !== null && !ip.startsWith("10.")) bgIps.set(ip, (bgIps.get(ip) ?? 0) + 1); }
+  const hostile = [...new Set(planted("exercise-intrusion").map((r) => logonIp(r)!))];
+  const twin = [...new Set(planted("exercise-activity").map((r) => logonIp(r)!))];
+  expect(hostile.length).toBe(1);
+  expect(twin.length).toBe(1);
+  expect(ranges(registry).some((c) => cidr(hostile[0]!, c))).toBe(false);
+  expect(ranges(registry).some((c) => cidr(twin[0]!, c))).toBe(true);
+  for (const ip of [hostile[0]!, twin[0]!]) expect(bgIps.get(ip) ?? 0).toBeGreaterThanOrEqual(MIN_BACKGROUND);
+  // the intrusion's address differs between seeds (drawn per build, not a literal)
+  const other = makeCompany({ ...P, seed: P.seed + 1 });
+  const again = placeStorylines([...loadStorylines(SYNTH_STORYLINES_STACK, "stack"), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG, "stack", true), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG_INSIDER, "stack", true, true)], other);
+  const ip2 = logonIp(again.placed.find((x) => x.storyline.id === "exercise-intrusion")!.rows.get("wazuh_events")!.find((r) => r.rule_id === "100100")!);
+  expect(ip2).not.toBe(hostile[0]!);
+}, 120_000);
 
 
 test("the intended signals are listed with a one-line reason each, and name only storylines of the three pairs' harmful side", () => {

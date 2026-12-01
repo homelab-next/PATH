@@ -11,19 +11,19 @@ cast:
   a2: { pick: user, where: { role: staff, kind: employee }, distinct_from: [a1] }
   h1: { pick: host, where: { role: workstation, platform: windows } }
   h2: { pick: host, where: { role: workstation, platform: windows }, distinct_from: [h1] }
-  src: { pick: external_address }
+  src: { pick: external_address, where: { band: low } }
 events:
   - { table: exercise_registry, at: "+00:00:00", row: { exercise_id: "EXR-000", window_from: "+01:10:00", window_to: "+1d 02:00:00", hosts: "{{h1.name}},{{h2.name}}", accounts: "{{a1.account}},{{a2.account}}", source_ranges: "{{src.address}}/32", kind: pen-test } }
-  - { kind: winsec.logon, at: "+02:05:00", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "{{src.address}}", workstation: "{{h1.name}}" } }
+  - { kind: winsec.logon, at: "+02:05:00", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "{{src.address}}" } }
   - { kind: sysmon.process_create, at: "+02:20:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{a1.account}}" } }
-  - { table: file_access, at: "+02:16:33", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: read, bytes: 3954339, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+02:40:19", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: read, bytes: 4136, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:04:50", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: 118309, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:20:48", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-projects", path_class: projects, action: read, bytes: 326920, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:37:43", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: 779476, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+03:45:05", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: 6714602, label: internal, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+04:09:06", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: copy, bytes: 6883676, label: confidential, record_count: 0, dest_class: internal } }
-  - { table: file_access, at: "+04:22:47", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: 1194060, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:16:33", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: read, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+02:40:19", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:04:50", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:20:48", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-projects", path_class: projects, action: read, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:37:43", row: { account: "{{a1.account}}", host: "{{h1.name}}", share: "{{a1.unit}}-common", path_class: documents, action: read, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+03:45:05", row: { account: "{{a2.account}}", host: "{{h1.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+04:09:06", row: { account: "{{a1.account}}", host: "{{h2.name}}", share: "{{a1.unit}}-projects", path_class: projects, action: copy, bytes: "{{event.size}}", label: confidential, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+04:22:47", row: { account: "{{a2.account}}", host: "{{h2.name}}", share: "{{a2.unit}}-common", path_class: documents, action: copy, bytes: "{{event.size}}", label: internal, record_count: 0, dest_class: internal } }
 task:
   title: Remote sessions on {{h1.name}}
   question: The host {{h1.name}} shows remote sessions from outside and a script run with an encoded command line. What happened, and is it a problem?
