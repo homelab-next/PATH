@@ -6,6 +6,7 @@ import { CONTROL } from "../connectors/shared";
 import { escapeRe } from "../guard/sqlguard";
 import type { Schema } from "../base/schema";
 import { EMPTY_MEANS, MARKINGS, WHERES } from "../types";
+import { compartmentProblem, COMPARTMENTS, MAX_COMPARTMENTS, sortedCompartments, type Compartment } from "./compartments";
 import type { Marking, Where } from "../types";
 import { GRADES } from "../plan/explorer-types";
 import type { Grade } from "../plan/explorer-types";
@@ -113,6 +114,8 @@ export interface EndpointManifest { name: string; method: "GET" | "POST"; path: 
 export interface SourceManifest {
   id: string; title: string; hash: string; dir: string; root: string; connector: "sql" | "files" | "http" | "trino" | "fakeathena"; location: string;
   credential: string | null; user: string | null; tls_verify: boolean; marking: Marking; where: Where; confirmed: boolean; adhoc: boolean;
+  /** Compartment labels, sorted; present only when the manifest states them (a label for a later layer to read: nothing here refuses on it). */
+  compartment?: Compartment[];
   /** `per_tb` and `per_lookup` (a fakeathena source only) are present only when the manifest states them. */
   cost: { weight: number; unit: string; per_tb?: number; per_lookup?: number }; limits: { max_rows: number; timeout_ms: number };
   /** What the source is for, and the questions it helps with; empty if unsaid. */
@@ -173,6 +176,7 @@ export const SOURCE_SCHEMA: Schema = {
     user: nullableStr,
     tls_verify: { type: "boolean" },
     marking: { type: "string", enum: [...MARKINGS] },
+    compartment: { type: "array", minItems: 1, maxItems: MAX_COMPARTMENTS, items: { type: "string", enum: [...COMPARTMENTS] } },
     where: { type: "string", enum: [...WHERES] },
     confirmed: { type: "boolean" },
     adhoc: { type: "boolean" },
@@ -363,10 +367,12 @@ export function toSource(body: Record<string, Json>, hash: string, dir: string, 
     if (c.extract !== undefined) f.extract = toRules(`${who}: ${of} "${c.name}"`, c.extract);
     return f;
   };
+  if (b.compartment !== undefined) { const problem = compartmentProblem(b.compartment); if (problem !== null) throw new ManifestError(`${who}: ${problem}`); }
   return {
     id: b.id, title: b.title, hash, dir, root, connector: b.connector, location: b.location,
     credential: b.credential ?? null, user: b.user ?? null, tls_verify: b.tls_verify ?? true,
     marking: b.marking, where: b.where, confirmed: b.confirmed ?? true, adhoc: b.adhoc ?? false,
+    ...(b.compartment === undefined ? {} : { compartment: sortedCompartments(b.compartment) }),
     cost: {
       weight: b.cost?.weight ?? 0, unit: b.cost?.unit ?? "seconds",
       ...(b.cost?.per_tb !== undefined ? { per_tb: b.cost.per_tb } : {}),

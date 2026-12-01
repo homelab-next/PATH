@@ -1,0 +1,34 @@
+kind: source
+id: file-audit
+title: File-activity audit (shares)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [insider]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled file-activity audit: what an account read, copied, wrote to a removable device or uploaded, on which host and share, how much, and where it went. Modelled: the owner's stack has no such audit; the names are ours and every person is invented. It says what people did, so the source is AMBER and carries the insider label."
+answers:
+  - "what did this account do with the company's files in a window, and where did the files go"
+  - "did this account copy, write or upload many files in a short time, and to what kind of destination"
+  - "how many records of a share that holds personal data were touched"
+quality: "Modelled, not read from the owner's stack; the people are invented and the AMBER marking and the insider label are provisional. One row a file action. The audit sees the share, the kind of path and the action, not the file's name or content. Backups, month-end report runs, a unit's batches of uploads and writes and the registered exercises all make runs of rows, so a run is not a finding by itself. The record count is set only for paths that hold records. Times are UTC."
+tables:
+  - name: file_access
+    about: "One row per file action; modelled on a file server's audit log."
+    time_column: ts
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: ts, meaning: "When the action happened, in UTC.", reveals: "The lake partitions on its UTC day." }
+      - { name: account, type: account, meaning: "The account that did it.", reveals: "A person, or a service account such as the backup's." }
+      - { name: host, type: host, meaning: "The host the action ran on.", reveals: "Usually the person's own workstation." }
+      - { name: share, meaning: "The share: a unit's common, projects or records share, or one of the company's.", reveals: "A unit's records share holds personal data (see the data inventory)." }
+      - { name: path_class, meaning: "documents, projects, records, reports or archive.", reveals: "A coarse kind of path, never a file name." }
+      - { name: action, meaning: "read, copy, usb_write or upload.", reveals: "usb_write goes to a removable device, upload to somewhere outside the company." }
+      - { name: bytes, meaning: "How many bytes the action moved.", reveals: "A power of two of a size in the range of the others." }
+      - { name: label, meaning: "The data label of the file: public, internal, confidential or restricted.", reveals: "Restricted marks records of people." }
+      - { name: record_count, meaning: "How many records of people the action touched; 0 for paths that hold none.", reveals: "Counts only on records and archive paths." }
+      - { name: dest_class, meaning: "Where the data went: internal, removable or external.", reveals: "A copy can go to any of the three." }

@@ -829,7 +829,7 @@ const NO_SHIFT: Shift = (ms) => ms;
 
 function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT): { table: string; row: Row; ms: number }[] {
   const stack = layoutOf(company.params) === "stack";
-  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true).find((t) => t.name === e.table)!;
+  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true, company.params.insider === true).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
   const n = e.repeat === null ? 1 : over !== null ? over.length : e.repeat.count!;
   const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
@@ -1050,7 +1050,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
     },
   };
-  const lakeTables = tablesOf(layoutOf(p), p.org === true);
+  const lakeTables = tablesOf(layoutOf(p), p.org === true, p.insider === true);
   const kept = new Map<DropRule, Map<string, Set<string>>>(DROP_RULES.map((r) => [r, new Map()]));
   for (const pl of placed) {
     for (const [table, xs] of pl.rows) {

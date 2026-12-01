@@ -1,0 +1,30 @@
+kind: source
+id: badge
+title: Site badge system (door and zone swipes)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [insider]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled badge swipes: who came into or left a site and when, and which zone they entered. Modelled: the owner's stack has no badge system; the names are ours and every person is invented. It says where people were, so the source is AMBER and carries the insider compartment label."
+answers:
+  - "was this account on site on this day, and between which times"
+  - "did this account's badge show them out of the site when something ran in their name"
+  - "who entered the server room or the loading bay, and when"
+quality: "Modelled, not read from the owner's stack; the people are invented and the AMBER marking and the insider label are provisional. One row a swipe. A person who works from home, is away, is on leave or has left has no swipes on those days, so a missing day is not a finding by itself; a person who forgets to swipe out leaves a lone in. Two facilities badges (cleaning in the evening, maintenance in the small hours) are not people of the company and have no HR row. Times are UTC."
+tables:
+  - name: badge_events
+    about: "One row per badge swipe; modelled on a site access-control export."
+    time_column: ts
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: ts, meaning: "When the swipe happened, in UTC.", reveals: "The lake partitions on its UTC day." }
+      - { name: account, type: account, meaning: "The account the badge belongs to.", reveals: "The same account as in the other tables; a facilities badge's account has no HR row." }
+      - { name: site, meaning: "The site the swipe was at.", reveals: "Matches the site columns of the other tables." }
+      - { name: zone, meaning: "The door or zone: lobby, floor, lab, server-room or loading-bay.", reveals: "The lobby swipes are the site's entry and exit; the others are zones inside it." }
+      - { name: direction, meaning: "in or out.", reveals: "A lobby in with no later lobby out can be a forgotten swipe." }
+      - { name: badge_id, meaning: "The badge's number, B- and five digits.", reveals: "One badge a person; invented." }

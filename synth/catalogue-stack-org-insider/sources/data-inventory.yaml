@@ -1,0 +1,27 @@
+kind: source
+id: data-inventory
+title: Data inventory (stores and shares)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [insider]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled data inventory: each store and share, the class of data it holds, which categories of personal data and how many records, and its owning team. Modelled: the owner's stack has no data inventory; the names are ours and every person is invented. It says where personal data sits, so the source is AMBER with the insider label."
+answers:
+  - "does this share or store hold personal data, of which categories, and how many records"
+  - "which team owns this store"
+quality: "Modelled, not read from the owner's stack; the people are invented and nothing here is a real person's data; the AMBER marking and the insider label are provisional. A static register: one row for each share and application, as the period ends. Record counts are estimates a team entered, not exact counts. A share not listed here is not inventoried, which says nothing of what it holds."
+tables:
+  - name: data_inventory
+    about: "One row per store and share; modelled on a data-protection register."
+    time_column: null
+    columns:
+      - { name: store, type: host, meaning: "The host that holds it.", reveals: "The same host as in the unit-assets table." }
+      - { name: share, meaning: "The share or application.", reveals: "The same share as in the file audit; an application is named as the application." }
+      - { name: data_class, meaning: "public, internal, confidential or personal.", reveals: "Personal means records of people." }
+      - { name: pii_categories, meaning: "Comma-separated categories of personal data: identity, contact, financial, health, employment; empty when the class is not personal.", reveals: "More categories, more weight if the store is breached." }
+      - { name: record_count, meaning: "How many records the store holds, as its owner estimates.", reveals: "A size for the harm of a breach; not exact." }
+      - { name: owner_team, meaning: "The team that owns it, or team-company.", reveals: "Who to ask, and who approves access." }

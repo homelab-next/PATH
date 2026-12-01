@@ -1,0 +1,27 @@
+kind: source
+id: exercise-register
+title: Exercise register (planned drills and tests)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:RED"
+compartment: [exercise]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled register of planned exercises: each drill or test, its window, the hosts and accounts it may use and the address ranges it comes from. Modelled: the owner's stack has no exercise register; the names are ours and every person is invented. It says what the company's own testers will do, so the source is RED with the exercise label."
+answers:
+  - "is this activity inside a registered exercise: its window, its hosts, its accounts and its source address"
+quality: "Modelled, not read from the owner's stack; the exercises and the people are invented and the RED marking and the exercise label are provisional. A static register of the period. It is read by the deconfliction check only and is left out of every analyst's source list; until a server-side layer checks who may read what, a person with raw lake access can still read it. Address ranges are in the documentation ranges."
+tables:
+  - name: exercise_registry
+    about: "One row per registered exercise; modelled on a planning register."
+    time_column: null
+    columns:
+      - { name: exercise_id, meaning: "The exercise's id, EXR- and three digits.", reveals: "Invented." }
+      - { name: window_from, meaning: "When the exercise may begin, in UTC.", reveals: "Activity before it is not covered." }
+      - { name: window_to, meaning: "When the exercise ends, in UTC.", reveals: "Activity after it is not covered." }
+      - { name: hosts, meaning: "Comma-separated hosts the exercise may use.", reveals: "Activity on any other host is not covered." }
+      - { name: accounts, meaning: "Comma-separated accounts the exercise may use.", reveals: "Activity under any other account is not covered." }
+      - { name: source_ranges, meaning: "Comma-separated address ranges the exercise comes from, in the documentation ranges.", reveals: "Activity from any other address is not covered." }
+      - { name: kind, meaning: "drill or pen-test.", reveals: "A drill is run with the staff, a pen-test against them." }
