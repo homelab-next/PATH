@@ -13,7 +13,7 @@ import { insiderRefusal } from "./insider/limits";
 import { orgRefusal } from "./org/limits";
 import { populationItems, routingItems, variantItems } from "./org/routing";
 import { readOrgTruth, type OrgTruth } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG } from "./paths";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
@@ -120,6 +120,13 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
       const have = new Set(stories.map((x) => x.id));
       for (const x of more) if (have.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
       stories = [...stories, ...more];
+      // an insider build also places the insider folder's (their ids are checked likewise)
+      if (p.insider === true) {
+        const insiders = loadStorylines(SYNTH_STORYLINES_STACK_ORG_INSIDER, layout, true, true);
+        const taken = new Set(stories.map((x) => x.id));
+        for (const x of insiders) if (taken.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
+        stories = [...stories, ...insiders];
+      }
     }
   } catch (e) {
     if (e instanceof StorylineError) throw new SynthRefused(e.message);

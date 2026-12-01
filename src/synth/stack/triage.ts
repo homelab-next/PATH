@@ -197,8 +197,10 @@ export function triageQueue(lake: string, company: Company, placed: readonly Pla
     let parts: TruthPart[], claims_weight: number;
     if (disposition === "tp-escalate") {
       const crit = [...names].map((n) => criticality.get(n)).find((x) => x !== undefined) ?? "";
-      const route = /^[12] /.test(crit) ? "incident-response" : "investigation";
-      const other = route === "incident-response" ? "investigation" : "incident-response";
+      // a storyline may name the route of its item (an insider case is inquired into, not investigated as an incident); the others take the host's criticality
+      const named = own === undefined ? undefined : story.get(own.storyline)!.storyline.params.route;
+      const route = named === "insider-inquiry" ? "insider-inquiry" : /^[12] /.test(crit) ? "incident-response" : "investigation";
+      const other = route === "incident-response" || route === "insider-inquiry" ? "investigation" : "incident-response";
       const set = own === undefined ? undefined : story.get(own.storyline)!.truth.parts!.find((p): p is Extract<TruthPart, { scorer: "set" }> => p.scorer === "set" && p.field === "entities");
       parts = [cost, { id: "route", scorer: "label", field: "route", weight: 20, truth: route, credit: { [other]: 800 } }];
       if (set !== undefined) parts.push({ id: "entities", scorer: "set", field: "entities", weight: 60, beta2: 2, truth: set.truth.map((k) => ({ key: k.key })) });

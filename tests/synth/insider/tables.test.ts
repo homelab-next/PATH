@@ -9,6 +9,8 @@ import { buildSynth, type SynthBuild } from "../../../src/synth/build";
 import { makeCompany } from "../../../src/synth/company";
 import { noiseRows } from "../../../src/synth/noise";
 import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
+import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG } from "../../../src/synth/paths";
+import { loadStorylines } from "../../../src/synth/storyline";
 import { INSIDER_TABLE_NAMES, INSIDER_TABLES, INSIDER_VALUES, insiderProjectedBytes } from "../../../src/synth/insider/tables";
 import { orgOf } from "../../../src/synth/org/model";
 import { projectedBytes, tablesOf, type Row } from "../../../src/synth/tables";
@@ -59,8 +61,11 @@ test("every column the spec says is in the lake, and every spec has its source, 
   } finally { db.close(); }
 });
 
-test("with insider on, every table an org build has holds exactly the rows it held without it (the new tables are added, nothing moves)", () => {
-  const a = new Database(plain.lake, { readonly: true }), b = new Database(built().lake, { readonly: true });
+test("with insider on (and its storylines left out), every table an org build has holds exactly the rows it held without it (the new tables are added, nothing moves)", () => {
+  // the insider storylines write rows of the org tables too (a notice, a ticket, archive lines), so the comparison is of the background: the original storylines only
+  const originals = [...loadStorylines(SYNTH_STORYLINES_STACK, "stack"), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG, "stack", true)].map((x) => x.id);
+  const only = buildSynth(join(base, "only"), { ...P, insider: true }, { only: originals });
+  const a = new Database(plain.lake, { readonly: true }), b = new Database(only.lake, { readonly: true });
   try {
     for (const t of tablesOf("stack", true)) expect(all(b, t.name)).toEqual(all(a, t.name));
     for (const n of NAMES) expect(all(b, n).length).toBeGreaterThan(0);

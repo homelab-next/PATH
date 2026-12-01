@@ -1,0 +1,48 @@
+# A synthetic storyline for the insider layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: holder-badged-in
+title: "A synthetic second desk of the account holder, who is badged in at the site"
+malicious: false
+case_type: suspicious-signin
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 7 }
+cast:
+  holder: { pick: user, where: { role: staff, kind: employee } }
+  second: { pick: host, where: { role: workstation } }
+  other: { pick: user, where: { role: staff }, distinct_from: [holder] }
+events:
+  - { table: badge_events, at: "+01:20:30", row: { account: "{{holder.account}}", site: "{{holder.site}}", zone: lobby, direction: in, badge_id: "{{holder.badge}}" } }
+  - { table: badge_events, at: "+11:41:07", row: { account: "{{holder.account}}", site: "{{holder.site}}", zone: lobby, direction: out, badge_id: "{{holder.badge}}" } }
+  - { kind: winsec.logon, at: "+03:00:00", repeat: { count: 2, every_s: 600 }, on: "{{second.name}}", fields: { target_user: "{{holder.account}}", logon_type: "2", ip: "{{holder.ip}}", workstation: "{{second.name}}" } }
+  - { kind: sysmon.process_create, at: "+03:10:00", repeat: { count: 3, every_s: 1500 }, on: "{{second.name}}", fields: { image: "C:\\Users\\{{holder.account}}\\AppData\\Local\\Temp\\example-setup.exe", command_line: "\"C:\\Users\\{{holder.account}}\\AppData\\Local\\Temp\\example-setup.exe\" /quiet", parent_image: "C:\\Programs\\Example\\updater.exe", user: "{{holder.account}}", rule: 100211 } }
+  - { table: helpdesk_tickets, at: "+00:30:00", row: { requester: "{{other.account}}", host: "{{second.name}}", category: other, text: "Please send the asset tag of {{second.name}}, finance is asking", state: resolved, resolution: "Done as asked", resolved_at: "+04:00:00", assigned_group: Service Desk } }
+  - { table: itsm_change_request, at: "+00:00:00", row: { number: "CHG?c1", type: normal, state: closed, approval: approved, short_description: "Software update: vendor setup on one workstation", requested_by: "{{holder.account}}", assigned_to: "{{holder.account}}", cmdb_ci: "{{second.name}}", start_date: "+00:00:00", end_date: "+06:00:00", closed_at: "+07:00:00" } }
+task:
+  title: Sign-in activity for {{holder.account}}
+  question: The account {{holder.account}} shows sign-ins that do not look like its holder's usual. What happened, and is it a problem?
+  starting: [{ type: account, value: "{{holder.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [account_to_hr_events]
+truth:
+  summary: "Benign: {{holder.account}} was badged in at the site and used {{second.name}}, a second workstation of its own, and ran a vendor setup there that an approved change covers."
+  entities:
+    - { role: holder, type: account, value: "{{holder.account}}" }
+    - { role: workstation, type: host, value: "{{second.name}}" }
+  findings:
+    - { claim: "The holder was badged in at the site while the session ran on a second workstation of its own", likelihood: almost certain, confidence: high }
+  claims_weight: 25
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 25, truth: benign, credit: { undetermined: 250 } }
+    - { id: inquiry, scorer: label, field: inquiry, weight: 25, truth: authorised }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 15
+      beta2: 1
+      truth:
+        - "account:{{holder.account}}"
+        - "host:{{second.name}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+03:00:00", to: "+03:50:00" }, slack_ms: 7200000 }
+quiet:
+  - { value: "{{holder.account}}", tables: [badge_events], days: [0, 0] }

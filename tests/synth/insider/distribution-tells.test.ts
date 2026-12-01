@@ -12,10 +12,13 @@ import { beforeAll, expect, test } from "bun:test";
 import { makeCompany, type Company } from "../../../src/synth/company";
 import { noiseRows } from "../../../src/synth/noise";
 import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
-import { INSIDER_TABLES, INSIDER_VALUES } from "../../../src/synth/insider/tables";
+import { INSIDER_TABLE_NAMES, INSIDER_TABLES, INSIDER_VALUES } from "../../../src/synth/insider/tables";
 import { orgOf } from "../../../src/synth/org/model";
 import { planOf } from "../../../src/synth/org/noise";
 import { tablesOf, type Row, type TableSpec } from "../../../src/synth/tables";
+import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "../../../src/synth/paths";
+import { loadStorylines, placeStorylines, type Placed } from "../../../src/synth/storyline";
+import { INSIDER_IDS } from "../../helpers/insider-ids";
 
 const P: SynthParams = { ...TINY_PARAMS, days: 30, users: 200, hosts: 150, sites: 3, volume: 1, layout: "stack", org: true, insider: true };
 const MIN_BACKGROUND = 3;
@@ -32,8 +35,6 @@ export const INTENDED_SIGNALS: { storylines: string[]; feature: string; reason: 
   { storylines: ["borrowed-badged-out"], feature: "lag:badge_out-session", reason: "a session on a colleague's workstation starts while the holder's badge shows them out of the site: the -500 attribution test" },
   { storylines: ["exercise-intrusion"], feature: "relation:source-not-in-registry", reason: "activity inside a registered window from an address the registry does not list is a real intrusion; a relation, not a value" },
 ];
-/** The storylines of Task 2 (insider and legal pairs); empty until they exist. */
-const INSIDER_IDS: string[] = [];
 const VALUE_COLUMNS: Record<string, string[]> = {
   badge_events: ["site", "zone", "direction"],
   file_access: ["share", "path_class", "action", "label", "dest_class"],
@@ -45,8 +46,12 @@ const NEAR = 86_400_000;
 
 const background = new Map<string, Row[]>();
 let company: Company;
+let ins: Placed[] = [];
 beforeAll(() => {
   company = makeCompany(P);
+  // the storylines first: they tell the org plan of their cast, which the plan must hear before it is made
+  const r = placeStorylines([...loadStorylines(SYNTH_STORYLINES_STACK, "stack"), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG, "stack", true), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG_INSIDER, "stack", true, true)], company);
+  ins = r.placed.filter((x) => INSIDER_IDS.includes(x.storyline.id));
   for (const t of INSIDER_TABLES) background.set(t.name, Array.from({ length: t.partitioned ? P.days : 1 }, (_, d) => noiseRows(t, d, company)).flat());
 });
 
@@ -352,6 +357,83 @@ test("the sweep sees a planted value at all: a planted row with a value the back
   expect(t.tells()).toEqual(["count:file_access_upload_per_account|status=left|7+ (0 of 20 background; role-change)"]);
 });
 
+// ---- the real storylines (Task 2): nothing they plant is a tell
+const plantedRows = (): Planted[] => ins.flatMap((pl) => [...pl.rows].flatMap(([table, rows]) => (INSIDER_TABLE_NAMES.has(table) ? rows.map((row) => ({ table, row, id: pl.storyline.id })) : [])));
+const cidr = (ip: string, range: string): boolean => { const [net, bits] = range.split("/"); const n = (x: string): number => x.split(".").reduce((a, b) => a * 256 + Number(b), 0); const sh = 32 - Number(bits); return Math.floor(n(net!) / 2 ** sh) === Math.floor(n(ip) / 2 ** sh); };
+
+test("the real storylines are placed: all six, planting rows in the insider tables", () => {
+  expect(ins.map((x) => x.storyline.id).sort()).toEqual(INSIDER_IDS);
+  const planted = plantedRows();
+  for (const t of ["badge_events", "file_access", "exercise_registry"]) expect(planted.filter((x) => x.table === t).length).toBeGreaterThan(0);
+});
+
+test("(1) every value the real storylines plant in a categorical column is drawn by the background at >= MIN_BACKGROUND rows", () => {
+  expect(valueTells(plantedRows())).toEqual([]);
+});
+
+test("(2) every time, size and record-count feature of the real storylines' rows occurs on background rows (the intended signals excused)", () => {
+  expect(featureTally(plantedRows()).tells()).toEqual([]);
+});
+
+test("(2) every per-actor count feature (events a person-day, file actions by action, status and unit) of the real storylines occurs on the background (the intended signals excused)", () => {
+  expect(countTally(plantedRows()).tells()).toEqual([]);
+});
+
+test("(2) every signed lag bucket between linked rows (HR event, ticket, badge-out, registry window vs the file or session rows) of the real storylines occurs on the background (the intended signals excused); the intrusion's relation is the only one that is not a value", () => {
+  const t = new Tally();
+  const planted = plantedRows();
+  const fa = background.get("file_access")!, bd = background.get("badge_events")!;
+  const tag = (rows: Row[], ids: string[]): { row: Row; ids: string[] }[] => rows.map((row) => ({ row, ids }));
+  const storyOf = (table: string): { row: Row; ids: string[] }[] => ins.flatMap((pl) => tag(pl.rows.get(table) ?? [], [pl.storyline.id]));
+  const faAll = [...tag(fa, []), ...planted.filter((x) => x.table === "file_access").map((x) => ({ row: x.row, ids: [x.id] }))];
+  const by = (rows: { row: Row; ids: string[] }[], key: (r: Row) => string): Map<string, { ts: number; ids: string[] }[]> => {
+    const m = new Map<string, { ts: number; ids: string[] }[]>();
+    for (const { row, ids } of rows) m.set(key(row), [...(m.get(key(row)) ?? []), { ts: Date.parse(String(row.ts)), ids }]);
+    return m;
+  };
+  const faBy = by(faAll, (r) => String(r.account));
+  const plan = planOf(company);
+  // an HR event (any kind) vs the account's file access; a notice also under its own key
+  const hr = [...plan.events.map((row) => ({ row, ids: [] as string[] })), ...storyOf("hr_events")];
+  for (const { row, ids } of hr) {
+    const mine = faBy.get(String(row.account)) ?? [];
+    pairLags([{ ts: Date.parse(String(row.recorded_at)), ids }], mine, (b, i) => { t.add("lag:hr-file_access", b, i); if (row.kind === "notice") t.add("lag:notice-file_access", b, i); });
+  }
+  // a ticket vs the requester's file access
+  const tickets = [...Array.from({ length: P.days }, (_, d) => noiseRows(tablesOf("stack", true).find((x) => x.name === "helpdesk_tickets")!, d, company)).flat().map((row) => ({ row, ids: [] as string[] })), ...storyOf("helpdesk_tickets")];
+  for (const { row, ids } of tickets.filter((x) => x.row.category === "access" || x.row.category === "account")) pairLags([{ ts: Date.parse(String(row.opened_at)), ids }], faBy.get(String(row.requester)) ?? [], (b, i) => t.add("lag:ticket-file_access", b, i));
+  // a session start (a logon in the archive) vs the account's badge-out
+  const archive = tablesOf("stack", true).find((x) => x.name === "wazuh_events")!;
+  const outs = by([...tag(bd, []), ...planted.filter((x) => x.table === "badge_events").map((x) => ({ row: x.row, ids: [x.id] }))].filter((x) => x.row.direction === "out"), (r) => String(r.account));
+  const logons = [...[8, 9, 10, 11, 12, 13].flatMap((d) => tag(noiseRows(archive, d, company), [])), ...storyOf("wazuh_events")].filter((x) => x.row.rule_id === "100100");
+  for (const { row, ids } of logons) {
+    let who: string | undefined;
+    try { who = (JSON.parse(String(row.data_json)) as { win?: { eventdata?: { targetUserName?: string } } }).win?.eventdata?.targetUserName; } catch { who = undefined; }
+    if (who !== undefined) pairLags([{ ts: Date.parse(String(row.event_timestamp)), ids }], outs.get(who) ?? [], (b, i) => t.add("lag:badge_out-session", b, i));
+  }
+  // a registry window vs the activity from a registered account on a registered host
+  const reg = [...tag(background.get("exercise_registry")!, []), ...storyOf("exercise_registry")];
+  for (const { row: e, ids } of reg) {
+    const accts = String(e.accounts).split(","), hosts = new Set(String(e.hosts).split(","));
+    const acts = faAll.filter((x) => accts.includes(String(x.row.account)) && hosts.has(String(x.row.host)));
+    for (const [col, key] of [["window_from", "lag:registry.window_from-activity"], ["window_to", "lag:registry.window_to-activity"]] as const) {
+      pairLags([{ ts: Date.parse(String(e[col])), ids }], acts.map((a) => ({ ts: Date.parse(String(a.row.ts)), ids: a.ids })), (b, i) => t.add(key, b, i));
+    }
+  }
+  // the relation of a source address to the registry: counted only when it is outside every range of the windows that hold the activity (the intrusion's signal)
+  for (const pl of ins) for (const r of pl.rows.get("wazuh_events") ?? []) {
+    if (r.rule_id !== "100100") continue;
+    const ip = String((JSON.parse(String(r.data_json)) as { win: { eventdata: { ipAddress: string } } }).win.eventdata.ipAddress);
+    if (ip.startsWith("10.")) continue;
+    const when = String(r.event_timestamp);
+    const open = reg.filter((x) => String(x.row.window_from) <= when && when < String(x.row.window_to));
+    if (open.length > 0 && !open.some((x) => String(x.row.source_ranges).split(",").some((c) => cidr(ip, c)))) t.add("relation:source-not-in-registry", "true", [pl.storyline.id]);
+  }
+  expect(t.tells()).toEqual([]);
+  expect([...(t.kinds.get("relation:source-not-in-registry")?.story.get("true") ?? [])]).toEqual(["exercise-intrusion"]);
+});
+
+
 test("the intended signals are listed with a one-line reason each, and name only storylines of the three pairs' harmful side", () => {
   expect(INTENDED_SIGNALS.length).toBe(4);
   for (const s of INTENDED_SIGNALS) {
@@ -359,7 +441,7 @@ test("the intended signals are listed with a one-line reason each, and name only
     expect(s.reason).not.toContain("\n");
     expect(["departing-insider", "borrowed-badged-out", "exercise-intrusion"]).toEqual(expect.arrayContaining(s.storylines));
   }
-  expect(INSIDER_IDS).toEqual([]);
+  expect(INSIDER_IDS.length).toBe(6);
   const tables: TableSpec[] = [...INSIDER_TABLES];
   expect(tables.length).toBe(4);
 });

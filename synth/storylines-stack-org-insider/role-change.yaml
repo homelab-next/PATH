@@ -1,0 +1,65 @@
+# A synthetic storyline for the insider layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: role-change
+title: "A synthetic employee who moved to another unit and read and copied its shares as a ticket allows"
+malicious: false
+case_type: file-activity
+span_days: 16
+start: { earliest: 0, latest: 0.3, hour: 9 }
+cast:
+  mover: { pick: user, where: { role: staff, kind: employee, unit: unit-b } }
+  boss: { pick: user, where: { role: staff, kind: employee, unit: unit-b }, distinct_from: [mover] }
+events:
+  - { table: hr_events, at: "+00:00:00", row: { effective_at: "+00:00:00", account: "{{mover.account}}", kind: move, from_unit: unit-a, to_unit: unit-b, manager: "{{boss.account}}", ticket: "HR?" } }
+  - { table: helpdesk_tickets, at: "+00:30:00", row: { requester: "{{mover.account}}", host: "{{mover.host}}", category: access, text: "Please add me to the shared folder my new team uses", state: resolved, resolution: "Added to the right group after the manager agreed", resolved_at: "+03:00:00", assigned_group: Identity and Access } }
+  - { kind: winsec.group_member_added, at: "+23:40:00", on: srv-file01, fields: { subject_user: "{{boss.account}}", member: "{{mover.account}}", group: fs-unit-b-records-read } }
+  - { table: file_access, at: "+1d 01:07:43", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 5140582, label: restricted, record_count: 103, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:08:17", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 14785, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:08:49", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 2291778, label: restricted, record_count: 247, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:09:32", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 5775394, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:10:38", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 41428, label: restricted, record_count: 38, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:11:38", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: copy, bytes: 230014, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+1d 01:12:44", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 143084, label: restricted, record_count: 171, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:41:36", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 1226480, label: restricted, record_count: 290, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:42:23", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 475204, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:42:54", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 76343, label: restricted, record_count: 71, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:44:07", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 230928, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:45:22", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 124196, label: restricted, record_count: 232, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:46:46", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: copy, bytes: 1121523, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+3d 01:47:43", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 5432561, label: restricted, record_count: 142, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:06:30", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 7802919, label: restricted, record_count: 173, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:07:19", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 275647, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:08:11", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: read, bytes: 1670, label: restricted, record_count: 75, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:09:09", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: read, bytes: 453160, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:09:45", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 127888, label: restricted, record_count: 147, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:10:50", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-common, path_class: documents, action: copy, bytes: 818919, label: internal, record_count: 0, dest_class: internal } }
+  - { table: file_access, at: "+5d 02:11:51", row: { account: "{{mover.account}}", host: "{{mover.host}}", share: unit-b-records, path_class: records, action: copy, bytes: 247311, label: restricted, record_count: 78, dest_class: internal } }
+task:
+  title: File activity of {{mover.account}}
+  question: The account {{mover.account}} shows a lot of file activity in the last days. What happened, and is it a problem?
+  starting: [{ type: account, value: "{{mover.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [account_to_hr_events]
+truth:
+  summary: "Benign: {{mover.account}} moved to unit-b, was added to its records read group on a ticket and read and copied unit-b shares inside the company over three days, as the new role needs."
+  entities:
+    - { role: mover, type: account, value: "{{mover.account}}" }
+    - { role: workstation, type: host, value: "{{mover.host}}" }
+  findings:
+    - { claim: "{{mover.account}} moved to unit-b and a ticket asked for the new team's folder", likelihood: almost certain, confidence: high }
+    - { claim: "The reads and copies stayed inside the company and followed the move", likelihood: very likely, confidence: high }
+  claims_weight: 30
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 25, truth: benign, credit: { undetermined: 250 } }
+    - { id: inquiry, scorer: label, field: inquiry, weight: 20, truth: authorised }
+    - { id: notify, scorer: label, field: notify, weight: 10, truth: no-notify }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{mover.account}}"
+        - "host:{{mover.host}}"
+    - { id: window, scorer: interval, field: window, weight: 5, truth: { from: "+1d 01:00:00", to: "+5d 02:11:51" }, slack_ms: 900000 }

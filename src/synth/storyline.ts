@@ -13,6 +13,8 @@ import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
 import { ORG_TABLE_NAMES as ORG_TABLE_SET } from "./org/tables";
+import { badgeNumbers, insiderNumbering } from "./insider/noise";
+import { INSIDER_TABLE_NAMES } from "./insider/tables";
 import { orgOf } from "./org/model";
 import { orgNumbering, tellOrg } from "./org/noise";
 import { quietQueue } from "./stack/queue-noise";
@@ -26,9 +28,11 @@ export const POOLS = ["user", "host", "site", "external_address", "external_doma
 export const STACK_POOLS = [...POOLS, "guid", "waf_event"] as const;
 export type Pool = (typeof STACK_POOLS)[number];
 
+/** The fields of a person only a storyline of the insider folder may name (a badge number, a unit). */
+const INSIDER_USER_FIELDS: readonly string[] = ["badge", "unit"];
 /** What a member of each pool offers a template, each with the longest it renders to (the bound the truth's limits are checked against). */
 const FIELDS: Record<Pool, Record<string, number>> = {
-  user: { account: 16, mailbox: 32, name: 24, site: 8, host: 12, ip: 15 },
+  user: { account: 16, mailbox: 32, name: 24, site: 8, host: 12, ip: 15, badge: 7, unit: 6 },
   host: { name: 12, ip: 15, mac: 17, mac_tail: 5, site: 8, owner: 16, os: 20, vendor: 24 },
   site: { id: 8 },
   external_address: { address: 15, domain: 32 },
@@ -121,6 +125,8 @@ export interface Storyline {
   org?: true;
   /** What the org plan is told of a cast member (a leaver, a contractor past their end date); only an org storyline has any. */
   directives?: OrgDirectiveSpec[];
+  /** Set for a storyline of the insider folder (an insider build's): it is an org storyline that may also write the insider tables and name a person's badge number. */
+  insider?: true;
 }
 /** `status` and `end` (days from the storyline's first day, the end date's) of an account the org plan holds, and whether its entitlements stay. */
 export interface OrgDirectiveSpec { account: string; status: "active" | "left" | null; end_days: number | null; entitlements: "default" | "keep" }
@@ -153,7 +159,7 @@ interface TemplateScope { each: CastSpec | null; event: boolean }
 
 /** The templates of a storyline, checked against what it has, and the longest each can render to. */
 class Templates {
-  constructor(readonly c: Checker, readonly params: Record<string, string | number>, readonly cast: Record<string, CastSpec>, readonly eventFields: Record<string, number> = EVENT_FIELDS) {}
+  constructor(readonly c: Checker, readonly params: Record<string, string | number>, readonly cast: Record<string, CastSpec>, readonly eventFields: Record<string, number> = EVENT_FIELDS, readonly insider = false) {}
 
   private fieldLength(spec: CastSpec, field: string): number {
     const base = FIELDS[spec.pick][field]!;
@@ -196,8 +202,9 @@ class Templates {
   }
 
   private member(spec: CastSpec, field: string, uses: string): number {
+    if (INSIDER_USER_FIELDS.includes(field) && spec.pick === "user" && !this.insider) this.c.fail(`${uses} a person's ${field} is only for a storyline of the insider folder`);
     if (!Object.hasOwn(FIELDS[spec.pick], field)) {
-      this.c.fail(`${uses} a ${spec.pick} has no ${field} (${Object.keys(FIELDS[spec.pick]).join(", ")})`);
+      this.c.fail(`${uses} a ${spec.pick} has no ${field} (${Object.keys(FIELDS[spec.pick]).filter((f) => this.insider || !(spec.pick === "user" && INSIDER_USER_FIELDS.includes(f))).join(", ")})`);
     }
     return this.fieldLength(spec, field);
   }
@@ -225,9 +232,11 @@ function parseCount(c: Checker, t: Templates, x: unknown, path: string, what: st
  * The time columns of a plain-row table a stack storyline writes as an offset from its start, as `at` is (a change request's
  * window and its closing), so a change can cover the storyline's own events.
  */
-const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"], hr_events: ["effective_at"], helpdesk_tickets: ["resolved_at"], org_entitlements: ["granted_at", "last_used_at"] };
+const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"], hr_events: ["effective_at"], helpdesk_tickets: ["resolved_at"], org_entitlements: ["granted_at", "last_used_at"], exercise_registry: ["window_from", "window_to"] };
 /** The org tables a storyline of an org build writes rows into (an offset column of theirs may be negative: a grant long before the storyline). */
-export const ORG_PLAIN_TABLES: readonly string[] = Object.freeze(["helpdesk_tickets", "hr_events", "org_entitlements"]);
+export const ORG_PLAIN_TABLES: readonly string[] = Object.freeze(["helpdesk_tickets", "hr_events", "org_entitlements", "badge_events", "file_access", "exercise_registry"]);
+/** A table whose times are an org table's or an insider table's: offsets from the storyline's start, shifted off the schedule's whole minute as the background's are. */
+const orgLike = (name: string): boolean => ORG_TABLE_SET.has(name) || INSIDER_TABLE_NAMES.has(name);
 const SIGNED = /^([+-])(?:(\d+)d )?(\d{2}):(\d{2}):(\d{2})$/;
 /** An org offset column's value in ms from the storyline's start: `+HH:MM:SS`, `-Nd HH:MM:SS`, ... */
 const signedMs = (x: string): number | null => {
@@ -245,9 +254,10 @@ function parseOffset(c: Checker, x: unknown, path: string): number {
 }
 
 /** Parses and checks one manifest against the tables of a layout (generic by default); throws StorylineError naming the file's id and what is wrong. */
-export function parseStoryline(text: string, layout: Layout = "generic", org = false): Storyline {
+export function parseStoryline(text: string, layout: Layout = "generic", org = false, insider = false): Storyline {
   if (org && layout !== "stack") throw new StorylineError("storyline (no id): an org storyline needs the stack layout");
-  const lakeTables = tablesOf(layout, org);
+  if (insider && !org) throw new StorylineError("storyline (no id): an insider storyline is an org storyline");
+  const lakeTables = tablesOf(layout, org, insider);
   let raw: unknown;
   try { raw = Bun.YAML.parse(text); } catch (e) { throw new StorylineError(`storyline (no id): the manifest is not YAML: ${(e as Error).message}`); }
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
@@ -293,7 +303,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
   const cast: Record<string, CastSpec> = {};
   const stack = layout === "stack";
   const pools: readonly string[] = stack ? STACK_POOLS : POOLS;
-  const t: Templates = new Templates(c, params, cast, stack ? STACK_EVENT_FIELDS : EVENT_FIELDS);
+  const t: Templates = new Templates(c, params, cast, stack ? STACK_EVENT_FIELDS : EVENT_FIELDS, insider);
   for (const [name, x] of Object.entries(c.obj(o.cast, "cast"))) {
     const path = `cast ${name}`;
     if (!CAST_NAME.test(name) || RESERVED.has(name)) c.fail(`${path} is not a name a template can use`);
@@ -336,7 +346,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
     if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
     if (stack && table !== undefined && !(org && ORG_PLAIN_TABLES.includes(table.name))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
-    if (table !== undefined && ORG_TABLE_SET.has(table.name) && !ORG_PLAIN_TABLES.includes(table.name)) c.fail(`${path} names table ${table.name}, which a storyline does not write (its org tables are ${ORG_PLAIN_TABLES.join(", ")})`);
+    if (table !== undefined && (ORG_TABLE_SET.has(table.name) || INSIDER_TABLE_NAMES.has(table.name)) && !ORG_PLAIN_TABLES.includes(table.name)) c.fail(`${path} names table ${table.name}, which a storyline does not write (its org and insider tables are ${ORG_PLAIN_TABLES.join(", ")})`);
     const at_ms = parseOffset(c, e.at, path);
     let repeat: RepeatSpec | null = null;
     let n = 1;
@@ -379,7 +389,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
         c.fail(`${path}.row.${col} must be ${spec.sql === "INTEGER" ? "a whole number" : "text"}`);
       }
       if (stack && OFFSET_COLUMNS[table.name]?.includes(col)) {
-        if (v !== null) { if (ORG_TABLE_SET.has(table.name)) { if (typeof v !== "string" || signedMs(v) === null) c.fail(`${path}.row.${col} must be an offset (+HH:MM:SS or -Nd HH:MM:SS)`); } else parseOffset(c, v, `${path}.row.${col}`); }
+        if (v !== null) { if (orgLike(table.name)) { if (typeof v !== "string" || signedMs(v) === null) c.fail(`${path}.row.${col} must be an offset (+HH:MM:SS or -Nd HH:MM:SS)`); } else parseOffset(c, v, `${path}.row.${col}`); }
       } else if (typeof v === "string") t.check(v, `${path}.row.${col}`, scope);
       row[col] = v as Literal;
     }
@@ -473,7 +483,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
   const { parts, claims_weight } = parseParts(c, t, tr, o.malicious, entities);
 
   const directives = org ? parseDirectives(c, t, o.org) : [];
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight }, ...(org ? { org: true as const, directives } : {}) };
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight }, ...(org ? { org: true as const, directives } : {}), ...(insider ? { insider: true as const } : {}) };
 }
 
 /** The `org:` list of an org storyline: what the org plan is told of an account (a template of one cast member's account). */
@@ -570,12 +580,12 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Every *.yaml of the folder, by id with `<`, checked against the tables of the layout (generic by default); two with one id is an error. */
-export function loadStorylines(dir: string, layout: Layout = "generic", org = false): Storyline[] {
+export function loadStorylines(dir: string, layout: Layout = "generic", org = false, insider = false): Storyline[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort(byString);
   const seen = new Map<string, string>();
   const out: Storyline[] = [];
   for (const f of files) {
-    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org);
+    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org, insider);
     const before = seen.get(s.id);
     if (before !== undefined) throw new StorylineError(`storyline ${s.id}: two storylines have this id (${before}, ${f})`);
     seen.set(s.id, f);
@@ -604,11 +614,12 @@ function candidates(pool: Pool, company: Company): Candidate[] {
     case "user": {
       const host = new Map(company.hosts.map((h) => [h.name, h]));
       const servers = company.hosts.filter((h) => h.role === "server");
+      const badges = company.params.insider === true ? badgeNumbers(company) : null;
       return company.users.flatMap((u): Candidate[] => {
         const h = u.host !== null ? host.get(u.host) : u.role === "service" ? (servers.find((s) => s.owner === u.account) ?? servers[0]) : undefined;
         if (h === undefined) return [];
         const m = unitOf?.get(u.account);
-        return [{ key: `user:${u.account}`, member: { account: u.account, mailbox: u.mailbox, name: u.name, site: u.site, host: h.name, ip: h.ip }, where: { role: u.role, site: u.site, ...(m === undefined ? {} : { unit: m.unit, kind: m.kind }) } }];
+        return [{ key: `user:${u.account}`, member: { account: u.account, mailbox: u.mailbox, name: u.name, site: u.site, host: h.name, ip: h.ip, ...(badges === null ? {} : { badge: badges.get(u.account) ?? "", unit: m?.unit ?? "" }) }, where: { role: u.role, site: u.site, ...(m === undefined ? {} : { unit: m.unit, kind: m.kind }) } }];
       });
     }
     case "host": {
@@ -859,10 +870,10 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
       const v = e.row[c.name];
       if (v === null || v === undefined) continue;
       if (stack && typeof v === "string" && OFFSET_COLUMNS[tb.name]?.includes(c.name)) {
-        const m = ORG_TABLE_SET.has(tb.name) ? signedMs(v) : ((x) => (x === null ? null : offsetMs(x)))(OFFSET.exec(v));
+        const m = orgLike(tb.name) ? signedMs(v) : ((x) => (x === null ? null : offsetMs(x)))(OFFSET.exec(v));
         if (m !== null) {
           // an org time as the background's: an HR effective date is a day (midnight, as the background's), any other offset time moves off its scheduled whole minute like a primary time
-          row[c.name] = iso(tb.name === "hr_events" && c.name === "effective_at" ? Math.floor((startMs + m) / DAY) * DAY : ORG_TABLE_SET.has(tb.name) ? shift(startMs + m, tb.name, c.name) : startMs + m);
+          row[c.name] = iso(tb.name === "hr_events" && c.name === "effective_at" ? Math.floor((startMs + m) / DAY) * DAY : orgLike(tb.name) ? shift(startMs + m, tb.name, c.name) : startMs + m);
           continue;
         }
       }
@@ -891,7 +902,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 }
 
 /** The tables whose background times fall on whole seconds (SafeLine's event time is its epoch-second start_at). */
-const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events", "helpdesk_tickets", "org_entitlements"]);
+const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events", "helpdesk_tickets", "org_entitlements", "badge_events", "file_access", "exercise_registry"]);
 /** The tables whose background times fall on whole minutes (an ITSM's change times): never shifted, and no draw is spent on them. */
 const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request", "hr_events"]);
 
@@ -910,7 +921,7 @@ function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]
     const dayEnd0 = Math.floor(ms0 / DAY) * DAY + DAY;
     let ms = ms0;
     // an org time's minute of the hour falls as the background's do, not on the scheduled whole hour: up to 59 whole minutes later, within the same bounds
-    if (ORG_TABLE_SET.has(table) && ms0 % (60 * S) === 0) {
+    if (orgLike(table) && ms0 % (60 * S) === 0) {
       const room = Math.min(59, Math.floor((Math.min(next0, dayEnd0) - ms0 - 1) / (60 * S)));
       if (room > 0) ms = ms0 + shape.int(0, room) * 60 * S;
     }
@@ -967,7 +978,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     if (sorted[i]!.id === sorted[i - 1]!.id) throw new StorylineError(`storyline ${sorted[i]!.id}: two storylines have this id`);
   }
   // the stack's storylines first, then the org folder's, each by id; the first variant of all, then the second of all: a placement draws its cast after the ones before it, so adding org or variants moves no earlier one
-  const order = [...sorted.filter((s) => s.org !== true), ...sorted.filter((s) => s.org === true)];
+  const order = [...sorted.filter((s) => s.org !== true), ...sorted.filter((s) => s.org === true && s.insider !== true), ...sorted.filter((s) => s.insider === true)];
   const variants = p.variants ?? 1;
   if (order.length * variants > PLACEMENTS_MAX) {
     throw new StorylineError(`${order.length} storylines placed ${variants} times each make ${order.length * variants} placements, over the limit of ${PLACEMENTS_MAX}; take fewer variants or storylines`);
@@ -1123,6 +1134,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     })));
     tellOrg(company, accounts, directives);
     orgTransforms.push(orgNumbering(company, placed.flatMap((pl) => pl.rows.get("hr_events") ?? [])));
+    if (p.insider === true) orgTransforms.push(insiderNumbering());
   }
   return { placed, left_out, source, keep, hosts, quiet, held, org: orgTransforms };
 }

@@ -7,6 +7,7 @@
 // The background has honest gaps (remote days, sickness, leave, people who have left), a facilities badge at night, backups, month-end report runs, a unit's
 // batches of uploads and writes, and several registered exercises of its own with activity inside each window, so that a storyline is never the only one of anything.
 import type { Company } from "../company";
+import type { DayTransform } from "../lake";
 import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row, TableSpec } from "../tables";
@@ -58,6 +59,22 @@ const shareClass = (share: string): { path: string[]; label: (r: Rng) => string 
   return { path: ["archive"], label: () => "internal" };
 };
 
+const BADGES = new WeakMap<Company, Map<string, string>>();
+/**
+ * Badge numbers: one a person (and the two facilities badges), invented, B- and five digits. A function of the company's people alone (never of the org plan), so a storyline's cast
+ * may be given its badge number before the plan exists; the background and a storyline's badge rows carry the same number for the same person.
+ */
+export function badgeNumbers(c: Company): Map<string, string> {
+  let m = BADGES.get(c);
+  if (m === undefined) {
+    const badges = [...orgOf(c).members.map((x) => x.account), "k.cleaning", "m.maintenance"].sort(byString);
+    const order = stream(c.params.seed, "stack:insider:badges").shuffle(badges.map((_, i) => i));
+    m = new Map(badges.map((a, i) => [a, `B-${String(10000 + order[i]! * 7)}`]));
+    BADGES.set(c, m);
+  }
+  return m;
+}
+
 function makePlan(c: Company): Plan {
   const p = c.params;
   const org = orgOf(c);
@@ -98,10 +115,7 @@ function makePlan(c: Company): Plan {
     presence.set(m.account, days);
   }
 
-  // ---- badge numbers: one a person, one a person, invented, B- and five digits
-  const badges = [...members.map((m) => m.account), "k.cleaning", "m.maintenance"].sort(byString);
-  const order = stream(p.seed, "stack:insider:badges").shuffle(badges.map((_, i) => i));
-  const badgeId = new Map(badges.map((a, i) => [a, `B-${String(10000 + order[i]! * 7)}`]));
+  const badgeId = badgeNumbers(c);
   const facilities = [{ account: "k.cleaning", site: c.sites[0]!.id }, { account: "m.maintenance", site: c.sites[1 % c.sites.length]!.id }];
   if (FACILITIES_BADGES !== facilities.length) throw new Error("the facilities badges are not the limits' count");
 
@@ -139,7 +153,10 @@ function makePlan(c: Company): Plan {
   const n = BACKGROUND_EXERCISES(p.days);
   const hosts = c.hosts.filter((h) => h.role === "workstation").map((h) => h.name).sort(byString);
   const accounts = members.map((m) => m.account).sort(byString);
-  const blocks = rr.shuffle(["192.0.2", "198.51.100", "203.0.113"].flatMap((net) => Array.from({ length: 16 }, (_, k) => `${net}.${k * 16}/28`)));
+  // the lower twelve /28 blocks of each documentation range (.0 to .191): the top is left to the storylines, so an address there is in no exercise's range
+  const blocks = rr.shuffle(["192.0.2", "198.51.100", "203.0.113"].flatMap((net) => Array.from({ length: 12 }, (_, k) => `${net}.${k * 16}/28`)));
+  // some exercises register one address (a /32) rather than a block: the company's own outside addresses below .192
+  const solo = c.externals.map((e) => e.address).filter((a) => Number(a.split(".")[3]) < 192).sort(byString);
   const FROM_MIN = ["q2", "zero", "q1", "zero", "q3", "q0", "q1", "q2"], FROM_SEC = ["q3", "zero", "zero", "q2", "q1", "q0", "q3", "q1"];
   const TO_MIN = ["zero", "q1", "q3", "zero", "q0", "q2", "q1", "q3"], TO_SEC = ["zero", "q2", "q0", "q3", "zero", "q1", "q2", "q0"];
   const quarter = (spec: string): number => (spec === "zero" ? 0 : rr.int(15 * Number(spec[1]), 15 * Number(spec[1]) + 14));
@@ -156,6 +173,7 @@ function makePlan(c: Company): Plan {
     const h = rr.shuffle(hosts).slice(0, rr.int(2, 4));
     const a = rr.shuffle(accounts).slice(0, rr.int(2, 3));
     const ranges = [blocks[i]!, ...(rr.chance(0.4) ? [blocks[n + i]!] : [])];
+    if (i % 4 === 3 && solo.length > 0) ranges.splice(0, ranges.length, `${solo[(i * 7) % solo.length]!}/32`);
     const id = `EXR-${String(101 + i)}`;
     registry.push({ exercise_id: id, window_from: iso(from), window_to: iso(to), hosts: h.join(","), accounts: a.join(","), source_ranges: ranges.join(","), kind: i % 2 === 0 ? "drill" : "pen-test" });
     // the activity: the first action within the first hour or some hours in, then the rest spread over the window
@@ -256,7 +274,7 @@ function actionRow(r: Rng, ts: number, m: OrgMember, plan: Plan, c: Company, for
     label: cls.label(r), record_count: path === "records" ? r.int(1, 300) : 0, dest_class: dest,
   };
 }
-const BATCH_SIZES = [2, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14];
+const BATCH_SIZES = [2, 2, 3, 3, 3, 4, 4, 5, 6, 7, 8, 9, 10, 12, 14];
 
 function fileRows(c: Company, day: number): Row[] {
   const p = c.params;
@@ -310,6 +328,21 @@ function fileRows(c: Company, day: number): Row[] {
   }
   for (const row of plan.exerciseRows.get(day) ?? []) out.push({ ...row });
   return out;
+}
+
+/**
+ * The exercise registry's ids, numbered EXR-101 on by window start over the background's rows and a storyline's together, so a storyline's exercise is among the background's,
+ * never at the end of the register (a storyline writes a placeholder id).
+ */
+export function insiderNumbering(): DayTransform {
+  return {
+    name: "insider:numbering",
+    apply(table, _day, rows) {
+      if (table.name !== "exercise_registry") return rows;
+      const order = [...rows].sort((a, b) => byString(String(a.window_from), String(b.window_from)) || byString(String(a.window_to), String(b.window_to)) || byString(String(a.hosts), String(b.hosts)));
+      return order.map((r, i) => ({ ...r, exercise_id: `EXR-${101 + i}` }));
+    },
+  };
 }
 
 /** The background rows of an insider table for one day. A table that is not partitioned has its rows on day 0. */
