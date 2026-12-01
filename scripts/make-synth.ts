@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Builds a synthetic company: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N]
-// [--volume X] [--scale N] [--layout generic|stack] [--only id,id]. Writes nowhere but <dir>. Everything it makes is synthetic.
+// [--volume X] [--scale N] [--layout generic|stack] [--org] [--variants 2..4] [--only id,id]. Writes nowhere but <dir>. Everything it makes is synthetic.
 import { resolve } from "node:path";
 import { buildSynth, SynthRefused } from "../src/synth/build";
 import { LAYOUTS, layoutOf, type Layout, type SynthParams } from "../src/synth/params";
 
-const USAGE = "usage: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N] [--volume X] [--scale N] [--layout generic|stack] [--only id,id]";
+const USAGE = "usage: bun run synth <dir> [--seed N] [--start YYYY-MM-DD] [--days N] [--users N] [--hosts N] [--sites N] [--volume X] [--scale N] [--layout generic|stack] [--org] [--variants 2..4] [--only id,id]";
 const NUMBERS = ["seed", "days", "users", "hosts", "sites", "volume", "scale"] as const;
 
-type Parsed = { dir: string; params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout }; only: string[] | undefined };
+type Parsed = { dir: string; params: Partial<Omit<SynthParams, "layout" | "org" | "variants">> & { layout?: Layout; org?: boolean; variants?: number }; only: string[] | undefined };
 
 function parse(argv: string[]): Parsed | null {
   let dir: string | null = null;
@@ -22,10 +22,14 @@ function parse(argv: string[]): Parsed | null {
       continue;
     }
     const key = a.slice(2);
+    if (key === "org") { params.org = true; continue; }
     const v = argv[i + 1];
     if (key === "help" || v === undefined || v.startsWith("--")) return null;
     i++;
-    if ((NUMBERS as readonly string[]).includes(key)) {
+    if (key === "variants") {
+      if (!/^\d+$/.test(v)) return null;
+      params.variants = Number(v);
+    } else if ((NUMBERS as readonly string[]).includes(key)) {
       if (!/^-?\d+(?:\.\d+)?$/.test(v)) return null;
       (params as Record<string, number>)[key] = Number(v);
     } else if (key === "start") params.start = v;

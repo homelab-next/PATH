@@ -88,7 +88,7 @@ export function buildLake(file: string, company: Company, opts: { sources?: RowS
   const transforms = opts.transforms ?? [];
   const noise = opts.noise ?? noiseRows;
   const p = company.params;
-  const tables = [...(opts.tables ?? tablesOf(layoutOf(p)))].sort(byName);
+  const tables = [...(opts.tables ?? tablesOf(layoutOf(p), p.org === true))].sort(byName);
   const named = new Map(tables.map((t) => [t.name, t]));
   const derivedOf = new Map<string, TableSpec[]>();
   for (const t of tables) {

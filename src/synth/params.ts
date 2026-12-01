@@ -6,7 +6,7 @@ export const LAYOUTS = ["generic", "stack"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
 /** `layout` is absent for the generic layout, so a generic build writes the parameters it wrote before layouts existed. */
-export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number; layout?: "stack" }
+export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number; layout?: "stack"; org?: true; variants?: 2 | 3 | 4 }
 
 /** The layout of a set of parameters: generic when the key is absent. */
 export const layoutOf = (p: SynthParams): Layout => p.layout ?? "generic";
@@ -14,6 +14,8 @@ export const layoutOf = (p: SynthParams): Layout => p.layout ?? "generic";
 export const DEFAULT_PARAMS: SynthParams = { seed: 15, start: "2026-10-01", days: 30, users: 200, hosts: 300, sites: 3, volume: 1, scale: 50000 };
 export const TINY_PARAMS: SynthParams = { seed: 15, start: "2026-10-01", days: 4, users: 12, hosts: 16, sites: 2, volume: 0.05, scale: 50000 };
 export const PARAM_LIMITS = { days: [3, 90], users: [8, 2000], hosts: [8, 3000], sites: [2, 8], volume: [0.01, 4], scale: [1, 1000000] } as const;
+/** How many times an org build places each storyline: 2 to 4 (absent means once). */
+export const VARIANT_LIMITS = [2, 4] as const;
 export const MAX_LAKE_BYTES = 2_000_000_000;
 
 const KEYS = ["seed", "start", "days", "users", "hosts", "sites", "volume", "scale"] as const;
@@ -32,12 +34,12 @@ function realDay(s: unknown): s is string {
  * The parameters with defaults filled, or the refusal: a seed that is not a safe integer of zero or more, a start that is not a real YYYY-MM-DD, a value outside its limits,
  * a layout that is not one of LAYOUTS, an unknown key. `layout: "generic"` is dropped (the default, so nothing written changes); `layout: "stack"` is kept.
  */
-export function checkParams(given: Partial<Omit<SynthParams, "layout">> & { layout?: Layout }): SynthParams | string {
-  // `layout` is accepted but not listed, so the v0.5.0 sentence for an unknown key is unchanged
+export function checkParams(given: Partial<Omit<SynthParams, "layout" | "org" | "variants">> & { layout?: Layout; org?: boolean; variants?: number }): SynthParams | string {
+  // `layout`, `org` and `variants` are accepted but not listed, so the v0.5.0 sentence for an unknown key is unchanged
   for (const k of Object.keys(given)) {
-    if (k !== "layout" && !(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
+    if (k !== "layout" && k !== "org" && k !== "variants" && !(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
   }
-  const { layout, ...rest } = given;
+  const { layout, org, variants, ...rest } = given;
   const p: SynthParams = { ...DEFAULT_PARAMS, ...rest };
   if (typeof p.seed !== "number" || !Number.isSafeInteger(p.seed) || p.seed < 0) return `seed must be a whole number of zero or more, not ${show(p.seed)}`;
   if (!realDay(p.start)) return `start must be a real day written YYYY-MM-DD, not ${JSON.stringify(p.start)}`;
@@ -50,6 +52,15 @@ export function checkParams(given: Partial<Omit<SynthParams, "layout">> & { layo
   }
   if (layout !== undefined && !(LAYOUTS as readonly unknown[]).includes(layout)) return `layout must be one of ${LAYOUTS.join(", ")}, not ${show(layout)}`;
   if (layout === "stack") p.layout = "stack";
+  if (org !== undefined && typeof org !== "boolean") return `org must be true or false, not ${show(org)}`;
+  if (org === true && layout !== "stack") return 'org needs the stack layout (layout: "stack"); the generic layout has no org chart';
+  if (variants !== undefined) {
+    if (org !== true) return "variants needs org: it is how many times each storyline is placed in an org build";
+    const [lo, hi] = VARIANT_LIMITS;
+    if (typeof variants !== "number" || !Number.isInteger(variants) || variants < lo || variants > hi) return `variants must be a whole number from ${lo} to ${hi}, not ${show(variants)}`;
+    p.variants = variants as 2 | 3 | 4;
+  }
+  if (org === true) { const { variants: v, ...kept } = p; return { ...kept, org: true, ...(v === undefined ? {} : { variants: v }) }; }
   return p;
 }
 

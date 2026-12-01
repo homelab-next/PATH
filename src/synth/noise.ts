@@ -6,6 +6,8 @@ import type { Company, External, Host, Site, User } from "./company";
 import { internalAddress } from "./company";
 import { dayStart, iso, layoutOf } from "./params";
 import { stream, type Rng } from "./rng";
+import { orgNoise } from "./org/noise";
+import { ORG_TABLE_NAMES } from "./org/tables";
 import { stackNoise } from "./stack/noise";
 import type { Row, TableSpec } from "./tables";
 
@@ -207,7 +209,7 @@ const MAKERS: Record<string, Maker> = {
 
 /** The background rows of one table for one day, in time order. A pure function of its arguments. */
 export function noiseRows(table: TableSpec, day: number, company: Company): Row[] {
-  if (layoutOf(company.params) === "stack") return stackNoise(table, day, company);
+  if (layoutOf(company.params) === "stack") return ORG_TABLE_NAMES.has(table.name) ? orgNoise(table, day, company) : stackNoise(table, day, company);
   const make = MAKERS[table.name];
   if (make === undefined) throw new Error(`no noise is made for table ${table.name}`);
   const p = company.params;

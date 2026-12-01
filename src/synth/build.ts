@@ -9,7 +9,9 @@ import { sourceHealthTruths } from "./health";
 import { buildLake } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
+import { orgRefusal } from "./org/limits";
+import { readOrgTruth, type OrgTruthKind } from "./org/truth";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
@@ -84,9 +86,11 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
  * triage truths (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout">> & { layout?: Layout } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants">> & { layout?: Layout; org?: boolean; variants?: number } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
+  const orgRefused = orgRefusal(p);
+  if (orgRefused !== null) throw new SynthRefused(orgRefused);
   const projected = projectedBytes(p);
   if (projected > MAX_LAKE_BYTES) throw new SynthRefused(`the lake is projected at ${projected} bytes, over the limit of ${MAX_LAKE_BYTES}; take fewer days, hosts, users or less volume`);
   const existed = existsSync(dir);
@@ -97,7 +101,10 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
 
   const layout = layoutOf(p);
   const catalogue = opts.catalogue ?? FOLDERS[layout].catalogue;
-  const copies = catalogueFiles(catalogue);
+  // an org build copies the org overlay over the stack catalogue's files (its own file names, so none is replaced)
+  const from = new Map<string, string>(catalogueFiles(catalogue).map((rel) => [rel, catalogue]));
+  if (p.org === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG);
+  const copies = [...from.keys()].sort(byString);
   let stories: Storyline[];
   try { stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout); } catch (e) {
     if (e instanceof StorylineError) throw new SynthRefused(e.message);
@@ -137,7 +144,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
 
     for (const rel of copies) {
       mkdirSync(join(root, rel, ".."), { recursive: true });
-      writeFileSync(join(root, rel), readFileSync(join(catalogue, rel)));
+      writeFileSync(join(root, rel), readFileSync(join(from.get(rel)!, rel)));
     }
     const sourceFile = new Map<string, string>();
     for (const rel of copies) {
@@ -182,6 +189,17 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
         writeFileSync(join(dir, `${t.storyline}.json`), bytes);
       }
       writeFileSync(join(dir, "queue.json"), `${JSON.stringify(triage.index, null, 2)}\n`);
+    }
+
+    if (p.org === true) {
+      // the org truths in their own subfolder, empty until storylines and loops fill them; each read back as written
+      const orgDir = join(truth, "org");
+      mkdirSync(orgDir);
+      for (const kind of ["routing", "populations", "variants"] as OrgTruthKind[]) {
+        const bytes = new TextEncoder().encode(`${JSON.stringify({ format: 1, kind, items: [] }, null, 2)}\n`);
+        if (readOrgTruth(bytes) === null) throw new Error(`the org truth ${kind} does not read back`);
+        writeFileSync(join(orgDir, `${kind}.json`), bytes);
+      }
     }
 
     return {

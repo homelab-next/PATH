@@ -1,0 +1,47 @@
+kind: source
+id: org-hr
+title: HR system (people and HR events)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The company's HR records: one row per person with their unit, team, manager and status, and the joins, moves, notices, leaves and returns HR recorded. Modelled: the owner's stack has no HR system and none of its tools holds these tables; the names are ours and every person is invented. They name people, so the source is AMBER."
+answers:
+  - "who is this account's manager, team and unit"
+  - "did this account join, move, give notice or leave, and when did it take effect"
+  - "who is the head of a unit and who reports to whom"
+quality: "Modelled, not read from the owner's stack; the people are invented and the AMBER marking is provisional. org_people is the state at the end of the period; hr_events is the history, one row per event, recorded on the day HR entered it, which is at or after the day it takes effect. A person who has left keeps their row with status left and an end_date. Activity in the other tables does not stop on a leaving date, so a sign-in after a leave is not itself a finding; compare it with the entitlements. Service accounts are not people and have no row here."
+tables:
+  - name: org_people
+    about: "One row per person (not per service account); the org chart at the end of the period. Modelled on an HR system's person export."
+    time_column: null
+    columns:
+      - { name: account, type: account, meaning: "The person's account.", reveals: "The key to every other table of the stack." }
+      - { name: name, meaning: "The person's name.", reveals: "Invented." }
+      - { name: manager, type: account, meaning: "The person's manager's account; empty for a unit head.", reveals: "Follow it up to the head; a chain is at most four people." }
+      - { name: team, meaning: "The person's team, team-<unit>-<n>.", reveals: "Each unit has two teams." }
+      - { name: unit, type: unit, meaning: "The person's business unit: unit-a, unit-b or unit-c.", reveals: "Who owns the person's hosts and applications." }
+      - { name: title, meaning: "The person's job title.", reveals: "A contractor's title says so." }
+      - { name: site, meaning: "The person's site.", reveals: "Matches the site columns of the other tables." }
+      - { name: kind, meaning: "employee or contractor.", reveals: "A contractor has an end_date after which their access should end." }
+      - { name: status, meaning: "active, leave or left, at the end of the period.", reveals: "A left person should hold no access." }
+      - { name: start_date, meaning: "The day the person started, YYYY-MM-DD.", reveals: "A start inside the period has a join event." }
+      - { name: end_date, meaning: "The day the person's employment or contract ends, YYYY-MM-DD; empty for an employee with no end planned.", reveals: "A date in the past with status active is worth a look." }
+  - name: hr_events
+    about: "One row per HR event; modelled on an HR system's event log."
+    time_column: recorded_at
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: id, meaning: "The event's id.", reveals: "Rises with recorded_at." }
+      - { name: recorded_at, meaning: "When HR entered the event, in UTC.", reveals: "The lake partitions on its UTC day; never before effective_at." }
+      - { name: effective_at, meaning: "When the event takes effect, in UTC.", reveals: "A leave takes effect at this time whatever the day it was entered." }
+      - { name: account, type: account, meaning: "The person the event is about.", reveals: "The same account as in org_people." }
+      - { name: kind, meaning: "join, move, notice, leave, leave-of-absence or return.", reveals: "A notice is followed by a leave about 14 days later; a leave of absence by a return." }
+      - { name: from_unit, type: unit, meaning: "The unit the person came from (moves), or the unit they leave (leaves and notices).", reveals: "Empty for a join or a return." }
+      - { name: to_unit, type: unit, meaning: "The unit the person goes to (joins, moves and returns).", reveals: "Empty for a leave or a notice." }
+      - { name: manager, type: account, meaning: "The person's manager.", reveals: "Who should have approved the change." }
+      - { name: ticket, type: ticket, meaning: "The HR ticket number, HR and six digits; empty for a leave of absence and a return.", reveals: "The record that an access change should follow." }

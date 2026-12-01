@@ -1,0 +1,27 @@
+kind: source
+id: org-assets
+title: Unit assets (who owns each host and application)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "The register of which business unit and team owns each host and application, and which person answers for it. Modelled: the owner's stack has no such register and none of its tools holds this table; the units, teams and people are invented."
+answers:
+  - "which unit owns this host or application"
+  - "who is the owner to ask about it"
+  - "is this host part of the operational-technology segment"
+quality: "Modelled, not read from the owner's stack. One row per host (app empty) and one per application (the host that serves it). Hosts of the operational-technology segment have kind ot; they are named ot-<nn> or are a server of that unit, and appear in no other table of the lake. The owner is a person (a team lead or the head), never a service account."
+tables:
+  - name: org_unit_assets
+    about: "One row per host and per application; modelled on an asset register's ownership fields."
+    time_column: null
+    columns:
+      - { name: host, type: host, meaning: "The host's name, or the host that serves the application.", reveals: "OT hosts are in this table only." }
+      - { name: app, meaning: "The application (mail, files, payroll, crm, wiki or vpn); empty on a host row.", reveals: "An application is in the unit of its host." }
+      - { name: unit, type: unit, meaning: "The owning business unit.", reveals: "Every host and application is in exactly one unit." }
+      - { name: owner_team, meaning: "The owning team.", reveals: "A team of that unit." }
+      - { name: owner_account, type: account, meaning: "The person who answers for it.", reveals: "The person to ask whether an activity was expected." }
+      - { name: kind, meaning: "workstation, server or ot.", reveals: "An ot host is in the unit that holds the OT segment." }

@@ -1,0 +1,5 @@
+kind: types
+# The types the org overlay adds (slice 22). A ticket number is an HR ticket (HR and six digits) or a helpdesk ticket (HD and six digits). Everything they match is invented.
+types:
+  - { id: ticket, title: Ticket, pattern: '(?:HR|HD)\d{6}', normalise: 'upper-case prefix and six digits', stix: [], tags: [itsm, personal-data] }
+  - { id: unit, title: Business unit, pattern: 'unit-[a-c]', recognise: false, normalise: 'unit- and one lower-case letter', stix: [], tags: [org] }

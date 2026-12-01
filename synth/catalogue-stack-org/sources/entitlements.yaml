@@ -1,0 +1,26 @@
+kind: source
+id: entitlements
+title: Entitlements (who holds which access)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "An export of the access each person holds: one row per account and entitlement, when it was granted, by whom and when it was last used. Modelled: the owner's stack has no entitlement register and none of its tools holds this table; every account is invented. It names people, so the source is AMBER."
+answers:
+  - "which entitlements does this account hold, and since when"
+  - "was an entitlement used recently"
+  - "who granted it"
+quality: "Modelled, not read from the owner's stack; the people are invented and the AMBER marking is provisional. A snapshot at the end of the period: an entitlement that was removed has no row. What a role should hold is in the role matrix, which is not in the lake; a grant outside it is an excess, and a last use more than 90 days before the end of the period is dormant. Neither is a finding on its own: a grant outside the matrix may have a ticket asking for it."
+tables:
+  - name: org_entitlements
+    about: "One row per account and entitlement held at the end of the period; modelled on an access-management export."
+    time_column: null
+    columns:
+      - { name: account, type: account, meaning: "The account that holds the entitlement.", reveals: "Should be a person in org_people." }
+      - { name: entitlement, meaning: "The access held: mail, files:read, files:write, wiki, vpn, crm, payroll:read, repo:write, ci:deploy, ticketing, ot:console, domain-admin or backup-admin.", reveals: "What the person can do." }
+      - { name: granted_at, meaning: "When it was granted, in UTC.", reveals: "A grant inside the period may have a ticket." }
+      - { name: granted_by, type: account, meaning: "The account that granted it.", reveals: "Usually an administrator." }
+      - { name: last_used_at, meaning: "When the entitlement was last used, in UTC.", reveals: "Over 90 days before the period's end is dormant." }
