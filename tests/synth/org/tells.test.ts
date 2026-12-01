@@ -12,8 +12,7 @@ import { ORG_TABLES } from "../../../src/synth/org/tables";
 import type { Row } from "../../../src/synth/tables";
 
 const P: SynthParams = { ...TINY_PARAMS, days: 30, users: 200, hosts: 40, volume: 1, layout: "stack", org: true };
-/** What no analyst-visible text may say: a storyline's id or kind, a verdict word, or what the data is planted for. */
-export const TELLS = /storyline|malicious|benign|planted|look-alike|lookalike|borrowed-credentials|leaver-access|mfa-gap|stale-admin|break-glass|cannot-reach|decoy|ground truth/i;
+import { TELLS } from "../../helpers/org-tells";
 let all: { table: string; rows: Row[] }[] = [];
 beforeAll(() => {
   const c = makeCompany(P);

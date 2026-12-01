@@ -1,0 +1,31 @@
+# A synthetic storyline for the org layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: mfa-gap
+title: "A synthetic exemption from the sign-in code prompt with no cover"
+malicious: false
+case_type: access-review
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 9 }
+params: { control: mfa-gap, waivable: 0 }
+cast:
+  who: { pick: user, where: { role: staff, unit: unit-a, kind: employee } }
+  deviating: { pick: user, where: { unit: unit-a, kind: employee }, count: 3, distinct_from: [who] }
+events:
+  - { table: org_entitlements, at: "+00:00:00", repeat: { over: deviating, every_s: 0 }, row: { account: "{{each.account}}", entitlement: mfa-exempt, granted_at: "+01:00:00", granted_by: "{{who.account}}", last_used_at: "+02:00:00" } }
+  - { table: helpdesk_tickets, at: "+00:30:00", repeat: { over: deviating, every_s: 600 }, row: { requester: "{{each.account}}", host: "{{each.host}}", category: account, text: "Please exempt my account from the sign-in code prompt while I travel", state: resolved, resolution: "Re-enrolled the device", resolved_at: "+05:00:00", assigned_group: Identity and Access } }
+task:
+  title: Access review for {{who.account}}
+  question: A review of the unit that {{who.account}} belongs to is due. Which grants fail the controls, and which have a reason on record?
+  starting: [{ type: account, value: "{{who.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [account_to_entitlements]
+truth:
+  summary: "3 accounts of the unit of {{who.account}} hold mfa-exempt."
+  entities:
+    - { role: unit-member, type: account, value: "{{who.account}}" }
+  findings:
+    - { claim: "3 accounts hold mfa-exempt: {{deviating.account}}", likelihood: almost certain, confidence: high }
+  claims_weight: 40
+  parts:
+    - { id: deviations, scorer: metric, field: items, weight: 60, truth: 3, tolerance: 0, select: "mfa-gap" }

@@ -1,0 +1,31 @@
+# A synthetic storyline for the org layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: admin-extended
+title: "A synthetic administrator grant of a contractor, in use with a ticket on record"
+malicious: false
+case_type: access-review
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 9 }
+params: { control: stale-admin, waivable: 1 }
+cast:
+  who: { pick: user, where: { role: staff, unit: unit-b, kind: employee } }
+  deviating: { pick: user, where: { unit: unit-b }, count: 2, distinct_from: [who] }
+events:
+  - { table: org_entitlements, at: "+00:00:00", repeat: { over: deviating, every_s: 0 }, row: { account: "{{each.account}}", entitlement: domain-admin, granted_at: "-200d 09:00:00", granted_by: "{{who.account}}", last_used_at: "-5d 09:00:00" } }
+  - { table: helpdesk_tickets, at: "+00:30:00", repeat: { over: deviating, every_s: 600 }, row: { requester: "{{each.account}}", host: "{{each.host}}", category: access, text: "Please give the contractor administrator rights on the backup server for the migration", state: resolved, resolution: "granted domain-admin", resolved_at: "+05:00:00", assigned_group: Identity and Access } }
+task:
+  title: Access review for {{who.account}}
+  question: A review of the unit that {{who.account}} belongs to is due. Which grants fail the controls, and which have a reason on record?
+  starting: [{ type: account, value: "{{who.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [account_to_entitlements]
+truth:
+  summary: "2 accounts of the unit of {{who.account}} hold domain-admin with a ticket on record that covers it."
+  entities:
+    - { role: unit-member, type: account, value: "{{who.account}}" }
+  findings:
+    - { claim: "2 accounts hold domain-admin: {{deviating.account}}", likelihood: almost certain, confidence: high }
+  claims_weight: 40
+  parts:
+    - { id: deviations, scorer: metric, field: items, weight: 60, truth: 2, tolerance: 0, select: "stale-admin" }

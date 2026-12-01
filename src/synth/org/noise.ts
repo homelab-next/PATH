@@ -8,6 +8,7 @@
 import type { Company } from "../company";
 import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
+import type { DayTransform } from "../lake";
 import type { Row, TableSpec } from "../tables";
 import { orgCounts } from "./limits";
 import { ENTITLEMENTS, orgOf, ORG_APPS, ROLE_MATRIX, UNITS, type OrgMember } from "./model";
@@ -76,6 +77,11 @@ export const TICKET_POOL: readonly { category: TicketCategory; text: string }[] 
   { category: "network", text: "Guest Wi-Fi code for a visitor next week" },
   { category: "hardware", text: "Request for a laptop bag and a spare charger" },
   { category: "account", text: "Shared mailbox for the team does not show in my mail client" },
+  { category: "access", text: "Please disable the account and remove access for a colleague who left on Friday" },
+  { category: "account", text: "Please exempt my account from the sign-in code prompt while I travel" },
+  { category: "account", text: "The on-call team needs an emergency account that skips the sign-in code prompt, approved by the unit head" },
+  { category: "access", text: "Please extend my contract access by a few weeks, my manager approved it" },
+  { category: "access", text: "Please give the contractor administrator rights on the backup server for the migration" },
 ]);
 const COVER_TEXTS: readonly string[] = Object.freeze([
   "Please give me access to {ent} for the work my manager assigned this week",
@@ -95,7 +101,16 @@ interface State { m: OrgMember; start: string; end: string | null; status: "acti
 interface Cover { day: number; row: Row }
 interface Plan { states: Map<string, State>; events: Row[]; entitlements: Row[]; covers: Cover[]; people: Row[]; assets: Row[] }
 
+/** What the placed storylines tell the plan: the accounts it must keep out of its HR draws, and what to do with some (a leaver, a contractor past their end). */
+export interface OrgDirective { account: string; status: "active" | "left" | null; end: string | null; entitlements: "default" | "keep" }
+interface Told { reserved: Set<string>; directives: OrgDirective[] }
+const TOLD = new WeakMap<Company, Told>();
 const PLANS = new WeakMap<Company, Plan>();
+/** Called once by the placement, before the plan is made: `reserved` accounts are drawn by no HR event of the background, and each directive is applied to its account. */
+export function tellOrg(c: Company, reserved: Iterable<string>, directives: OrgDirective[]): void {
+  if (PLANS.has(c)) throw new Error("the org plan was made before the storylines told it of their cast");
+  TOLD.set(c, { reserved: new Set(reserved), directives: [...directives] });
+}
 const USERS = new WeakMap<Company, Map<string, Company["users"][number]>>();
 const userOf = (c: Company, account: string): Company["users"][number] => {
   let m = USERS.get(c);
@@ -130,7 +145,8 @@ function makePlan(c: Company): Plan {
   const r = stream(p.seed, "stack:org:hr");
   const heads = new Set(org.units.map((u) => u.head));
   const managers = new Set(org.members.flatMap((m) => (m.manager === null ? [] : [m.manager])));
-  const pool = r.shuffle(org.members.filter((m) => !heads.has(m.account) && !managers.has(m.account)).map((m) => m.account).sort(byString));
+  const told = TOLD.get(c) ?? { reserved: new Set<string>(), directives: [] };
+  const pool = r.shuffle(org.members.filter((m) => !heads.has(m.account) && !managers.has(m.account) && !told.reserved.has(m.account)).map((m) => m.account).sort(byString));
   const take = (n: number): string[] => pool.splice(0, Math.min(n, pool.length));
   const joiners = take(counts.join), movers = take(counts.move), noticers = take(counts.notice), leavers = take(counts.leave), absent = take(counts.leave_of_absence);
 
@@ -161,6 +177,16 @@ function makePlan(c: Company): Plan {
     drafts.push({ account: a, kind: "leave-of-absence", eff: e, from: mem(a).unit, to: null, ticket: false });
     drafts.push({ account: a, kind: "return", eff: back, from: null, to: mem(a).unit, ticket: false });
   }
+  // a background leaver or two leave inside the grace (the last two days), so their access is still held at the period's end and is not yet a failure
+  if (leavers.length > 0) {
+    const rG = stream(p.seed, "stack:org:grace");
+    for (const a of rG.shuffle([...leavers].sort(byString)).slice(0, Math.max(1, Math.round(leavers.length * 0.25)))) {
+      const d = drafts.find((x) => x.account === a && x.kind === "leave")!;
+      d.eff = days - 1 - rG.int(0, 1);
+      const s = states.get(a)!;
+      s.leaveDay = d.eff; s.end = dateOf(at(d.eff));
+    }
+  }
   const rows = drafts.map((d) => {
     const rec = Math.min(days - 1, d.eff + r.int(0, 2));
     return { d, recorded: at(rec) + 8 * HOUR + r.int(0, 9 * 60 - 1) * MINUTE };
@@ -169,6 +195,18 @@ function makePlan(c: Company): Plan {
     id: `HRE${String(i + 1).padStart(6, "0")}`, recorded_at: iso(recorded), effective_at: iso(at(d.eff)), account: d.account, kind: d.kind, from_unit: d.from, to_unit: d.to,
     manager: mem(d.account).manager, ticket: d.ticket ? `HR${String(100_001 + i)}` : null,
   }));
+
+  // ---- what the storylines told the plan
+  const keep = new Set<string>();
+  for (const d of told.directives) {
+    const s = states.get(d.account);
+    if (s === undefined) continue;
+    s.hasEvent = true;
+    if (d.status !== null) s.status = d.status;
+    if (d.end !== null) { s.end = d.end; if (s.status === "left") s.leaveDay = Math.round((Date.parse(`${d.end}T00:00:00.000Z`) - t0) / DAY); }
+    if (d.entitlements === "keep") keep.add(d.account);
+  }
+  for (const a of told.reserved) { const s = states.get(a); if (s !== undefined) s.hasEvent = true; }
 
   // ---- the entitlements
   const rE = stream(p.seed, "stack:org:entitlements");
@@ -179,7 +217,8 @@ function makePlan(c: Company): Plan {
   const held = new Set<string>();
   for (const m of org.members) {
     const s = states.get(m.account)!;
-    if (s.status === "left") continue;
+    // a leaver's grants are gone once their removal is due (two days after the leave), unless a storyline keeps them
+    if (s.status === "left" && !keep.has(m.account) && !(s.leaveDay !== null && s.leaveDay > days - REMOVAL_ROOM_DAYS)) continue;
     for (const ent of ROLE_MATRIX[m.role]!) {
       const granted = s.joinDay !== null ? Math.min(at(s.joinDay) + rE.int(1, 30) * HOUR, tEnd - HOUR) : t0 - rE.int(1, 900) * DAY - rE.int(0, 86_399) * 1000;
       const used = Math.min(Math.max(tEnd - rE.int(1, 60 * 24 * 60) * MINUTE, granted + HOUR), tEnd - 1000);
@@ -273,4 +312,26 @@ export function orgNoise(table: TableSpec, day: number, c: Company): Row[] {
     case "helpdesk_tickets": return tickets(c, day);
     default: throw new Error(`no noise is made for org table ${table.name}`);
   }
+}
+
+/**
+ * The ids of the org tables, numbered over the background's rows and a storyline's together, by time: a day's tickets HD100000 + day x 1000 + their place by opening
+ * time; the HR events HRE000001 on by recording time, a row that has a ticket number taking HR100001 + its place. So a storyline's row is among the background's, never at the
+ * end of a day or of the range. `story` holds the HR rows the storylines placed (the others are counted from the plan).
+ */
+export function orgNumbering(c: Company, story: Row[]): DayTransform {
+  const p = c.params;
+  const perDay = new Map<string, number>();
+  for (const e of [...planOf(c).events, ...story]) { const d = String(e.recorded_at).slice(0, 10); perDay.set(d, (perDay.get(d) ?? 0) + 1); }
+  return {
+    name: "org:numbering",
+    apply(table, day, rows) {
+      if (table.name === "helpdesk_tickets") return rows.map((r, i) => ({ ...r, id: `HD${String(100_000 + day * 1000 + i)}` }));
+      if (table.name !== "hr_events") return rows;
+      const dt = dateOf(dayStart(p, day));
+      let before = 0;
+      for (const [d, n] of perDay) if (d < dt) before += n;
+      return rows.map((r, i) => ({ ...r, id: `HRE${String(before + i + 1).padStart(6, "0")}`, ticket: r.ticket === null ? null : `HR${String(100_001 + before + i)}` }));
+    },
+  };
 }

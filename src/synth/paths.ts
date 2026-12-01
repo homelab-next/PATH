@@ -12,3 +12,5 @@ export const SYNTH_CATALOGUE_STACK: string = join(import.meta.dir, "..", "..", "
 export const SYNTH_STORYLINES_STACK: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack");
 /** <package>/synth/catalogue-stack-org: the sources, types and pivots an org build copies over the stack catalogue's (the HR, helpdesk, entitlement and unit-asset sources, all modelled). */
 export const SYNTH_CATALOGUE_STACK_ORG: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-org");
+/** <package>/synth/storylines-stack-org: the storylines an org build places beside the stack's, one YAML manifest each. */
+export const SYNTH_STORYLINES_STACK_ORG: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org");

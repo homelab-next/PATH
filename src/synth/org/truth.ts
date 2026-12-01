@@ -14,7 +14,8 @@ export const EDGE_KINDS = ["request", "spawn", "child"] as const;
 export const ACCESS_SETS = ["leaver-not-removed", "excess", "orphan", "dormant"] as const;
 
 export interface RoutingEdge { kind: (typeof EDGE_KINDS)[number]; to: string; count?: number }
-export interface RoutingItem { item: string; unit: string; owner_team: string; route: string; edges: RoutingEdge[] }
+/** `unit` and `owner_team` come together or not at all: an item whose entity has no unit in the register has neither. */
+export interface RoutingItem { item: string; unit?: string; owner_team?: string; route: string; edges: RoutingEdge[] }
 /** One control's planted deviations in a week: `deviating` holds `control|entity` keys. */
 export interface ControlItem { week: number; control: string; population: number; deviating: string[]; waivable: boolean }
 /** One access set of a week: `account|entitlement` keys. */
@@ -39,7 +40,10 @@ function edge(x: unknown): x is RoutingEdge {
   return (EDGE_KINDS as readonly unknown[]).includes(x.kind) && text(x.to) && (!withCount || whole(x.count, 0, ORG_TRUTH_LIMITS.count));
 }
 function routing(x: unknown): x is RoutingItem {
-  return isPlainObject(x) && keysAre(x, ["item", "unit", "owner_team", "route", "edges"]) && text(x.item) && text(x.unit) && text(x.owner_team) && text(x.route)
+  if (!isPlainObject(x)) return false;
+  const placed = Object.hasOwn(x, "unit") || Object.hasOwn(x, "owner_team");
+  if (!keysAre(x, placed ? ["item", "unit", "owner_team", "route", "edges"] : ["item", "route", "edges"])) return false;
+  return text(x.item) && (!placed || (text(x.unit) && text(x.owner_team))) && text(x.route)
     && Array.isArray(x.edges) && x.edges.length <= ORG_TRUTH_LIMITS.edges && x.edges.every(edge);
 }
 function population(x: unknown): x is ControlItem | AccessItem {

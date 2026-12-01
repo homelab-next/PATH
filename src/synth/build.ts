@@ -10,8 +10,9 @@ import { buildLake } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
 import { orgRefusal } from "./org/limits";
-import { readOrgTruth, type OrgTruthKind } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK } from "./paths";
+import { populationItems, routingItems, variantItems } from "./org/routing";
+import { readOrgTruth, type OrgTruth } from "./org/truth";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
@@ -106,7 +107,16 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   if (p.org === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG);
   const copies = [...from.keys()].sort(byString);
   let stories: Storyline[];
-  try { stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout); } catch (e) {
+  try {
+    stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout);
+    // an org build also places the org folder's storylines (their ids are checked against the stack's: two with one id is refused)
+    if (p.org === true && opts.storylines === undefined) {
+      const more = loadStorylines(SYNTH_STORYLINES_STACK_ORG, layout, true);
+      const have = new Set(stories.map((x) => x.id));
+      for (const x of more) if (have.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
+      stories = [...stories, ...more];
+    }
+  } catch (e) {
     if (e instanceof StorylineError) throw new SynthRefused(e.message);
     throw e;
   }
@@ -130,15 +140,24 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   try {
     const company = makeCompany(p);
     if (opts.queue === false) leaveOutQueue(company);
-    const placed = placeStorylines(stories, company);
-    const mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held });
+    let placed: ReturnType<typeof placeStorylines>;
+    try { placed = placeStorylines(stories, company); } catch (e) {
+      if (e instanceof StorylineError) throw new SynthRefused(e.message);
+      throw e;
+    }
+    let mess: ReturnType<typeof makeMess>;
+    try { mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held }); } catch (e) {
+      // the placements (storylines times variants) leave the mess no room: a refusal with advice, nothing written
+      if (e instanceof Error && e.message.startsWith("the stack mess cannot place")) throw new SynthRefused(`${e.message}; take more days, or fewer variants or storylines`);
+      throw e;
+    }
     // the stack's queue: where each queue-level archive row came from, kept while the rows are placed (never a column of the lake)
     const queued = layout === "stack" && opts.queue !== false;
     const origins = queued ? originMap(company, placed.placed) : null;
     // no night's patching covers an alert the queue calls false or true (the covering-change rule), then the change numbers run over the period, the storylines' changes and the background's alike
     const clear = origins === null ? [] : [clearPatching(company, placed.placed, origins)];
     const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet, ...clear])] : [];
-    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...mess.transforms] });
+    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms] });
     const triage = origins === null ? null : triageQueue(lake, company, placed.placed, origins);
     if (typeof triage === "string") throw new SynthRefused(triage);
 
@@ -169,8 +188,8 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     mkdirSync(truth);
     for (const pl of placed.placed) {
       const bytes = new TextEncoder().encode(`${JSON.stringify(pl.truth, null, 2)}\n`);
-      if (readGroundTruth(bytes) === null) throw new Error(`the ground truth of ${pl.storyline.id} does not read back`);
-      writeFileSync(join(truth, `${pl.storyline.id}.json`), bytes);
+      if (readGroundTruth(bytes) === null) throw new Error(`the ground truth of ${pl.id} does not read back`);
+      writeFileSync(join(truth, `${pl.id}.json`), bytes);
     }
     const health = sourceHealthTruths(company, mess.record);
     for (const t of health) {
@@ -195,16 +214,21 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
       // the org truths in their own subfolder, empty until storylines and loops fill them; each read back as written
       const orgDir = join(truth, "org");
       mkdirSync(orgDir);
-      for (const kind of ["routing", "populations", "variants"] as OrgTruthKind[]) {
-        const bytes = new TextEncoder().encode(`${JSON.stringify({ format: 1, kind, items: [] }, null, 2)}\n`);
-        if (readOrgTruth(bytes) === null) throw new Error(`the org truth ${kind} does not read back`);
-        writeFileSync(join(orgDir, `${kind}.json`), bytes);
+      const files: OrgTruth[] = [
+        { format: 1, kind: "routing", items: triage === null ? [] : routingItems(company, triage.index.items, triage.truths, placed.placed) },
+        { format: 1, kind: "populations", items: populationItems(company, placed.placed) },
+        { format: 1, kind: "variants", items: variantItems(company, placed.placed) },
+      ];
+      for (const file of files) {
+        const bytes = new TextEncoder().encode(`${JSON.stringify(file, null, 2)}\n`);
+        if (readOrgTruth(bytes) === null) throw new Error(`the org truth ${file.kind} does not read back`);
+        writeFileSync(join(orgDir, `${file.kind}.json`), bytes);
       }
     }
 
     return {
       dir, lake, root, truth, params: p, digest: built.digest,
-      storylines: placed.placed.map((x) => ({ id: x.storyline.id, title: x.storyline.title, malicious: x.storyline.malicious, case_type: x.storyline.case_type })),
+      storylines: placed.placed.map((x) => ({ id: x.id, title: x.storyline.title, malicious: x.storyline.malicious, case_type: x.storyline.case_type })),
       left_out: placed.left_out,
       tables: built.tables,
       tasks: [...placed.placed.map((x) => x.truth.task), ...health.map((t) => t.task)],

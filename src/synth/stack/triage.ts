@@ -84,7 +84,7 @@ export function originMap(company: Company, placed: readonly Placed[]): Map<stri
   };
   for (const pl of placed) {
     const d: TriageDisposition = pl.storyline.malicious ? "tp-escalate" : "benign-tp";
-    for (const row of pl.rows.get("wazuh_events") ?? []) add(row, { storyline: pl.storyline.id, disposition: d });
+    for (const row of pl.rows.get("wazuh_events") ?? []) add(row, { storyline: pl.id, disposition: d });
   }
   for (let day = 0; day < company.params.days; day++) {
     for (const x of queueLineRows(company, day)) add(x.row, { line: x.line, disposition: lineDisposition.get(x.line) ?? "fp" });
@@ -173,7 +173,7 @@ export function triageQueue(lake: string, company: Company, placed: readonly Pla
   if (problem !== null) return problem;
 
   const criticality = new Map(cmdbRows(company).map((r) => [String(r.name), String(r.business_criticality)]));
-  const story = new Map(placed.map((pl) => [pl.storyline.id, pl]));
+  const story = new Map(placed.map((pl) => [pl.id, pl]));
   const truths: GroundTruth[] = [];
   const index: QueueIndexItem[] = [];
   for (const it of items) {

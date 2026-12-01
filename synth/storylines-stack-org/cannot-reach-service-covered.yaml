@@ -1,0 +1,37 @@
+# A synthetic storyline for the org layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: cannot-reach-service-covered
+title: "A synthetic connectivity case: no fault of the network"
+malicious: false
+case_type: connectivity-issue
+span_days: 2
+start: { earliest: 0.1, latest: 0.8, hour: 9 }
+cast:
+  ws: { pick: host, where: { role: workstation } }
+events:
+  - { kind: caddy.access, at: "+01:00:00", repeat: { count: 4, every_s: 60 }, on: dmz-web01, fields: { remote_ip: "{{ws.ip}}", host: mail.corp.example, method: GET, uri: /, status: 503 } }
+  - { table: helpdesk_tickets, at: "+00:20:00", row: { requester: "{{ws.owner}}", host: "{{ws.name}}", category: network, text: "I cannot reach the mail site from the office but it loads at home", state: resolved, resolution: "Restarted the access point and monitored", resolved_at: "+06:00:00", assigned_group: Network and Edge } }
+  - { table: itsm_change_request, at: "+00:00:00", row: { number: "CHG?c1", type: normal, state: closed, approval: approved, short_description: "Planned maintenance on the network and edge", requested_by: "{{ws.owner}}", assigned_to: "{{ws.owner}}", cmdb_ci: "{{ws.name}}", start_date: "+00:30:00", end_date: "+03:00:00", closed_at: "+04:00:00" } }
+task:
+  title: Network trouble reported from {{ws.name}}
+  question: A ticket says a user cannot reach something from {{ws.name}}. Which layer is at fault, if any, and what should be done?
+  starting: [{ type: host, value: "{{ws.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: assessment
+  seed_route: [host_to_tickets]
+truth:
+  summary: "A user at {{ws.name}} could not reach something; the evidence points to no fault of the network."
+  entities:
+    - { role: workstation, type: host, value: "{{ws.name}}" }
+  findings:
+    - { claim: "The rows on {{ws.name}} show no fault of the network", likelihood: very likely, confidence: moderate }
+  claims_weight: 40
+  parts:
+    - { id: category, scorer: label, field: category, weight: 50, truth: none }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{ws.name}}"

@@ -1,0 +1,38 @@
+# A synthetic storyline for the org layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: cannot-reach-client
+title: "A synthetic connectivity case: client"
+malicious: false
+case_type: connectivity-issue
+span_days: 2
+start: { earliest: 0.1, latest: 0.8, hour: 9 }
+cast:
+  ws: { pick: host, where: { role: workstation } }
+events:
+  - { kind: winsec.logoff, at: "+00:50:00", repeat: { count: 2, every_s: 300 }, on: "{{ws.name}}", fields: { target_user: "{{ws.owner}}", logon_type: "2" } }
+  - { table: helpdesk_tickets, at: "+00:20:00", row: { requester: "{{ws.owner}}", host: "{{ws.name}}", category: network, text: "The network drops every few minutes at my desk ({{ws.name}})", state: resolved, resolution: "Restarted the access point and monitored", resolved_at: "+06:00:00", assigned_group: Network and Edge } }
+task:
+  title: Network trouble reported from {{ws.name}}
+  question: A ticket says a user cannot reach something from {{ws.name}}. Which layer is at fault, if any, and what should be done?
+  starting: [{ type: host, value: "{{ws.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: assessment
+  seed_route: [host_to_tickets]
+truth:
+  summary: "A user at {{ws.name}} could not reach something; the evidence points to client."
+  entities:
+    - { role: workstation, type: host, value: "{{ws.name}}" }
+  findings:
+    - { claim: "The rows on {{ws.name}} show client", likelihood: very likely, confidence: moderate }
+  claims_weight: 40
+  parts:
+    - { id: category, scorer: label, field: category, weight: 50, truth: client }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{ws.name}}"
+quiet:
+  - { value: "{{ws.name}}", tables: [wazuh_events], days: [0, 0] }

@@ -55,19 +55,21 @@ test("the lake holds the five org tables beside the stack's, and records org in 
   expect(a.tables.map((t) => t.name)).toContain("helpdesk_tickets");
 });
 
-test("a build with variants records them and builds the same lake as variants alone would (no storyline is placed twice yet)", () => {
-  const v = buildSynth(join(base, "v"), { ...ORG, variants: 3 });
-  expect(v.params).toEqual({ ...ORG, variants: 3 });
+test("a build with variants records them", () => {
+  const roomy = { ...ORG, days: 12, users: 60, hosts: 40, sites: 3, volume: 0.1 };
+  const v = buildSynth(join(base, "v"), { ...roomy, variants: 3 });
+  expect(v.params).toEqual({ ...roomy, variants: 3 });
   const db = new Database(v.lake, { readonly: true });
-  try { expect(readLakeCatalog(db)!.params).toEqual({ ...ORG, variants: 3 }); } finally { db.close(); }
+  try { expect(readLakeCatalog(db)!.params).toEqual({ ...roomy, variants: 3 }); } finally { db.close(); }
 });
 
-test("truth/org holds routing, populations and variants, each read back, empty for now", () => {
+test("truth/org holds routing, populations and variants, each read back: the first two with items, variants empty without variants", () => {
   const dir = join(a.truth, "org");
   expect(readdirSync(dir).sort()).toEqual(["populations.json", "routing.json", "variants.json"]);
   for (const kind of ["routing", "populations", "variants"] as const) {
-    const t = readOrgTruth(readFileSync(join(dir, `${kind}.json`)));
-    expect(t).toEqual({ format: 1, kind, items: [] });
+    const t = readOrgTruth(readFileSync(join(dir, `${kind}.json`)))!;
+    expect(t.kind).toBe(kind);
+    expect(t.items.length > 0).toBe(kind !== "variants");
   }
   // the stack's own truth files are where they were
   expect(existsSync(join(a.truth, "mess.json"))).toBe(true);
@@ -121,7 +123,7 @@ test("an org build refused for the parameters writes nothing: the ticket cap, an
 });
 
 test("the script builds an org company with --org and --variants, and refuses variants without org", () => {
-  const flags = ["--seed", "15", "--days", "4", "--users", "12", "--hosts", "16", "--sites", "2", "--volume", "0.05", "--layout", "stack"];
+  const flags = ["--seed", "15", "--days", "12", "--users", "60", "--hosts", "40", "--sites", "3", "--volume", "0.1", "--layout", "stack"];
   const run = (out: string, ...more: string[]) => Bun.spawnSync(["bun", "run", "scripts/make-synth.ts", out, ...flags, ...more], { cwd: join(import.meta.dir, "../../.."), env: cleanEnv(join(base, "home")), stdout: "pipe", stderr: "pipe", timeout: 100_000 });
   const ok = run(join(base, "cli-org"), "--org", "--variants", "2");
   expect(ok.exitCode).toBe(0);

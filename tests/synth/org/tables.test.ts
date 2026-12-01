@@ -118,18 +118,24 @@ test("HR events: ids unique and in order, recorded at or after they take effect,
   }
 });
 
-test("a background leaver keeps no access: no entitlement row, status left, end date the leave's day", () => {
+test("a background leaver keeps no access once the removal is due: no entitlement row, status left, end date the leave's day; one inside the two days' grace still holds its rows", () => {
   const ev = month.rows.hr_events!.filter((r) => r.kind === "leave");
   expect(ev.length).toBeGreaterThan(0);
+  const due = dayStart(MONTH, MONTH.days - 2);
+  let inGrace = 0;
   for (const r of ev) {
-    expect(month.rows.org_entitlements!.some((e) => e.account === r.account)).toBe(false);
+    const held = month.rows.org_entitlements!.some((e) => e.account === r.account);
+    const late = Date.parse(String(r.effective_at)) >= due;
+    expect(held).toBe(late);
+    if (late) inGrace++;
     const person = month.rows.org_people!.find((x) => x.account === r.account)!;
     expect(person.status).toBe("left");
     expect(person.end_date).toBe(String(r.effective_at).slice(0, 10));
   }
+  expect(inGrace).toBeGreaterThanOrEqual(1);
   for (const r of month.rows.org_people!.filter((x) => x.status === "left")) expect(ev.some((e) => e.account === r.account)).toBe(true);
-  // the last leave is early enough for its removal (0 to 2 days) to be inside the period
-  for (const r of ev) expect(Date.parse(String(r.effective_at))).toBeLessThanOrEqual(dayStart(MONTH, MONTH.days - 3));
+  // every leave is inside the period
+  for (const r of ev) expect(Date.parse(String(r.effective_at))).toBeLessThan(dayStart(MONTH, MONTH.days));
 });
 
 test("entitlements: role matrix grants, a small covered excess, a small dormant, no orphans", () => {
@@ -140,7 +146,8 @@ test("entitlements: role matrix grants, a small covered excess, a small dormant,
   const held = new Map<string, Set<string>>();
   for (const e of w.rows.org_entitlements!) {
     expect(people.has(String(e.account))).toBe(true);
-    expect(people.get(String(e.account))!.status).not.toBe("left");
+    // a leaver inside the grace still holds its rows (a removal is due two days after the leave)
+    if (people.get(String(e.account))!.status === "left") expect(Date.parse(String(people.get(String(e.account))!.end_date))).toBeGreaterThanOrEqual(dayStart(MONTH, MONTH.days - 2));
     (held.get(String(e.account)) ?? held.set(String(e.account), new Set()).get(String(e.account))!).add(String(e.entitlement));
   }
   const excess: Row[] = [];
@@ -150,7 +157,7 @@ test("entitlements: role matrix grants, a small covered excess, a small dormant,
   expect(excess.length).toBe(Math.max(1, Math.round(0.015 * MONTH.users)));
   // every active person holds all of their role's entitlements
   for (const [acc, m] of members) {
-    if (people.get(acc)!.status === "left") continue;
+    if (people.get(acc)!.status === "left" && !held.has(acc)) continue;
     for (const x of ROLE_MATRIX[m.role]!) expect(held.get(acc)?.has(x)).toBe(true);
   }
   // each excess grant has a covering helpdesk ticket: an access request by the account, resolved by that grant at the grant's time

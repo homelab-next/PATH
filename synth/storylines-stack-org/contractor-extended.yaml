@@ -1,0 +1,44 @@
+# A synthetic storyline for the org layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: contractor-extended
+title: "A synthetic contractor past the end date with an approved extension"
+malicious: false
+case_type: suspicious-signin
+span_days: 22
+start: { earliest: 0, latest: 0.25, hour: 9 }
+cast:
+  leaver: { pick: user, where: { role: staff, kind: contractor } }
+  boss: { pick: user, where: { role: staff, kind: employee }, distinct_from: [leaver] }
+  src: { pick: external_address, where: { kind: saas } }
+events:
+  - { table: helpdesk_tickets, at: "+13d 09:00:00", row: { requester: "{{leaver.account}}", host: "{{leaver.host}}", category: access, text: "Please extend my contract access by a few weeks, my manager approved it", state: resolved, resolution: "granted vpn", resolved_at: "+13d 12:00:00", assigned_group: Identity and Access } }
+  - { table: helpdesk_tickets, at: "+13d 10:00:00", row: { requester: "{{boss.account}}", host: "{{boss.host}}", category: access, text: "Please extend my contract access by a few weeks, my manager approved it", state: closed, resolution: "Explained how to request the role in the portal", resolved_at: "+13d 15:00:00", assigned_group: Identity and Access } }
+  - { kind: sshd.accepted, at: "+18d 03:10:00", repeat: { count: 3, every_s: 900 }, on: dmz-web01, fields: { user: "{{leaver.account}}", ip: "{{src.address}}", method: publickey } }
+task:
+  title: Sign-in activity for {{leaver.account}}
+  question: The account {{leaver.account}} shows sign-ins that do not look like its holder's usual. What happened, and is it a problem?
+  starting: [{ type: account, value: "{{leaver.account}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [account_to_hr_events]
+truth:
+  summary: "Benign: {{leaver.account}} is a contractor past the end date with an approved extension, signing in from {{src.address}}."
+  entities:
+    - { role: leaver, type: account, value: "{{leaver.account}}" }
+    - { role: source, type: address, value: "{{src.address}}" }
+  findings:
+    - { claim: "{{leaver.account}} signed in from {{src.address}} after the end date", likelihood: almost certain, confidence: high }
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "account:{{leaver.account}}"
+        - "address:{{src.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+18d 03:10:00", to: "+18d 03:40:00" }, slack_ms: 7200000 }
+org:
+  - { account: "{{leaver.account}}", end: "+14d" }

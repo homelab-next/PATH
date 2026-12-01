@@ -12,6 +12,9 @@ import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
+import { ORG_TABLE_NAMES as ORG_TABLE_SET } from "./org/tables";
+import { orgOf } from "./org/model";
+import { orgNumbering, tellOrg } from "./org/noise";
 import { quietQueue } from "./stack/queue-noise";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
@@ -51,7 +54,12 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
 };
 /** A stack storyline may also pick a host by its platform, as the stack's agents run Windows or Linux. */
 const STACK_HOST_WHERE: Record<string, readonly string[] | null | "boolean"> = { ...WHERE.host, platform: ["windows", "linux"] };
-const whereOf = (pick: Pool, stack: boolean): Record<string, readonly string[] | null | "boolean"> => (stack && pick === "host" ? STACK_HOST_WHERE : WHERE[pick]);
+/** An org storyline may also pick a person by `unit` and `kind` and a host by `unit` (the org model's). */
+const ORG_WHERE: Partial<Record<Pool, Record<string, readonly string[] | null | "boolean">>> = {
+  user: { ...WHERE.user, unit: ["unit-a", "unit-b", "unit-c"], kind: ["employee", "contractor"] },
+  host: { ...STACK_HOST_WHERE, unit: ["unit-a", "unit-b", "unit-c"] },
+};
+const whereOf = (pick: Pool, stack: boolean, org = false): Record<string, readonly string[] | null | "boolean"> => (org && ORG_WHERE[pick] !== undefined ? ORG_WHERE[pick]! : stack && pick === "host" ? STACK_HOST_WHERE : WHERE[pick]);
 const PLURAL: Record<Pool, string> = {
   user: "users", host: "hosts", site: "sites", external_address: "external addresses", external_domain: "external domains",
   access_point: "access points", new_device: "new devices", sha256: "hashes", guid: "guids", waf_event: "SafeLine attack events",
@@ -109,7 +117,13 @@ export interface Storyline {
   events: EventSpec[];
   task: TaskSpec;
   truth: TruthSpec;
+  /** Set for a storyline of the org folder (an org build's): it may write the org tables and pick by `unit` and `kind`. */
+  org?: true;
+  /** What the org plan is told of a cast member (a leaver, a contractor past their end date); only an org storyline has any. */
+  directives?: OrgDirectiveSpec[];
 }
+/** `status` and `end` (days from the storyline's first day, the end date's) of an account the org plan holds, and whether its entitlements stay. */
+export interface OrgDirectiveSpec { account: string; status: "active" | "left" | null; end_days: number | null; entitlements: "default" | "keep" }
 
 export class StorylineError extends Error {
   constructor(message: string) { super(message); this.name = "StorylineError"; }
@@ -211,7 +225,16 @@ function parseCount(c: Checker, t: Templates, x: unknown, path: string, what: st
  * The time columns of a plain-row table a stack storyline writes as an offset from its start, as `at` is (a change request's
  * window and its closing), so a change can cover the storyline's own events.
  */
-const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"] };
+const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"], hr_events: ["effective_at"], helpdesk_tickets: ["resolved_at"], org_entitlements: ["granted_at", "last_used_at"] };
+/** The org tables a storyline of an org build writes rows into (an offset column of theirs may be negative: a grant long before the storyline). */
+export const ORG_PLAIN_TABLES: readonly string[] = Object.freeze(["helpdesk_tickets", "hr_events", "org_entitlements"]);
+const SIGNED = /^([+-])(?:(\d+)d )?(\d{2}):(\d{2}):(\d{2})$/;
+/** An org offset column's value in ms from the storyline's start: `+HH:MM:SS`, `-Nd HH:MM:SS`, ... */
+const signedMs = (x: string): number | null => {
+  const m = SIGNED.exec(x);
+  if (m === null || Number(m[3]) > 23 || Number(m[4]) > 59 || Number(m[5]) > 59) return null;
+  return (m[1] === "-" ? -1 : 1) * (Number(m[2] ?? 0) * DAY + Number(m[3]) * H + Number(m[4]) * 60 * S + Number(m[5]) * S);
+};
 const offsetMs = (m: RegExpExecArray): number => Number(m[1] ?? 0) * DAY + Number(m[2]) * H + Number(m[3]) * 60 * S + Number(m[4]) * S;
 
 function parseOffset(c: Checker, x: unknown, path: string): number {
@@ -222,14 +245,15 @@ function parseOffset(c: Checker, x: unknown, path: string): number {
 }
 
 /** Parses and checks one manifest against the tables of a layout (generic by default); throws StorylineError naming the file's id and what is wrong. */
-export function parseStoryline(text: string, layout: Layout = "generic"): Storyline {
-  const lakeTables = tablesOf(layout);
+export function parseStoryline(text: string, layout: Layout = "generic", org = false): Storyline {
+  if (org && layout !== "stack") throw new StorylineError("storyline (no id): an org storyline needs the stack layout");
+  const lakeTables = tablesOf(layout, org);
   let raw: unknown;
   try { raw = Bun.YAML.parse(text); } catch (e) { throw new StorylineError(`storyline (no id): the manifest is not YAML: ${(e as Error).message}`); }
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
   const c: Checker = new Checker(rawId ?? "(no id)");
   const o = c.obj(raw, "the manifest");
-  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth"]);
+  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth", ...(org ? ["org"] : [])]);
   if (o.kind !== "storyline") c.fail("the manifest's kind must be storyline");
   if (rawId === null) c.fail("id must match ^[a-z][a-z0-9-]{1,40}$");
   // the build writes the source-health truths as source-health-<k>.json, beside the storylines' own
@@ -280,7 +304,7 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
     const where: Record<string, string | boolean> = {};
     if (m.where !== undefined) {
       const w = c.obj(m.where, `${path}.where`);
-      const keys = whereOf(pick, stack);
+      const keys = whereOf(pick, stack, org);
       c.keys(w, `${path}.where`, Object.keys(keys));
       for (const [k, v] of Object.entries(w)) {
         const allowed = keys[k]!;
@@ -311,7 +335,8 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
     c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields"] : ["table", "at", "repeat", "row"]);
     const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
     if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
-    if (stack && table !== undefined) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
+    if (stack && table !== undefined && !(org && ORG_PLAIN_TABLES.includes(table.name))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
+    if (table !== undefined && ORG_TABLE_SET.has(table.name) && !ORG_PLAIN_TABLES.includes(table.name)) c.fail(`${path} names table ${table.name}, which a storyline does not write (its org tables are ${ORG_PLAIN_TABLES.join(", ")})`);
     const at_ms = parseOffset(c, e.at, path);
     let repeat: RepeatSpec | null = null;
     let n = 1;
@@ -354,7 +379,7 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
         c.fail(`${path}.row.${col} must be ${spec.sql === "INTEGER" ? "a whole number" : "text"}`);
       }
       if (stack && OFFSET_COLUMNS[table.name]?.includes(col)) {
-        if (v !== null) parseOffset(c, v, `${path}.row.${col}`);
+        if (v !== null) { if (ORG_TABLE_SET.has(table.name)) { if (typeof v !== "string" || signedMs(v) === null) c.fail(`${path}.row.${col} must be an offset (+HH:MM:SS or -Nd HH:MM:SS)`); } else parseOffset(c, v, `${path}.row.${col}`); }
       } else if (typeof v === "string") t.check(v, `${path}.row.${col}`, scope);
       row[col] = v as Literal;
     }
@@ -447,7 +472,28 @@ export function parseStoryline(text: string, layout: Layout = "generic"): Storyl
 
   const { parts, claims_weight } = parseParts(c, t, tr, o.malicious, entities);
 
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight } };
+  const directives = org ? parseDirectives(c, t, o.org) : [];
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight }, ...(org ? { org: true as const, directives } : {}) };
+}
+
+/** The `org:` list of an org storyline: what the org plan is told of an account (a template of one cast member's account). */
+function parseDirectives(c: Checker, t: Templates, x: unknown): OrgDirectiveSpec[] {
+  if (x === undefined) return [];
+  if (!Array.isArray(x)) c.fail("org must be a list");
+  if (x.length > 8) c.fail("org may hold at most 8 directives");
+  const none: TemplateScope = { each: null, event: false };
+  return x.map((y, i) => {
+    const path = `org[${i}]`;
+    const d = c.obj(y, path);
+    c.keys(d, path, ["account", "status", "end", "entitlements"]);
+    const account = c.text(d.account, `${path}.account`);
+    t.check(account, `${path}.account`, none);
+    if (d.status !== undefined && d.status !== "active" && d.status !== "left") c.fail(`${path}.status must be active or left`);
+    if (d.entitlements !== undefined && d.entitlements !== "keep") c.fail(`${path}.entitlements must be keep (a leaver's grants stay) or absent`);
+    const m = d.end === undefined ? null : typeof d.end === "string" ? /^([+-])(\d{1,4})d$/.exec(d.end) : null;
+    if (d.end !== undefined && m === null) c.fail(`${path}.end must be days from the storyline's first day, as +Nd or -Nd`);
+    return { account, status: (d.status as "active" | "left" | undefined) ?? null, end_days: m === null ? null : (m[1] === "-" ? -1 : 1) * Number(m[2]), entitlements: d.entitlements === "keep" ? "keep" : "default" };
+  });
 }
 
 /** An entity's set key: lower(type) + ":" + lower(trim(value)). */
@@ -509,8 +555,8 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
   const known = new Set(entities.map((e) => entityKey(e.type, e.value)));
   parts.forEach((p, i) => {
     const path = `truth.parts[${i}]`;
-    if (p.scorer === "label" && malicious && p.truth !== "hostile") c.fail(`${path}: a malicious storyline's verdict is hostile, not ${p.truth}`);
-    if (p.scorer === "label" && !malicious && p.truth === "hostile") c.fail(`${path}: a storyline that is not malicious has a verdict other than hostile`);
+    if (p.scorer === "label" && p.field === "verdict" && malicious && p.truth !== "hostile") c.fail(`${path}: a malicious storyline's verdict is hostile, not ${p.truth}`);
+    if (p.scorer === "label" && p.field === "verdict" && !malicious && p.truth === "hostile") c.fail(`${path}: a storyline that is not malicious has a verdict other than hostile`);
     if (p.scorer === "set" && p.field === "entities") {
       p.truth.forEach((item, j) => {
         const k = keyByRule(item.key);
@@ -524,12 +570,12 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Every *.yaml of the folder, by id with `<`, checked against the tables of the layout (generic by default); two with one id is an error. */
-export function loadStorylines(dir: string, layout: Layout = "generic"): Storyline[] {
+export function loadStorylines(dir: string, layout: Layout = "generic", org = false): Storyline[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort(byString);
   const seen = new Map<string, string>();
   const out: Storyline[] = [];
   for (const f of files) {
-    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout);
+    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org);
     const before = seen.get(s.id);
     if (before !== undefined) throw new StorylineError(`storyline ${s.id}: two storylines have this id (${before}, ${f})`);
     seen.set(s.id, f);
@@ -541,7 +587,8 @@ export function loadStorylines(dir: string, layout: Layout = "generic"): Storyli
 // ---- placing
 
 type Member = Record<string, string>;
-export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]> }
+/** `id` is the placement's name: the storyline's id, or `<id>.v<k>` for its kth variant (the truth file's stem); `variant` is k, 1 for the first. */
+export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]>; id: string; variant: number }
 
 /** The last two octets of a MAC, lower-case and colon-joined: what the WiFi controller writes of a device. */
 const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
@@ -550,6 +597,9 @@ const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
 interface Candidate { key: string | null; member: Member; where: Record<string, string> }
 
 function candidates(pool: Pool, company: Company): Candidate[] {
+  const org = company.params.org === true ? orgOf(company) : null;
+  const unitOf = org === null ? null : new Map(org.members.map((m) => [m.account, m]));
+  const unitOfHost = org === null ? null : new Map(org.assets.filter((a) => a.app === null).map((a) => [a.host, a.unit]));
   switch (pool) {
     case "user": {
       const host = new Map(company.hosts.map((h) => [h.name, h]));
@@ -557,13 +607,14 @@ function candidates(pool: Pool, company: Company): Candidate[] {
       return company.users.flatMap((u): Candidate[] => {
         const h = u.host !== null ? host.get(u.host) : u.role === "service" ? (servers.find((s) => s.owner === u.account) ?? servers[0]) : undefined;
         if (h === undefined) return [];
-        return [{ key: `user:${u.account}`, member: { account: u.account, mailbox: u.mailbox, name: u.name, site: u.site, host: h.name, ip: h.ip }, where: { role: u.role, site: u.site } }];
+        const m = unitOf?.get(u.account);
+        return [{ key: `user:${u.account}`, member: { account: u.account, mailbox: u.mailbox, name: u.name, site: u.site, host: h.name, ip: h.ip }, where: { role: u.role, site: u.site, ...(m === undefined ? {} : { unit: m.unit, kind: m.kind }) } }];
       });
     }
     case "host": {
       // a stack company's hosts are its world's (a stack-only server among them), each with its platform
       if (layoutOf(company.params) === "stack") {
-        return worldOf(company).hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site, platform: isWindowsHost(h) ? "windows" : "linux" } }));
+        return worldOf(company).hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site, platform: isWindowsHost(h) ? "windows" : "linux", ...(unitOfHost?.has(h.name) ? { unit: unitOfHost.get(h.name)! } : {}) } }));
       }
       return company.hosts.map((h) => ({ key: `host:${h.name}`, member: { name: h.name, ip: h.ip, mac: h.mac, mac_tail: macTail(h.mac), site: h.site, owner: h.owner, os: h.os, vendor: h.vendor }, where: { role: h.role, site: h.site } }));
     }
@@ -619,14 +670,14 @@ function newDevice(r: Rng, spec: CastSpec, company: Company, taken: Set<string>)
 }
 
 /** The cast of one storyline, or why it cannot be drawn. Draws into a copy of what is taken, kept only when the whole cast is drawn. */
-function drawCast(s: Storyline, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
+function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
   const taken = new Set(drawn.used);
   const keyOf = new Map<Member, string | null>();
   const cast: Record<string, Member[]> = {};
   // every guid of the cast is drawn from one stream, in cast order
   let guids: Rng | null = null;
   for (const [name, spec] of Object.entries(s.cast)) {
-    const r = stream(company.params.seed, `story:${s.id}:${name}`);
+    const r = stream(company.params.seed, `story:${sid}:${name}`);
     const n = spec.count ?? 1;
     const members: Member[] = [];
     if (spec.pick === "new_device") {
@@ -636,7 +687,7 @@ function drawCast(s: Storyline, company: Company, drawn: Drawn, startMs: number)
         members.push(d);
       }
     } else if (spec.pick === "guid") {
-      guids ??= stream(company.params.seed, `story:${s.id}:cast`);
+      guids ??= stream(company.params.seed, `story:${sid}:cast`);
       for (let i = 0; i < n; i++) {
         let v = drawGuid(guids);
         while (taken.has(`guid:${v}`)) v = drawGuid(guids);
@@ -778,7 +829,7 @@ const NO_SHIFT: Shift = (ms) => ms;
 
 function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT): { table: string; row: Row; ms: number }[] {
   const stack = layoutOf(company.params) === "stack";
-  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params)).find((t) => t.name === e.table)!;
+  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
   const n = e.repeat === null ? 1 : over !== null ? over.length : e.repeat.count!;
   const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
@@ -807,8 +858,10 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
       if (c.name === time || c.name === "dt" || !Object.hasOwn(e.row, c.name)) continue;
       const v = e.row[c.name];
       if (v === null || v === undefined) continue;
-      const offset = stack && typeof v === "string" && OFFSET_COLUMNS[tb.name]?.includes(c.name) ? OFFSET.exec(v) : null;
-      if (offset !== null) { row[c.name] = iso(startMs + offsetMs(offset)); continue; }
+      if (stack && typeof v === "string" && OFFSET_COLUMNS[tb.name]?.includes(c.name)) {
+        const m = ORG_TABLE_SET.has(tb.name) ? signedMs(v) : ((x) => (x === null ? null : offsetMs(x)))(OFFSET.exec(v));
+        if (m !== null) { row[c.name] = iso(startMs + m); continue; }
+      }
       const text = typeof v === "string" ? render(v, s, cast, each, event) : v;
       if (c.sql === "INTEGER") {
         const num = typeof text === "number" ? text : /^\s*-?\d+\s*$/.test(String(text)) ? Number(text) : Number.NaN;
@@ -891,30 +944,42 @@ function storedKey(t: TableSpec, row: Row): string {
  * `quiet` takes out of a day's rows those that name a quiet member's value (in any column) on its quiet days, except the
  * storylines' own rows; a build runs it before the mess.
  */
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform; held: Map<DropRule, Row[]> } {
+/** The most placements (storylines times variants) a build makes. */
+export const PLACEMENTS_MAX = 128;
+
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform; held: Map<DropRule, Row[]>; org: DayTransform[] } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i]!.id === sorted[i - 1]!.id) throw new StorylineError(`storyline ${sorted[i]!.id}: two storylines have this id`);
   }
+  // the stack's storylines first, then the org folder's, each by id; the first variant of all, then the second of all: a placement draws its cast after the ones before it, so adding org or variants moves no earlier one
+  const order = [...sorted.filter((s) => s.org !== true), ...sorted.filter((s) => s.org === true)];
+  const variants = p.variants ?? 1;
+  if (order.length * variants > PLACEMENTS_MAX) {
+    throw new StorylineError(`${order.length} storylines placed ${variants} times each make ${order.length * variants} placements, over the limit of ${PLACEMENTS_MAX}; take fewer variants or storylines`);
+  }
   const drawn = new Drawn(company);
   const placed: Placed[] = [];
   const left_out: { id: string; why: string }[] = [];
-  for (const s of sorted) {
+  const plan = Array.from({ length: variants }, (_, i) => i + 1).flatMap((v) => order.map((s) => ({ s, v })));
+  for (const { s, v } of plan) {
+    // variant 1 is the placement of a build without variants, stream for stream; variant k draws from `story:<id>.<k>:*`
+    const sid = v === 1 ? s.id : `${s.id}.${v}`, stem = v === 1 ? s.id : `${s.id}.v${v}`;
     const last = p.days - s.span_days;
-    if (last < 0) { left_out.push({ id: s.id, why: `it spans ${s.span_days} days and the period has ${p.days}` }); continue; }
+    if (last < 0) { left_out.push({ id: stem, why: `it spans ${s.span_days} days and the period has ${p.days}` }); continue; }
     const hi = Math.min(Math.floor(s.start.latest * p.days), last);
     const lo = Math.min(Math.floor(s.start.earliest * p.days), hi);
-    const day = stream(p.seed, `story:${s.id}:start`).int(lo, hi);
+    const day = stream(p.seed, `story:${sid}:start`).int(lo, hi);
     const startMs = dayStart(p, day) + s.start.hour * H;
-    const got = drawCast(s, company, drawn, startMs);
-    if (typeof got === "string") { left_out.push({ id: s.id, why: got }); continue; }
+    const got = drawCast(s, sid, company, drawn, startMs);
+    if (typeof got === "string") { left_out.push({ id: stem, why: got }); continue; }
     for (const k of got.keys) drawn.used.add(k);
     const { cast } = got;
 
-    const r = stream(p.seed, `story:${s.id}:events`);
+    const r = stream(p.seed, `story:${sid}:events`);
     const stackHere = layoutOf(p) === "stack";
-    const shape = stackHere ? stream(p.seed, `story:${s.id}:shape`) : null;
+    const shape = stackHere ? stream(p.seed, `story:${sid}:shape`) : null;
     const shift = shape === null ? NO_SHIFT : stackShift(s, startMs, cast, shape);
     const byTable = new Map<string, { row: Row; ms: number }[]>();
     s.events.forEach((e, i) => {
@@ -945,14 +1010,14 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     const none = (text: string): string => render(text, s, cast, null, null);
     const firstDay = Math.floor(first / DAY) * DAY, lastDay = Math.floor(lastMs / DAY) * DAY;
     const task: PublicTask = {
-      storyline: s.id, case_type: s.case_type, title: none(s.task.title), question: none(s.task.question),
+      storyline: stem, case_type: s.case_type, title: none(s.task.title), question: none(s.task.question),
       starting: s.task.starting.map((x) => ({ type: x.type, value: none(x.value) })),
       window: { from: iso(firstDay - s.task.window.before_days * DAY), to: iso(lastDay + DAY + s.task.window.after_days * DAY) },
       want: s.task.want, seed_route: [...s.task.seed_route],
     };
     const entities = s.truth.entities.map((e) => ({ role: e.role, type: e.type, value: none(e.value) }));
     const truth: GroundTruth = {
-      format: GROUND_TRUTH_FORMAT, storyline: s.id, title: s.title, malicious: s.malicious, seed: p.seed, task,
+      format: GROUND_TRUTH_FORMAT, storyline: stem, title: s.title, malicious: s.malicious, seed: p.seed, task,
       summary: none(s.truth.summary),
       entities,
       findings: s.truth.findings.map((f) => ({ claim: none(f.claim), likelihood: f.likelihood, confidence: f.confidence })),
@@ -961,7 +1026,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       parts: renderParts(s, entities, none, startMs, first, lastMs),
       claims_weight: s.truth.claims_weight,
     };
-    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast });
+    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v });
   }
 
   const source: RowSource = {
@@ -972,7 +1037,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
     },
   };
-  const lakeTables = tablesOf(layoutOf(p));
+  const lakeTables = tablesOf(layoutOf(p), p.org === true);
   const kept = new Map<DropRule, Map<string, Set<string>>>(DROP_RULES.map((r) => [r, new Map()]));
   for (const pl of placed) {
     for (const [table, xs] of pl.rows) {
@@ -1035,5 +1100,16 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   }
   // by drop rule, the archive rows of the storylines that rule must leave (makeMess's `held`: the stack gap is drawn clear of them)
   const held = new Map<DropRule, Row[]>(DROP_RULES.map((rule) => [rule, placed.filter((pl) => !pl.storyline.mess.includes(rule)).flatMap((pl) => pl.rows.get("wazuh_events") ?? [])]));
-  return { placed, left_out, source, keep, hosts, quiet, held };
+  // an org build: the plan is told of the cast (kept out of the background's HR draws) and of the leavers and contractors, and its ids are numbered over the background's and the storylines' rows together
+  const orgTransforms: DayTransform[] = [];
+  if (p.org === true) {
+    const accounts = placed.flatMap((pl) => Object.values(pl.cast).flat().map((m) => m.account).filter((a): a is string => a !== undefined));
+    const directives = placed.flatMap((pl) => (pl.storyline.directives ?? []).map((d) => ({
+      account: render(d.account, pl.storyline, pl.cast, null, null), status: d.status,
+      end: d.end_days === null ? null : dtOf(Math.floor(Date.parse(pl.start) / DAY) * DAY + d.end_days * DAY), entitlements: d.entitlements,
+    })));
+    tellOrg(company, accounts, directives);
+    orgTransforms.push(orgNumbering(company, placed.flatMap((pl) => pl.rows.get("hr_events") ?? [])));
+  }
+  return { placed, left_out, source, keep, hosts, quiet, held, org: orgTransforms };
 }
