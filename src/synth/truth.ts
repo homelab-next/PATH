@@ -15,9 +15,12 @@ export const CONFIDENCES = ["low", "moderate", "high"] as const;
 /** The scored parts of a truth: the same JSON as the workbench's AnswerPart. */
 export const PART_LIMITS = { parts: 8, set: 64, key: 200, forbid: 16, weight: 100 } as const;
 export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost"] as const;
-export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route"] as const;
+export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category"] as const;
 /** Fields a later slice will define, refused until then. None is reserved now (a triage note's disposition and route are defined). */
 export const RESERVED_PART_FIELDS: readonly string[] = [];
+/** The faults a connectivity case names (the `category` label field); `none` is a case with no fault of the network (a user error, a change that covers the block). CASE must add the field too. */
+export const CATEGORIES = ["firewall", "name-resolution", "path", "service", "client", "none"] as const;
+export type Category = (typeof CATEGORIES)[number];
 export const VERDICTS = ["hostile", "benign", "undetermined"] as const;
 /** What a triage note says of a queue item, and where it sends it. */
 export const DISPOSITIONS = ["fp", "benign-tp", "tp-escalate", "duplicate", "needs-info"] as const;
@@ -48,11 +51,11 @@ export type EntityRole = (typeof ENTITY_ROLES)[number];
 export interface Interval { from: string; to: string }
 export interface SetItem { key: string; interval?: Interval }
 export type TruthPart =
-  | { id: string; scorer: "label"; field: "verdict" | "route"; weight: number; truth: string; credit?: Record<string, number> }
+  | { id: string; scorer: "label"; field: "verdict" | "route" | "category"; weight: number; truth: string; credit?: Record<string, number> }
   | { id: string; scorer: "set"; field: "entities" | "items"; weight: number; truth: SetItem[]; role?: EntityRole; beta2?: 1 | 2 | 4; iou_min?: number }
   | { id: string; scorer: "interval"; field: "window"; weight: number; truth: Interval; slack_ms?: number }
   | { id: string; scorer: "metric"; field: "items" | "coverage"; weight: number; truth: number; tolerance: number; select?: string }
-  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route"; values: string[]; role?: EntityRole }
+  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route" | "category"; values: string[]; role?: EntityRole }
   /** No weight: the task's score is scaled by 1000 − the cost of the answered disposition (1000 when none is stated). */
   | { id: string; scorer: "cost"; field: "disposition"; truth: Disposition; costs: Record<string, number> };
 
@@ -90,7 +93,7 @@ function isTask(x: unknown, bare: boolean): x is PublicTask {
 /** The scorers each field may be read by. */
 const FIELD_SCORERS: Record<PartField, readonly PartScorer[]> = {
   verdict: ["label", "forbid"], entities: ["set", "forbid"], window: ["interval"], items: ["set", "metric", "forbid"], coverage: ["metric"],
-  disposition: ["cost", "forbid"], route: ["label", "forbid"],
+  disposition: ["cost", "forbid"], route: ["label", "forbid"], category: ["label", "forbid"],
 };
 /** Each scorer's keys: those it needs and those it may have. */
 const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
@@ -137,7 +140,7 @@ export function partProblem(p: unknown, i: number): string | null {
   }
   switch (scorer) {
     case "label": {
-      const [values, plural] = field === "route" ? [ROUTES, "routes"] : [VERDICTS, "verdicts"];
+      const [values, plural]: [readonly string[], string] = field === "route" ? [ROUTES, "routes"] : field === "category" ? [CATEGORIES, "categories"] : [VERDICTS, "verdicts"];
       if (!among(values, p.truth)) return `${at}'s truth must be one of ${values.join(", ")}`;
       if (Object.hasOwn(p, "credit")) {
         const c = p.credit;
@@ -183,6 +186,7 @@ export function partProblem(p: unknown, i: number): string | null {
       if (field === "verdict" && !v.every((x) => among(VERDICTS, x))) return `${at}'s values must be verdicts (${VERDICTS.join(", ")})`;
       if (field === "disposition" && !v.every((x) => among(DISPOSITIONS, x))) return `${at}'s values must be dispositions (${DISPOSITIONS.join(", ")})`;
       if (field === "route" && !v.every((x) => among(ROUTES, x))) return `${at}'s values must be routes (${ROUTES.join(", ")})`;
+      if (field === "category" && !v.every((x) => among(CATEGORIES, x))) return `${at}'s values must be categories (${CATEGORIES.join(", ")})`;
       return null;
     }
     case "cost": {
