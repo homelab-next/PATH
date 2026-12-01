@@ -83,6 +83,10 @@ export const TICKET_POOL: readonly { category: TicketCategory; text: string }[] 
   { category: "access", text: "Please extend my contract access by a few weeks, my manager approved it" },
   { category: "access", text: "Please give the contractor administrator rights on the backup server for the migration" },
 ]);
+/** The grant outside the role matrix that the background also holds, by a ticket-backed exemption (see makePlan). */
+export const MFA_EXEMPT = "mfa-exempt";
+const MFA_TRAVEL_TEXT = "Please exempt my account from the sign-in code prompt while I travel";
+const MFA_EMERGENCY_TEXT = "The on-call team needs an emergency account that skips the sign-in code prompt, approved by the unit head";
 const COVER_TEXTS: readonly string[] = Object.freeze([
   "Please give me access to {ent} for the work my manager assigned this week",
   "I need {ent} to finish a task for a colleague, could you enable it",
@@ -257,6 +261,23 @@ function makePlan(c: Company): Plan {
       resolution: `granted ${ent}`, resolved_at: iso(granted), assigned_group: GROUP.access,
     } });
     made++;
+  }
+
+  // a small ticket-backed exemption from the sign-in code prompt: `mfa-exempt` is a grant the background holds too, so the value alone separates nobody.
+  // Each is requested by its holder (the plain "while I travel" ask or the on-call emergency account, as the storylines' tickets are) and resolved by that grant, so it is covered.
+  const rM = stream(p.seed, "stack:org:mfa");
+  const mfaPool = rM.shuffle(org.members.filter((m) => !states.get(m.account)!.hasEvent && states.get(m.account)!.status === "active" && !heads.has(m.account)).map((m) => m.account).sort(byString));
+  for (const a of mfaPool.slice(0, counts.mfa_exempt)) {
+    const day = rM.int(0, days - 1);
+    const granted = at(day) + 9 * HOUR + rM.int(0, 479) * MINUTE;
+    const opened = granted - rM.int(10, 200) * MINUTE;
+    const used = Math.min(Math.max(tEnd - rM.int(1, 60 * 24 * 60) * MINUTE, granted + MINUTE), tEnd - 1000);
+    entitlements.push({ account: a, entitlement: MFA_EXEMPT, granted_at: iso(granted), granted_by: rM.pick(grantors), last_used_at: iso(used) });
+    const emergency = rM.chance(0.5);
+    covers.push({ day, row: {
+      opened_at: iso(opened), requester: a, host: userOf(c, a).host, category: "account", text: emergency ? MFA_EMERGENCY_TEXT : MFA_TRAVEL_TEXT, state: "resolved",
+      resolution: `granted ${MFA_EXEMPT}`, resolved_at: iso(granted), assigned_group: GROUP.account,
+    } });
   }
 
   const people: Row[] = org.members.map((m) => {

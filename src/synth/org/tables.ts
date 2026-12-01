@@ -22,7 +22,7 @@ const ALL: TableSpec[] = [
     keys: ["requester", "host", "id"], per_day: (p) => orgCounts(p).tickets_a_day },
   { source: "entitlements", name: "org_entitlements", partitioned: false, dt: false,
     columns: [T("account", 16), T("entitlement", 14), T("granted_at", 24), T("granted_by", 16), T("last_used_at", 24)],
-    keys: ["account", "entitlement"], per_day: (p) => peopleCount(p) * ROLE_ENTITLEMENTS_AVERAGE + orgCounts(p).excess },
+    keys: ["account", "entitlement"], per_day: (p) => peopleCount(p) * ROLE_ENTITLEMENTS_AVERAGE + orgCounts(p).excess + orgCounts(p).mfa_exempt },
   { source: "org-assets", name: "org_unit_assets", partitioned: false, dt: false,
     columns: [T("host", 12), T("app", 8), T("unit", 6), T("owner_team", 14), T("owner_account", 16), T("kind", 11)],
     keys: ["host", "owner_account"], per_day: (p) => p.hosts + 1 + 6 + 6 },

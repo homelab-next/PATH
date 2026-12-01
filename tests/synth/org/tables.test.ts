@@ -154,7 +154,9 @@ test("entitlements: role matrix grants, a small covered excess, a small dormant,
   for (const e of w.rows.org_entitlements!) {
     if (!ROLE_MATRIX[members.get(String(e.account))!.role]!.includes(String(e.entitlement))) excess.push(e);
   }
-  expect(excess.length).toBe(Math.max(1, Math.round(0.015 * MONTH.users)));
+  // the excess is the matrix-outside grants of the background and the ticket-backed `mfa-exempt` grants (a value the background holds too, so it separates nobody)
+  expect(excess.filter((e) => e.entitlement !== "mfa-exempt").length).toBe(Math.max(1, Math.round(0.015 * MONTH.users)));
+  expect(excess.filter((e) => e.entitlement === "mfa-exempt").length).toBeGreaterThanOrEqual(Math.max(1, Math.round(0.02 * MONTH.users)));
   // every active person holds all of their role's entitlements
   for (const [acc, m] of members) {
     if (people.get(acc)!.status === "left" && !held.has(acc)) continue;
@@ -162,7 +164,7 @@ test("entitlements: role matrix grants, a small covered excess, a small dormant,
   }
   // each excess grant has a covering helpdesk ticket: an access request by the account, resolved by that grant at the grant's time
   for (const e of excess) {
-    const cover = w.rows.helpdesk_tickets!.find((t) => t.requester === e.account && t.category === "access" && t.resolution === `granted ${e.entitlement}`);
+    const cover = w.rows.helpdesk_tickets!.find((t) => t.requester === e.account && (t.category === "access" || e.entitlement === "mfa-exempt") && t.resolution === `granted ${e.entitlement}`);
     expect(cover).toBeDefined();
     expect(cover!.resolved_at).toBe(e.granted_at);
     expect(Date.parse(String(cover!.opened_at))).toBeLessThanOrEqual(Date.parse(String(e.granted_at)));

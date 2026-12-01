@@ -14,6 +14,8 @@ export const MAX_ROLE_ENTITLEMENTS = 8;
 /** Excess and dormant grants, as a share of users (at least one each). */
 export const EXCESS_SHARE = 0.015;
 export const DORMANT_SHARE = 0.02;
+/** Background holders of the `mfa-exempt` grant (a ticket-backed exemption from the sign-in code prompt), as a share of users (at least one). */
+export const MFA_EXEMPT_SHARE = 0.02;
 
 export interface OrgCounts {
   join: number; move: number; notice: number; leave: number; leave_of_absence: number;
@@ -24,7 +26,7 @@ export interface OrgCounts {
   helpdesk_tickets: number;
   /** The most rows org_entitlements holds. */
   org_entitlements: number;
-  excess: number; dormant: number;
+  excess: number; dormant: number; mfa_exempt: number;
 }
 
 const scale = (p: SynthParams): number => (p.users / 200) * p.volume * (p.days / 30);
@@ -34,12 +36,13 @@ const rated = (rate: number, p: SynthParams): number => Math.max(1, Math.round(r
 export function orgCounts(p: SynthParams): OrgCounts {
   const join = rated(HR_RATES.join, p), move = rated(HR_RATES.move, p), notice = rated(HR_RATES.notice, p), leave = rated(HR_RATES.leave, p), loa = rated(HR_RATES.leave_of_absence, p);
   const excess = Math.max(1, Math.round(EXCESS_SHARE * p.users)), dormant = Math.max(1, Math.round(DORMANT_SHARE * p.users));
+  const mfa_exempt = Math.max(1, Math.round(MFA_EXEMPT_SHARE * p.users));
   const tickets_a_day = Math.max(1, Math.round((TICKETS_PER_USER_MONTH * p.users / 30) * p.volume));
   return {
     join, move, notice, leave, leave_of_absence: loa,
     hr_events: join + move + 2 * notice + leave + 2 * loa,
-    tickets_a_day, helpdesk_tickets: tickets_a_day * p.days + excess,
-    org_entitlements: p.users * MAX_ROLE_ENTITLEMENTS + excess, excess, dormant,
+    tickets_a_day, helpdesk_tickets: tickets_a_day * p.days + excess + mfa_exempt,
+    org_entitlements: p.users * MAX_ROLE_ENTITLEMENTS + excess + mfa_exempt, excess, dormant, mfa_exempt,
   };
 }
 

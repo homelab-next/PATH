@@ -73,13 +73,15 @@ test("populations: the planted control failures, per week, with their population
   const controls = items.filter((x): x is ControlItem => "control" in x && x.week === last);
   const db = new Database(one.lake, { readonly: true });
   try {
-    const exempt = (db.query("SELECT account FROM org_entitlements WHERE entitlement = 'mfa-exempt'").all() as { account: string }[]).map((r) => r.account).sort();
-    expect(exempt.length).toBeGreaterThanOrEqual(2 * 2);
+    const holders = (db.query("SELECT account FROM org_entitlements WHERE entitlement = 'mfa-exempt'").all() as { account: string }[]).map((r) => r.account).sort();
+    expect(holders.length).toBeGreaterThanOrEqual(2 * 2);
+    // the background holds the value too (ticket-backed, in any unit), so only the planted deviations are the truth's, and they are all in one unit
+    const exempt = holders.filter((a) => controls.some((c) => c.deviating.includes(`mfa-gap|${a}`)));
     const mfa = controls.filter((c) => c.control === "mfa-gap");
     expect(mfa.map((c) => c.waivable).sort()).toEqual([false, true]);
     expect(mfa.flatMap((c) => c.deviating).map((k) => k.replace("mfa-gap|", "")).sort()).toEqual(exempt);
     for (const c of mfa) { expect(c.deviating.length).toBeGreaterThanOrEqual(2); expect(c.deviating.length).toBeLessThanOrEqual(5); }
-    const unit = (db.query("SELECT unit, count(*) AS n FROM org_people WHERE account IN (SELECT account FROM org_entitlements WHERE entitlement = 'mfa-exempt') GROUP BY unit").all() as { unit: string; n: number }[]);
+    const unit = (db.query("SELECT unit, count(*) AS n FROM org_people WHERE account IN (" + exempt.map((a) => `'${a}'`).join(",") + ") GROUP BY unit").all() as { unit: string; n: number }[]);
     expect(unit.length).toBe(1);
     const people = (db.query("SELECT count(*) AS n FROM org_people WHERE unit = ?").get(unit[0]!.unit) as { n: number }).n;
     for (const c of mfa) expect(c.population).toBe(people);

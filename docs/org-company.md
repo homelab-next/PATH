@@ -36,7 +36,7 @@ Control-state storylines plant "N deviations in population P" with N fixed. Help
 
 A storyline's routed truth carries the new part field `category`, one of `firewall`, `name-resolution`, `path`, `service`, `client` or `none` (`CATEGORIES`); `PART_FIELDS` gains it, and its label and forbid parts score it. Borrowed credentials forbid the holder's account as actor.
 
-**Tells rules.** The tells tests run over every new table and every public task before the storylines were written. They check the shared id sequences, that background leavers hold entitlement rows, and that noise after a leave is normal.
+**Tells rules.** The tells tests run over every new table and every public task before the storylines were written. They check the shared id sequences, that background leavers hold entitlement rows, and that noise after a leave is normal. One more sweep (`tests/synth/org/planted-values-tells.test.ts`) enumerates every value a storyline plants in an org table (entitlement names, ticket categories, states, groups, texts and resolutions, HR event kinds, unit and asset values, account formats) and asserts the background draws it too: it caught `mfa-exempt`, which both MFA storylines planted and no background grant held, so the background now holds a few `mfa-exempt` grants (a ticket-backed exemption, the same two ticket texts as the twins, resolved by that grant). A planted value never separates storyline rows from background by itself; the HR kinds follow the plan's stated monthly rates, so one background row of each is enough there.
 
 **Limits.** The table is schema maximum, refusal and test at and over each cap:
 
