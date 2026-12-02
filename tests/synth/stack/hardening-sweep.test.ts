@@ -5,9 +5,11 @@
 // id sequences, cadence (fixed intervals, exact sizes), queue item size and shape, and the joins the storylines create (tests/helpers/stack-tells.ts).
 //
 // The sweep takes the build mode. Against a DEFAULT build it is not asserted: default builds keep their tells (this file proves the detector is live on one).
-// Against a `hardened: true` build it is asserted, and TODAY it FAILS, listing the tells per storyline. That suite is gated so the default suite stays green:
+// Against a `hardened: true` build it is asserted: phase 2a asserts the VALUE class (every value a hardened storyline writes is also written by the background of its
+// column, at the floor: the "value" and "rule" tells) for each storyline hardened so far (HARDENED_STORYLINES), always; the full sweep over every class is gated so the
+// default suite stays green while phases 2b and 2c are open:
 //   HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-sweep.test.ts
-// runs it (one test per storyline plus the red list printed once); phase 2 turns it green and drops the gate.
+// runs it (one test per storyline plus the red list printed once); phase 2c turns it green and drops the gate.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { buildSynth, type SynthBuild } from "../../../src/synth/build";
 import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
 import { INTENDED_SIGNALS } from "../../helpers/stack-intended";
+import { HARDENED_STORYLINES } from "../../../src/synth/stack/hardened";
 import { labelLake, redList, sweep, type Cls, type Labeled, type Tell } from "../../helpers/stack-tells";
 
 export const ELEVEN = ["backup-job", "crypto-miner", "firewall-beacon", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "ssh-key", "travel-ssh", "waf-burst"];
@@ -36,7 +39,7 @@ const HARD = process.env.HARDENED_SWEEP === "1";
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "pivot-hardening-sweep-"));
   buildAndSweep("default");
-  if (HARD) buildAndSweep("hardened");
+  buildAndSweep("hardened");
 }, 240_000);
 afterAll(() => { rmSync(base, { recursive: true, force: true }); });
 
@@ -101,6 +104,19 @@ describe("INTENDED_SIGNALS", () => {
 
   test("a relation entry is stated as a relation of two things", () => {
     for (const s of INTENDED_SIGNALS.filter((x) => x.feature.startsWith("relation:"))) expect(s.feature).toMatch(/^relation:[a-z-]+$/);
+  });
+});
+
+// ---- phase 2a: the value class of the hardened build, asserted for every storyline hardened so far
+describe("the hardened build: no value a storyline writes is only the storyline's (phase 2a)", () => {
+  for (const id of HARDENED_STORYLINES) {
+    test(`${id}: every value and rule text it writes is also in the background's rows of the column, at the floor`, () => {
+      const mine = labelled.get("hardened")!.tells.filter((t) => t.storyline === id && (t.cls === "value" || t.cls === "rule"));
+      expect(mine.map((t) => `${t.cls} ${t.key} (${t.detail})`).slice(0, 40), id).toEqual([]);
+    });
+  }
+  test("the value class is red on the default build for every storyline of the list (the detector sees what the decoys remove)", () => {
+    for (const id of HARDENED_STORYLINES) expect(def().tells.filter((t) => t.storyline === id && (t.cls === "value" || t.cls === "rule")).length, id).toBeGreaterThan(0);
   });
 });
 

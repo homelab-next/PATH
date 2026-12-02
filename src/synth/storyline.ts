@@ -23,6 +23,7 @@ import { exhibitHash, exhibitIds, exhibitKey, exhibitRows, renumberExhibits } fr
 import { evidenceNoise, examinedHosts, remoteSessionSources, SESSION_LAGS, sessionLagS } from "./evidence/noise";
 import { EXHIBITS_PER_HOST_MAX, EXHIBITS_PER_STORYLINE_MAX } from "./evidence/limits";
 import { EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES } from "./evidence/tables";
+import { hardenedDecoys, hardenedValues, type DecoyRows } from "./stack/hardened";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
@@ -100,7 +101,7 @@ export interface TableEventSpec { table: string; at: string; at_ms: number; repe
 export type { KindEventSpec };
 /** An event: a row of a table (both layouts), or, in a stack storyline, an event of a kind rendered on an agent. */
 export type EventSpec = TableEventSpec | KindEventSpec;
-const isKind = (e: EventSpec): e is KindEventSpec => "kind" in e;
+export const isKind = (e: EventSpec): e is KindEventSpec => "kind" in e;
 export interface TaskSpec { title: string; question: string; starting: { type: string; value: string }[]; window: { before_days: number; after_days: number }; want: string; seed_route: string[] }
 /** A cast member's value the noise does not write in `tables` on the storyline's days `days[0]` to `days[1]` (from its first day, inclusive). */
 export interface QuietSpec { value: string; tables: string[]; days: [number, number] }
@@ -661,9 +662,9 @@ export function loadStorylines(dir: string, layout: Layout = "generic", org = fa
 
 // ---- placing
 
-type Member = Record<string, string>;
+export type Member = Record<string, string>;
 /** `id` is the placement's name: the storyline's id, or `<id>.v<k>` for its kth variant (the truth file's stem); `variant` is k, 1 for the first. */
-export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]>; id: string; variant: number }
+export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]>; id: string; variant: number; decoy?: DecoyRows }
 
 /** The last two octets of a MAC, lower-case and colon-joined: what the WiFi controller writes of a device. */
 const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
@@ -929,10 +930,10 @@ function laggedEvent(s: Storyline, e: KindEventSpec, r: Rng): KindEventSpec {
 }
 
 /** A stack row's time moved off its scheduled whole second or minute (identity in the generic layout, which draws nothing). */
-type Shift = (ms: number, table: string, col?: string) => number;
-const NO_SHIFT: Shift = (ms) => ms;
+export type Shift = (ms: number, table: string, col?: string) => number;
+export const NO_SHIFT: Shift = (ms) => ms;
 
-function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT): { table: string; row: Row; ms: number }[] {
+export function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT, fresh: Rng | null = null): { table: string; row: Row; ms: number }[] {
   const stack = layoutOf(company.params) === "stack";
   const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true, company.params.insider === true, company.params.evidence === true).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
@@ -948,11 +949,13 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
     const jitter = e.repeat !== null && e.repeat.jitter_s > 0 ? r.int(0, Math.round(e.repeat.jitter_s * S)) : 0;
     const ms = shift(startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)) + jitter, isKind(e) ? "wazuh_events" : e.table);
     const event: Member = { ts: iso(ms), index: String(k) };
-    if (guid) event.guid = drawGuid(r);
-    if (uid) event.uid = drawZeekUid(r);
-    if (hex) event.hex = r.hex(32);
-    if (num) event.num = String(r.int(1, 999));
-    if (size) event.size = String(drawSize(r, company.params.seed, String(isKind(e) ? "" : render(String(e.row.action ?? ""), s, cast, over?.[k] ?? null, event))));
+    // a hardened decoy takes the draws of the original and uses the values of its own `fresh` stream for the event's id fields (the draws spent are the same)
+    const take = <T,>(f: (x: Rng) => T): T => { const a = f(r); return fresh === null ? a : f(fresh); };
+    if (guid) event.guid = take(drawGuid);
+    if (uid) event.uid = take(drawZeekUid);
+    if (hex) event.hex = take((x) => x.hex(32));
+    if (num) event.num = String(take((x) => x.int(1, 999)));
+    if (size) event.size = String(take((x) => drawSize(x, company.params.seed, String(isKind(e) ? "" : render(String(e.row.action ?? ""), s, cast, over?.[k] ?? null, event)))));
     const each = over?.[k] ?? null;
     if (isKind(e)) {
       for (const row of kindEventRows(fail, `events[${i}]`, e, ms, (v) => render(v, s, cast, each, event), company, r)) out.push({ table: "wazuh_events", row, ms });
@@ -1010,7 +1013,7 @@ const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request", "hr_events"]);
  * later, one on a whole second up to 0.999 s (whole seconds for SafeLine's events), so its milliseconds and seconds fall as the
  * background's do. A time never passes the next scheduled time of the storyline (so the order holds) nor the end of its day.
  */
-function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]>, shape: Rng): Shift {
+export function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]>, shape: Rng): Shift {
   const scheduled = [...new Set(s.events.flatMap((e) => {
     const n = e.repeat === null ? 1 : e.repeat.over !== null ? cast[e.repeat.over]!.length : e.repeat.count!;
     return Array.from({ length: n }, (_, k) => startMs + e.at_ms + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)));
@@ -1040,7 +1043,7 @@ function stackShift(s: Storyline, startMs: number, cast: Record<string, Member[]
  * A stack storyline's SafeLine attack events closed as the background's are: `end_at` at the last of its requests (the
  * waf_requests rows with its id), `updated_at` 1 to 60 s after, unless the manifest gives them.
  */
-function closeAttacks(s: Storyline, byTable: Map<string, { row: Row; ms: number }[]>, shape: Rng): void {
+export function closeAttacks(s: Storyline, byTable: Map<string, { row: Row; ms: number }[]>, shape: Rng): void {
   const given = new Set(s.events.flatMap((e) => (!isKind(e) && e.table === "safeline_attack_events" ? Object.keys(e.row) : [])));
   for (const { row } of byTable.get("safeline_attack_events") ?? []) {
     const times = (byTable.get("waf_requests") ?? []).filter((x) => x.row.event_id === row.id).map((x) => x.ms);
@@ -1144,7 +1147,10 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const placed: Placed[] = [];
   const left_out: { id: string; why: string }[] = [];
   const plan = Array.from({ length: variants }, (_, i) => i + 1).flatMap((v) => order.map((s) => ({ s, v })));
-  for (const { s, v } of plan) {
+  const hardened = p.hardened === true && layoutOf(p) === "stack";
+  for (const { s: s0, v } of plan) {
+    // a hardened build draws the storyline's fixed literals (tool names, paths, ports) from the pools its decoys use, from its own stream
+    const s = hardened ? hardenedValues(s0, p.seed, v === 1 ? s0.id : `${s0.id}.${v}`) : s0;
     // variant 1 is the placement of a build without variants, stream for stream; variant k draws from `story:<id>.<k>:*`
     const sid = v === 1 ? s.id : `${s.id}.${v}`, stem = v === 1 ? s.id : `${s.id}.v${v}`;
     const last = p.days - s.span_days;
@@ -1216,7 +1222,8 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       claims_weight: s.truth.claims_weight,
       ...(s.truth.statements === undefined ? {} : { statements: s.truth.statements.map((x) => ({ id: x.id, text: none(x.text), contradicts: x.contradicts })) }),
     };
-    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v });
+    const decoy = hardened ? hardenedDecoys(s, sid, startMs, cast, company) ?? undefined : undefined;
+    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v, ...(decoy === undefined ? {} : { decoy }) });
   }
 
   if (p.evidence === true) completeExhibits(placed, company);
@@ -1226,7 +1233,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     rows(table: TableSpec, day: number): Row[] {
       const dt = dtOf(dayStart(p, day));
       const time = timeOf(table);
-      return placed.flatMap((pl) => (pl.rows.get(table.name) ?? []).filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
+      return placed.flatMap((pl) => [...(pl.rows.get(table.name) ?? []), ...(pl.decoy?.rows.get(table.name) ?? [])].filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
     },
   };
   const lakeTables = tablesOf(layoutOf(p), p.org === true, p.insider === true, p.evidence === true);

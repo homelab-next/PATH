@@ -18,6 +18,7 @@ import type { DayTransform } from "../lake";
 import { noiseRows } from "../noise";
 import { dayStart } from "../params";
 import { ARCHIVE } from "./events";
+import { hardenedCause } from "./hardened";
 import { STACK_TABLES } from "./tables";
 import { worldOf } from "./noise";
 import { QUEUE_LINES, queueLineRows } from "./queue-noise";
@@ -54,7 +55,7 @@ const RULE_CAUSES: Readonly<Record<string, string>> = {
 
 /** The cause of a background alert: its line's, or for the v0.6.2 shapes and the top-up, its rule's. */
 export function causeOf(line: string, rule: string): string {
-  return LINE_CAUSES[line] ?? RULE_CAUSES[rule] ?? `Routine activity on the host trips rule ${rule}.`;
+  return hardenedCause(line) ?? LINE_CAUSES[line] ?? RULE_CAUSES[rule] ?? `Routine activity on the host trips rule ${rule}.`;
 }
 
 // ---- the origin map -----------------------------------------------------------------------------------------------------
@@ -85,6 +86,8 @@ export function originMap(company: Company, placed: readonly Placed[]): Map<stri
   for (const pl of placed) {
     const d: TriageDisposition = pl.storyline.malicious ? "tp-escalate" : "benign-tp";
     for (const row of pl.rows.get("wazuh_events") ?? []) add(row, { storyline: pl.id, disposition: d });
+    // a hardened build's decoys of the storyline: lines of the background
+    if (pl.decoy !== undefined) for (const row of pl.decoy.rows.get("wazuh_events") ?? []) add(row, { line: `hardened.${pl.id}`, disposition: pl.decoy.disposition });
   }
   for (let day = 0; day < company.params.days; day++) {
     for (const x of queueLineRows(company, day)) add(x.row, { line: x.line, disposition: lineDisposition.get(x.line) ?? "fp" });
@@ -111,7 +114,7 @@ export function clearPatching(company: Company, placed: readonly Placed[], origi
     const host = rowHost(company, row);
     return host === null ? null : { host, t: Date.parse(String(row.event_timestamp)) };
   };
-  const story = placed.flatMap((pl) => (pl.rows.get(ARCHIVE) ?? []).map(avoided).filter((x): x is { host: string; t: number } => x !== null));
+  const story = placed.flatMap((pl) => [...(pl.rows.get(ARCHIVE) ?? []), ...(pl.decoy?.rows.get(ARCHIVE) ?? [])].map(avoided).filter((x): x is { host: string; t: number } => x !== null));
   const days = new Map<number, { host: string; t: number }[]>();
   const dayOf = (d: number): { host: string; t: number }[] => {
     let x = days.get(d);

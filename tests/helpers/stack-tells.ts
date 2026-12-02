@@ -121,7 +121,7 @@ class Tally {
 }
 
 const tsOf = (v: unknown): number | null => (typeof v === "string" && ISO.test(v) ? Date.parse(v) : null);
-const winTs = (v: unknown): number | null => (typeof v === "string" && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?$/.test(v) ? Date.parse(`${v.replace(" ", "T")}Z`) : null);
+const winTs = (v: unknown): number | null => (typeof v === "string" && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?$/.test(v) ? Date.parse(`${v.replace(" ", "T")}Z`) : typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+\+0000$/.test(v) ? Date.parse(v.replace("+0000", "Z")) : null);
 
 /** Sorted-times index: has(key, from, to) tells whether a time of `key` lies in [from, to]. */
 class TimeIndex {
@@ -186,7 +186,8 @@ export function sweep(L: Labeled, opts: SweepOptions = {}): Tell[] {
       const highCard = bg.length >= 30 && distinct.size > 0.8 * bg.length;
       const isRule = /(^|\.)(rule_id|rule_description|finding_title|finding_desc|rule_level|alert_signature|attack_type|risk_level|nvt_name|ruleName)$/i.test(name);
       const cls: Cls = isRule ? "rule" : "value";
-      if (c.kind === "num" && distinct.size > 60) {
+      // a number whose background values are nearly all distinct is a measure (a size, an epoch second, an ephemeral port), however few background rows there are
+      if (c.kind === "num" && (distinct.size > 60 || (bg.length >= 8 && distinct.size > 0.8 * bg.length))) {
         if (!want("size")) continue;
         for (const { l, v } of cells) T.add("size", `size:${colKey}`, log2b(Number(v)), [l.sid]);
         continue;
