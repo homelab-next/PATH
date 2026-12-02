@@ -14,7 +14,7 @@ import { insiderRefusal } from "./insider/limits";
 import { orgRefusal } from "./org/limits";
 import { populationItems, routingItems, variantItems } from "./org/routing";
 import { readOrgTruth, type OrgTruth } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
@@ -131,6 +131,13 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
         const taken = new Set(stories.map((x) => x.id));
         for (const x of insiders) if (taken.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
         stories = [...stories, ...insiders];
+      }
+      // an evidence build also places the evidence folder's (and, with insider too, the one that needs a badge)
+      if (p.evidence === true) {
+        const evidence = [...loadStorylines(SYNTH_STORYLINES_STACK_ORG_EVIDENCE, layout, true, false, true), ...(p.insider === true ? loadStorylines(SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, layout, true, true, true) : [])];
+        const taken = new Set(stories.map((x) => x.id));
+        for (const x of evidence) if (taken.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
+        stories = [...stories, ...evidence];
       }
     }
   } catch (e) {

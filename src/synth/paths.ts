@@ -20,3 +20,7 @@ export const SYNTH_CATALOGUE_STACK_ORG_INSIDER: string = join(import.meta.dir, "
 export const SYNTH_STORYLINES_STACK_ORG_INSIDER: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-insider");
 /** <package>/synth/catalogue-stack-org-evidence: the three modelled sources an evidence build (org only) copies over the org catalogue's. */
 export const SYNTH_CATALOGUE_STACK_ORG_EVIDENCE: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-org-evidence");
+/** <package>/synth/storylines-stack-org-evidence: the storylines an evidence build (org only) places after the org folder's, one YAML manifest each. */
+export const SYNTH_STORYLINES_STACK_ORG_EVIDENCE: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-evidence");
+/** <package>/synth/storylines-stack-org-evidence-insider: the evidence storylines that need the insider tables (a badge), placed only when the build has insider too. */
+export const SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-evidence-insider");

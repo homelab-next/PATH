@@ -24,3 +24,21 @@ export function exhibitRows(artifacts: readonly Row[], host: string, acquiredAt:
   if (!Number.isFinite(at)) return [];
   return artifacts.filter((r) => r.host === host && Date.parse(text(r.ts)) <= at);
 }
+
+/** The key of an exhibit (what its two copies share): its acquisition time and its host. */
+export const exhibitKey = (r: Row): string => `${text(r.acquired_at)}|${text(r.host)}`;
+
+/**
+ * The id of each exhibit among `rows` (the background's and the storylines' together): EX-4100 on, by acquisition time and then host, the copies of one exhibit sharing
+ * its id. One function, used by the placement (for a truth that names an exhibit) and by the lake's numbering, so replay equals live.
+ */
+export function exhibitIds(rows: readonly Row[]): Map<string, string> {
+  const keys = [...new Set(rows.map(exhibitKey))].sort(byString);
+  return new Map(keys.map((k, i) => [k, `EX-${4100 + i}`]));
+}
+
+/** The rows with every exhibit's id numbered as `exhibitIds` gives, in the order they came. */
+export function renumberExhibits(rows: readonly Row[]): Row[] {
+  const ids = exhibitIds(rows);
+  return rows.map((r) => ({ ...r, exhibit_id: ids.get(exhibitKey(r))! }));
+}

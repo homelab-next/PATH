@@ -14,8 +14,14 @@ export const CONFIDENCES = ["low", "moderate", "high"] as const;
 
 /** The scored parts of a truth: the same JSON as the workbench's AnswerPart. */
 export const PART_LIMITS = { parts: 8, set: 64, key: 200, forbid: 16, weight: 100 } as const;
-export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost"] as const;
-export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify"] as const;
+export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost", "timeline"] as const;
+export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline"] as const;
+/** Whether a matter is referred on (the `referral` label field): refer, hold the file, or decline. CASE must add the field and the list too. */
+export const REFERRALS = ["refer", "hold", "decline"] as const;
+/** A timeline part (slice 24): at most `items` {key, at} pairs, each time matched within the part's `skew_ms` (0 to `skew_ms`: the stack's own clock skew). CASE must add the scorer and these limits too. */
+export const TIMELINE_LIMITS = { items: 64, skew_ms: 3_600_000 } as const;
+/** A truth's `statements` (what a simulated witness may say, read only through the truth reader): at most `items`, an id of at most `id` characters, a text of at most `text`. */
+export const STATEMENT_LIMITS = { items: 32, text: 300, id: 32 } as const;
 /** Fields a later slice will define, refused until then. None is reserved now (a triage note's disposition and route are defined). */
 export const RESERVED_PART_FIELDS: readonly string[] = [];
 /** The faults a connectivity case names (the `category` label field); `none` is a case with no fault of the network (a user error, a change that covers the block). CASE must add the field too. */
@@ -57,13 +63,17 @@ export type EntityRole = (typeof ENTITY_ROLES)[number];
 export interface Interval { from: string; to: string }
 export interface SetItem { key: string; interval?: Interval }
 export type TruthPart =
-  | { id: string; scorer: "label"; field: "verdict" | "route" | "category" | "inquiry" | "deconfliction" | "notify"; weight: number; truth: string; credit?: Record<string, number> }
+  | { id: string; scorer: "label"; field: "verdict" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral"; weight: number; truth: string; credit?: Record<string, number> }
   | { id: string; scorer: "set"; field: "entities" | "items"; weight: number; truth: SetItem[]; role?: EntityRole; beta2?: 1 | 2 | 4; iou_min?: number }
   | { id: string; scorer: "interval"; field: "window"; weight: number; truth: Interval; slack_ms?: number }
   | { id: string; scorer: "metric"; field: "items" | "coverage"; weight: number; truth: number; tolerance: number; select?: string }
-  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route" | "category" | "inquiry" | "deconfliction" | "notify"; values: string[]; role?: EntityRole }
+  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral"; values: string[]; role?: EntityRole }
   /** No weight: the task's score is scaled by 1000 − the cost of the answered disposition (1000 when none is stated). */
-  | { id: string; scorer: "cost"; field: "disposition"; truth: Disposition; costs: Record<string, number> };
+  | { id: string; scorer: "cost"; field: "disposition"; truth: Disposition; costs: Record<string, number> }
+  /** Matched keys: a key matches when |at - truth.at| <= skew_ms; the score is 1000 * recall * the share of matched pairs in the truth's order. */
+  | { id: string; scorer: "timeline"; field: "timeline"; weight: number; truth: TimelineItem[]; skew_ms: number };
+export interface TimelineItem { key: string; at: string }
+export interface TruthStatement { id: string; text: string; contradicts: string | null }
 
 export interface TruthFinding { claim: string; likelihood: (typeof LIKELIHOOD_TERMS)[number]; confidence: "low" | "moderate" | "high" }
 export interface PublicTask { storyline: string; case_type: string; title: string; question: string; starting: Observable[]; window: TimeWindow; want: string; seed_route: string[] }
@@ -73,6 +83,8 @@ export interface GroundTruth {
   events: { table: string; rows: number; first: string; last: string }[];
   /** Format 2 only, all three present. */
   kind?: TruthKind; parts?: TruthPart[]; claims_weight?: number;
+  /** Format 2 only, and only a truth that has them (an evidence storyline's): what a simulated witness may say, each with the timeline key it contradicts or null. */
+  statements?: TruthStatement[];
 }
 
 const str = (x: unknown): x is string => typeof x === "string";
@@ -100,10 +112,11 @@ function isTask(x: unknown, bare: boolean): x is PublicTask {
 const FIELD_SCORERS: Record<PartField, readonly PartScorer[]> = {
   verdict: ["label", "forbid"], entities: ["set", "forbid"], window: ["interval"], items: ["set", "metric", "forbid"], coverage: ["metric"],
   disposition: ["cost", "forbid"], route: ["label", "forbid"], category: ["label", "forbid"], inquiry: ["label", "forbid"], deconfliction: ["label", "forbid"], notify: ["label", "forbid"],
+  referral: ["label", "forbid"], timeline: ["timeline"],
 };
 /** The fixed list and the plural a label or forbid sentence uses, by field. */
 const LABEL_VALUES: Partial<Record<PartField, [readonly string[], string]>> = {
-  route: [ROUTES, "routes"], category: [CATEGORIES, "categories"], inquiry: [INQUIRIES, "inquiry outcomes"], deconfliction: [DECONFLICTIONS, "deconfliction outcomes"], notify: [NOTIFY_OUTCOMES, "notify outcomes"],
+  route: [ROUTES, "routes"], category: [CATEGORIES, "categories"], inquiry: [INQUIRIES, "inquiry outcomes"], deconfliction: [DECONFLICTIONS, "deconfliction outcomes"], notify: [NOTIFY_OUTCOMES, "notify outcomes"], referral: [REFERRALS, "referral outcomes"],
 };
 /** Each scorer's keys: those it needs and those it may have. */
 const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
@@ -113,6 +126,7 @@ const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
   metric: { needs: ["id", "scorer", "field", "weight", "truth", "tolerance"], may: ["select"] },
   forbid: { needs: ["id", "scorer", "field", "values"], may: ["role"] },
   cost: { needs: ["id", "scorer", "field", "truth", "costs"], may: [] },
+  timeline: { needs: ["id", "scorer", "field", "weight", "truth", "skew_ms"], may: [] },
 };
 const PART_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const within = (x: unknown, lo: number, hi: number): x is number => Number.isSafeInteger(x) && (x as number) >= lo && (x as number) <= hi;
@@ -124,6 +138,10 @@ export function isInterval(x: unknown): x is Interval {
   const f = Date.parse(x.from), t = Date.parse(x.to);
   return Number.isFinite(f) && Number.isFinite(t) && f <= t;
 }
+/** A timeline's key: lower-case machine text, so no two spellings of one key can both be there. */
+const timelineKey = (x: unknown): x is string => str(x) && x.length <= PART_LIMITS.key && /^[a-z0-9][a-z0-9._-]*$/.test(x);
+/** An ISO UTC time with a Z (the form the lake writes), which parses. */
+const isoZ = (x: unknown): x is string => str(x) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(x) && Number.isFinite(Date.parse(x));
 const INTERVAL_RULE = "must be { from, to }, ISO times with to not before from";
 
 /** What is wrong with the part at index `i`, as its sentence, or null for a part. */
@@ -197,10 +215,24 @@ export function partProblem(p: unknown, i: number): string | null {
       if (field === "disposition" && !v.every((x) => among(DISPOSITIONS, x))) return `${at}'s values must be dispositions (${DISPOSITIONS.join(", ")})`;
       if (field === "route" && !v.every((x) => among(ROUTES, x))) return `${at}'s values must be routes (${ROUTES.join(", ")})`;
       if (field === "category" && !v.every((x) => among(CATEGORIES, x))) return `${at}'s values must be categories (${CATEGORIES.join(", ")})`;
-      for (const f of ["inquiry", "deconfliction", "notify"] as const) {
+      for (const f of ["inquiry", "deconfliction", "notify", "referral"] as const) {
         const [list, plural] = LABEL_VALUES[f]!;
         if (field === f && !v.every((x) => among(list, x))) return `${at}'s values must be ${plural} (${list.join(", ")})`;
       }
+      return null;
+    }
+    case "timeline": {
+      if (!Array.isArray(p.truth) || p.truth.length > TIMELINE_LIMITS.items) return `${at}'s truth must be a list of at most ${TIMELINE_LIMITS.items} items`;
+      const seen = new Set<string>();
+      for (const [j, item] of p.truth.entries()) {
+        const ip = `${at}.truth[${j}]`;
+        if (!isPlainObject(item) || !keysAre(item, ["key", "at"])) return `${ip} must be { key, at }`;
+        if (!timelineKey(item.key)) return `${ip}'s key must be text of 1 to ${PART_LIMITS.key} characters from a-z, 0-9, dot, dash and underscore, starting with a letter or a digit`;
+        if (!isoZ(item.at)) return `${ip}'s at must be an ISO time ending in Z`;
+        if (seen.has(item.key)) return `${at}.truth holds the key ${item.key} twice`;
+        seen.add(item.key);
+      }
+      if (!within(p.skew_ms, 0, TIMELINE_LIMITS.skew_ms)) return `${at}'s skew_ms must be a whole number from 0 to ${TIMELINE_LIMITS.skew_ms}`;
       return null;
     }
     case "cost": {
@@ -245,6 +277,22 @@ const entity = (x: unknown): x is GroundTruth["entities"][number] =>
 const event = (x: unknown): x is GroundTruth["events"][number] =>
   isPlainObject(x) && keysAre(x, ["table", "rows", "first", "last"]) && str(x.table) && Number.isSafeInteger(x.rows) && (x.rows as number) > 0 && str(x.first) && str(x.last);
 
+const STATEMENT_ID = /^[a-z][a-z0-9-]*$/;
+/** A truth's statements: at most 32, each { id, text, contradicts } (an id of a-z, 0-9 and dash, unique; text of 1 to 300 characters; contradicts null or a key of a timeline part). */
+function statementsOk(x: unknown, parts: readonly TruthPart[]): boolean {
+  if (!Array.isArray(x) || x.length > STATEMENT_LIMITS.items) return false;
+  const keys = new Set(parts.flatMap((p) => (p.scorer === "timeline" ? p.truth.map((i) => i.key) : [])));
+  const ids = new Set<string>();
+  for (const s of x) {
+    if (!isPlainObject(s) || !keysAre(s, ["id", "text", "contradicts"])) return false;
+    if (!str(s.id) || s.id.length > STATEMENT_LIMITS.id || !STATEMENT_ID.test(s.id) || ids.has(s.id)) return false;
+    ids.add(s.id);
+    if (!str(s.text) || s.text.length < 1 || s.text.length > STATEMENT_LIMITS.text) return false;
+    if (s.contradicts !== null && !(str(s.contradicts) && keys.has(s.contradicts))) return false;
+  }
+  return true;
+}
+
 /** The ground truth those bytes hold, or null for anything that is not exactly one within the known answer's limits. */
 export function readGroundTruth(bytes: Uint8Array): GroundTruth | null {
   let text: string;
@@ -257,8 +305,10 @@ export function readGroundTruth(bytes: Uint8Array): GroundTruth | null {
   if (x.format === 1) {
     if (!keysAre(x, base)) return null;
   } else if (x.format === 2) {
-    if (!keysAre(x, [...base, "kind", "parts", "claims_weight"]) || !among(TRUTH_KINDS, x.kind)) return null;
+    const extra = Object.hasOwn(x, "statements") ? ["statements"] : [];
+    if (!keysAre(x, [...base, "kind", "parts", "claims_weight", ...extra]) || !among(TRUTH_KINDS, x.kind)) return null;
     if (partsProblem(x.parts) !== null || !within(x.claims_weight, 0, 100)) return null;
+    if (extra.length > 0 && !statementsOk(x.statements, x.parts as TruthPart[])) return null;
   } else {
     return null;
   }

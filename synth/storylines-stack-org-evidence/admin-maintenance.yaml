@@ -1,0 +1,66 @@
+# A synthetic storyline for the evidence layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+# The same kinds of work as its twin (sessions, a startup entry, a task, staged files, a log cleared, an image), done by an administrator under an approved change.
+kind: storyline
+id: admin-maintenance
+title: "A synthetic remote session of an administrator from an outside address, with a startup entry and a task added on a workstation under an approved change"
+malicious: false
+case_type: cybercrime-matter
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 9 }
+params: { exhibit: clean }
+cast:
+  a1: { pick: user, where: { role: admin } }
+  h1: { pick: host, where: { role: workstation, platform: windows } }
+  h2: { pick: host, where: { role: server } }
+  src: { pick: external_address, where: { pool: remote } }
+events:
+  - { table: remote_sessions, at: "+13:03:12", row: { end: "+13:03:29", src_account: "{{a1.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: failure } }
+  - { table: remote_sessions, at: "+13:07:29", row: { end: "+15:21:48", src_account: "{{a1.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: success } }
+  - { table: remote_sessions, at: "+14:04:51", row: { end: "+16:10:33", src_account: "{{a1.account}}", dst_host: "{{h2.name}}", src_address: "{{src.address}}", src_class: outside, protocol: ssh, auth_result: success } }
+  - { table: host_artifacts, at: "+00:52:08", row: { host: "{{h1.name}}", kind: autorun, name: vpnclient, location_class: user-profile, account: "{{a1.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+02:10:37", row: { host: "{{h1.name}}", kind: file_drop, name: report.xlsx, location_class: user-profile, account: "{{a1.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+13:24:36", row: { host: "{{h1.name}}", kind: autorun, name: updater, location_class: startup, account: "{{a1.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+13:36:17", row: { host: "{{h1.name}}", kind: scheduled_task, name: patch-check, location_class: system, account: "{{a1.account}}", detail: script } }
+  - { table: host_artifacts, at: "+14:19:58", row: { host: "{{h1.name}}", kind: file_drop, name: export.zip, location_class: temp, account: "{{a1.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+15:48:21", row: { host: "{{h2.name}}", kind: log_clear, name: security, location_class: system, account: "{{a1.account}}", detail: manual } }
+  - { table: host_artifacts, at: "+16:02:07", row: { host: "{{h2.name}}", kind: file_drop, name: export.zip, location_class: share, account: "{{a1.account}}", detail: script } }
+  - { table: exhibits, at: "+1d 05:12:33", row: { host: "{{h1.name}}", method: dd-image, condition: original } }
+  - { table: itsm_change_request, at: "+00:00:00", row: { number: "CHG?e1", type: normal, state: closed, approval: approved, short_description: "Software update: vendor setup on one workstation", requested_by: "{{a1.account}}", assigned_to: "{{a1.account}}", cmdb_ci: "{{h1.name}}", start_date: "+12:30:00", end_date: "+17:00:00", closed_at: "+18:00:00" } }
+  - { kind: winsec.logon, at: "+13:07:32", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "{{src.address}}" } }
+  - { kind: sysmon.process_create, at: "+13:24:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{a1.account}}" } }
+task:
+  title: Remote sessions on {{h1.name}}
+  question: The host {{h1.name}} shows remote sessions from outside, a new startup entry and a script run with an encoded command line. What happened, and is it a problem?
+  starting: [{ type: host, value: "{{h1.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [host_to_logons]
+truth:
+  summary: "Benign: {{a1.account}} opened remote sessions on {{h1.name}} and {{h2.name}} from {{src.address}} inside an approved change window on {{h1.name}}; the startup entry, the task, the staged files and the cleared log are the work of that change, and the image of {{h1.name}} taken the next day matches its rows."
+  entities:
+    - { role: actor, type: account, value: "{{a1.account}}" }
+    - { role: affected, type: host, value: "{{h1.name}}" }
+    - { role: affected, type: host, value: "{{h2.name}}" }
+  findings:
+    - { claim: "Remote sessions of {{a1.account}} on {{h1.name}} and {{h2.name}} fall inside the approved change window, and the entries added on {{h1.name}} are the change's", likelihood: almost certain, confidence: high }
+    - { claim: "Both copies of the image of {{h1.name}} have the claimed hash of the host's rows", likelihood: almost certain, confidence: high }
+  claims_weight: 20
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: benign, credit: { undetermined: 250 } }
+    - { id: referral, scorer: label, field: referral, weight: 20, truth: decline, credit: { hold: 400 } }
+    - id: timeline
+      scorer: timeline
+      field: timeline
+      weight: 30
+      skew_ms: 600000
+      truth:
+        - { key: first-session, at: "+13:07:29" }
+        - { key: autorun-added, at: "+13:24:36" }
+        - { key: task-added, at: "+13:36:17" }
+        - { key: files-staged, at: "+14:19:58" }
+        - { key: log-cleared, at: "+15:48:21" }
+        - { key: image-taken, at: "+1d 05:12:33" }
+  statements:
+    - { id: s1, text: "I opened the session for the planned update and nothing else.", contradicts: null }
+    - { id: s2, text: "The startup entry and the task were part of my update.", contradicts: null }
+    - { id: s3, text: "I cleared the log by hand when the work was done, as the change says.", contradicts: null }

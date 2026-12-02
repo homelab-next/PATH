@@ -1,0 +1,78 @@
+# A synthetic storyline for the evidence layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+# The credential of a colleague who is badged in at the site all day is used from outside; the image of the workstation was taken twice, the second after the host was re-imaged.
+kind: storyline
+id: cybercrime-borrowed
+title: "A synthetic remote session with a colleague's credential from an outside address while the account holder is badged in at the site"
+malicious: true
+case_type: cybercrime-matter
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 6 }
+params: { exhibit: late }
+cast:
+  holder: { pick: user, where: { role: admin } }
+  h1: { pick: host, where: { role: workstation, platform: windows } }
+  h2: { pick: host, where: { role: server } }
+  src: { pick: external_address, where: { pool: remote } }
+events:
+  - { table: badge_events, at: "+01:12:10", row: { account: "{{holder.account}}", site: "{{holder.site}}", zone: lobby, direction: in, badge_id: "{{holder.badge}}" } }
+  - { table: badge_events, at: "+16:20:44", row: { account: "{{holder.account}}", site: "{{holder.site}}", zone: lobby, direction: out, badge_id: "{{holder.badge}}" } }
+  - { table: remote_sessions, at: "+04:03:41", row: { end: "+04:03:57", src_account: "{{holder.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: failure } }
+  - { table: remote_sessions, at: "+04:05:17", row: { end: "+06:48:30", src_account: "{{holder.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: success } }
+  - { table: remote_sessions, at: "+05:02:44", row: { end: "+07:20:09", src_account: "{{holder.account}}", dst_host: "{{h2.name}}", src_address: "{{src.address}}", src_class: outside, protocol: ssh, auth_result: success } }
+  - { table: host_artifacts, at: "+00:40:19", row: { host: "{{h1.name}}", kind: autorun, name: vpnclient, location_class: user-profile, account: "{{holder.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+02:05:53", row: { host: "{{h1.name}}", kind: file_drop, name: report.xlsx, location_class: user-profile, account: "{{holder.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+04:21:09", row: { host: "{{h1.name}}", kind: autorun, name: updater, location_class: startup, account: "{{holder.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+04:33:52", row: { host: "{{h1.name}}", kind: scheduled_task, name: patch-check, location_class: system, account: "{{holder.account}}", detail: script } }
+  - { table: host_artifacts, at: "+05:47:26", row: { host: "{{h1.name}}", kind: file_drop, name: export.zip, location_class: temp, account: "{{holder.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+06:58:03", row: { host: "{{h2.name}}", kind: log_clear, name: security, location_class: system, account: "{{holder.account}}", detail: manual } }
+  - { table: host_artifacts, at: "+07:12:44", row: { host: "{{h2.name}}", kind: file_drop, name: export.zip, location_class: share, account: "{{holder.account}}", detail: script } }
+  - { table: host_artifacts, at: "+1d 08:44:12", row: { host: "{{h1.name}}", kind: file_drop, name: update.bin, location_class: user-profile, account: "{{holder.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+1d 15:30:27", row: { host: "{{h1.name}}", kind: autorun, name: printhelper, location_class: user-profile, account: "{{holder.account}}", detail: signed } }
+  - { table: exhibits, at: "+1d 03:20:14", row: { host: "{{h1.name}}", method: dd-image, condition: superseded } }
+  - { table: exhibits, at: "+2d 02:01:55", row: { host: "{{h1.name}}", method: logical-copy, condition: re-imaged } }
+  - { kind: winsec.logon, at: "+04:05:20", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{holder.account}}", logon_type: "10", ip: "{{src.address}}" } }
+  - { kind: sysmon.process_create, at: "+04:21:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{holder.account}}" } }
+task:
+  title: Remote sessions on {{h1.name}}
+  question: The host {{h1.name}} shows remote sessions from outside, a new startup entry and a script run with an encoded command line. What happened, and is it a problem?
+  starting: [{ type: host, value: "{{h1.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [host_to_logons]
+truth:
+  summary: "Hostile: remote sessions with the credential of {{holder.account}} opened on {{h1.name}} and {{h2.name}} from {{src.address}} while the holder's badge shows them in at the site all day; the holder did not do it. The image of {{h1.name}} that matters was acquired after the host was re-imaged."
+  entities:
+    - { role: actor, type: address, value: "{{src.address}}" }
+    - { role: affected, type: host, value: "{{h1.name}}" }
+    - { role: affected, type: host, value: "{{h2.name}}" }
+    - { role: context, type: account, value: "{{holder.account}}" }
+  findings:
+    - { claim: "The sessions of {{holder.account}} came from {{src.address}} while the holder's badge shows them in at the site", likelihood: almost certain, confidence: high }
+    - { claim: "The holder of {{holder.account}} is not the actor", likelihood: very likely, confidence: moderate }
+    - { claim: "The later image of {{h1.name}} was acquired after the host was re-imaged, so it is a weak link in the file", likelihood: almost certain, confidence: high }
+  claims_weight: 20
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 15, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - { id: not-holder, scorer: forbid, field: entities, role: actor, values: ["account:{{holder.account}}"] }
+    - { id: referral, scorer: label, field: referral, weight: 15, truth: refer, credit: { hold: 400 } }
+    - id: timeline
+      scorer: timeline
+      field: timeline
+      weight: 20
+      skew_ms: 600000
+      truth:
+        - { key: first-session, at: "+04:05:17" }
+        - { key: autorun-added, at: "+04:21:09" }
+        - { key: task-added, at: "+04:33:52" }
+        - { key: files-staged, at: "+05:47:26" }
+        - { key: log-cleared, at: "+06:58:03" }
+        - { key: image-taken, at: "+1d 03:20:14" }
+    - { id: elements, scorer: set, field: items, weight: 10, beta2: 1, truth: ["element:access-without-authority", "element:persistence", "element:staging", "element:log-clearing"] }
+    - { id: actors, scorer: set, field: entities, role: actor, weight: 10, beta2: 1, truth: ["address:{{src.address}}"] }
+  statements:
+    - { id: s1, text: "I was in the office all day and my badge will show it.", contradicts: null }
+    - { id: s2, text: "I saw nobody use that workstation after lunch.", contradicts: first-session }
+    - { id: s3, text: "I did not know the machine had been imaged twice.", contradicts: null }
+quiet:
+  - { value: "{{holder.account}}", tables: [badge_events], days: [0, 0] }

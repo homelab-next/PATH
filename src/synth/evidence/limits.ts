@@ -13,6 +13,8 @@ export const COPIES_PER_EXHIBIT = 2;
 export const EXHIBITS_PER_HOST_MAX = 2;
 /** Room the exhibit table keeps for the storylines' own rows (a few exhibits with their copies, a twin, a tampered copy). */
 export const STORY_EXHIBIT_ROWS = 32;
+/** An evidence storyline writes at most this many exhibits (each with its two copies); a host holds at most EXHIBITS_PER_HOST_MAX of them. */
+export const EXHIBITS_PER_STORYLINE_MAX = 4;
 /** The hosts the background has examined: a handful of admin machines, more on a larger company, at most eight. */
 export const BACKGROUND_EXHIBIT_HOSTS = (p: SynthParams): number => Math.min(8, Math.max(3, Math.floor(p.hosts / 8)));
 /** The share of people who work from outside (their own remote sessions), and the sessions a day each makes at volume 1 (a weekday). */

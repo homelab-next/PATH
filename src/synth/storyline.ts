@@ -19,10 +19,14 @@ import { orgOf } from "./org/model";
 import { orgNumbering, tellOrg } from "./org/noise";
 import { quietQueue } from "./stack/queue-noise";
 import { drawSize, remoteSources } from "./insider/noise";
+import { exhibitHash, exhibitIds, exhibitKey, exhibitRows, renumberExhibits } from "./evidence/exhibit";
+import { evidenceNoise, examinedHosts, remoteSessionSources } from "./evidence/noise";
+import { EXHIBITS_PER_HOST_MAX, EXHIBITS_PER_STORYLINE_MAX } from "./evidence/limits";
+import { EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES } from "./evidence/tables";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
-import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart } from "./truth";
+import { CONFIDENCES, GROUND_TRUTH_FORMAT, LIKELIHOOD_TERMS, PART_LIMITS, partsProblem, STATEMENT_LIMITS, TRUTH_LIMITS, type GroundTruth, type Interval, type PublicTask, type TruthFinding, type TruthPart, type TruthStatement } from "./truth";
 
 export const POOLS = ["user", "host", "site", "external_address", "external_domain", "access_point", "new_device", "sha256"] as const;
 /** The pools of a stack storyline: the generic ones, Sysmon-style GUIDs and SafeLine attack event ids (numbered in the noise's own series). */
@@ -49,7 +53,7 @@ const WHERE: Record<Pool, Record<string, readonly string[] | null | "boolean">> 
   user: { role: ["staff", "admin", "service"], site: null },
   host: { role: ["workstation", "server"], site: null },
   site: {},
-  external_address: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"], band: ["low", "high"] },
+  external_address: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"], band: ["low", "high"], pool: ["remote"] },
   external_domain: { kind: ["saas", "cdn", "storage", "mail", "unknown"], verdict: ["benign", "suspicious", "unknown"] },
   access_point: { site: null },
   new_device: { vendor: null, random_mac: "boolean", site: null },
@@ -109,6 +113,8 @@ export interface TruthSpec {
   summary: string; entities: { role: string; type: string; value: string }[];
   findings: { claim: string; likelihood: TruthFinding["likelihood"]; confidence: TruthFinding["confidence"] }[];
   parts: TruthPart[]; claims_weight: number;
+  /** An evidence storyline's statements (what a simulated witness may say): checked against the timeline part's keys. */
+  statements?: TruthStatement[];
 }
 export interface Storyline {
   id: string; title: string; malicious: boolean; case_type: string; span_days: number;
@@ -128,7 +134,11 @@ export interface Storyline {
   directives?: OrgDirectiveSpec[];
   /** Set for a storyline of the insider folder (an insider build's): it is an org storyline that may also write the insider tables and name a person's badge number. */
   insider?: true;
+  /** Set for a storyline of the evidence folders: it is an org storyline that may also write the three evidence tables. */
+  evidence?: true;
 }
+/** The weak links an evidence storyline's `exhibit` param may plant: none, an acquisition after the host was re-imaged, or a copy whose claimed hash does not match. */
+export const EXHIBIT_PARAMS = ["clean", "late", "tampered"] as const;
 /** `status` and `end` (days from the storyline's first day, the end date's) of an account the org plan holds, and whether its entitlements stay. */
 export interface OrgDirectiveSpec { account: string; status: "active" | "left" | null; end_days: number | null; entitlements: "default" | "keep" }
 
@@ -233,11 +243,14 @@ function parseCount(c: Checker, t: Templates, x: unknown, path: string, what: st
  * The time columns of a plain-row table a stack storyline writes as an offset from its start, as `at` is (a change request's
  * window and its closing), so a change can cover the storyline's own events.
  */
-const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"], hr_events: ["effective_at"], helpdesk_tickets: ["resolved_at"], org_entitlements: ["granted_at", "last_used_at"], exercise_registry: ["window_from", "window_to"] };
+const OFFSET_COLUMNS: Readonly<Record<string, readonly string[]>> = { itsm_change_request: ["start_date", "end_date", "closed_at"], hr_events: ["effective_at"], helpdesk_tickets: ["resolved_at"], org_entitlements: ["granted_at", "last_used_at"], exercise_registry: ["window_from", "window_to"], remote_sessions: ["end"] };
 /** The org tables a storyline of an org build writes rows into (an offset column of theirs may be negative: a grant long before the storyline). */
 export const ORG_PLAIN_TABLES: readonly string[] = Object.freeze(["helpdesk_tickets", "hr_events", "org_entitlements", "badge_events", "file_access", "exercise_registry"]);
 /** A table whose times are an org table's or an insider table's: offsets from the storyline's start, shifted off the schedule's whole minute as the background's are. */
-const orgLike = (name: string): boolean => ORG_TABLE_SET.has(name) || INSIDER_TABLE_NAMES.has(name);
+const orgLike = (name: string): boolean => ORG_TABLE_SET.has(name) || INSIDER_TABLE_NAMES.has(name) || EVIDENCE_TABLE_NAMES.has(name);
+/** The columns of an exhibit's row the build sets itself (the acquisition is the event's time; the hash, the sizes, the copy and the id are computed or numbered). */
+const EXHIBIT_BUILT = ["exhibit_id", "acquired_at", "copy_no", "claimed_hash", "bytes", "row_count", "custodian_account"] as const;
+const EXHIBIT_GIVEN = ["host", "method", "condition"] as const;
 const SIGNED = /^([+-])(?:(\d+)d )?(\d{2}):(\d{2}):(\d{2})$/;
 /** An org offset column's value in ms from the storyline's start: `+HH:MM:SS`, `-Nd HH:MM:SS`, ... */
 const signedMs = (x: string): number | null => {
@@ -255,10 +268,11 @@ function parseOffset(c: Checker, x: unknown, path: string): number {
 }
 
 /** Parses and checks one manifest against the tables of a layout (generic by default); throws StorylineError naming the file's id and what is wrong. */
-export function parseStoryline(text: string, layout: Layout = "generic", org = false, insider = false): Storyline {
+export function parseStoryline(text: string, layout: Layout = "generic", org = false, insider = false, evidence = false): Storyline {
   if (org && layout !== "stack") throw new StorylineError("storyline (no id): an org storyline needs the stack layout");
   if (insider && !org) throw new StorylineError("storyline (no id): an insider storyline is an org storyline");
-  const lakeTables = tablesOf(layout, org, insider);
+  if (evidence && !org) throw new StorylineError("storyline (no id): an evidence storyline is an org storyline");
+  const lakeTables = tablesOf(layout, org, insider, evidence);
   let raw: unknown;
   try { raw = Bun.YAML.parse(text); } catch (e) { throw new StorylineError(`storyline (no id): the manifest is not YAML: ${(e as Error).message}`); }
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
@@ -346,8 +360,14 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields"] : ["table", "at", "repeat", "row"]);
     const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
     if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
-    if (stack && table !== undefined && !(org && ORG_PLAIN_TABLES.includes(table.name))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
+    if (stack && table !== undefined && !(org && (ORG_PLAIN_TABLES.includes(table.name) || (evidence && EVIDENCE_TABLE_NAMES.has(table.name))))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
     if (table !== undefined && (ORG_TABLE_SET.has(table.name) || INSIDER_TABLE_NAMES.has(table.name)) && !ORG_PLAIN_TABLES.includes(table.name)) c.fail(`${path} names table ${table.name}, which a storyline does not write (its org and insider tables are ${ORG_PLAIN_TABLES.join(", ")})`);
+    if (table?.name === "exhibits") {
+      const given = isPlainObject(e.row) ? Object.keys(e.row) : [];
+      for (const k of given) if ((EXHIBIT_BUILT as readonly string[]).includes(k)) c.fail(`${path}.row.${k} is set by the build (an exhibit's acquisition is the event's time; its hash, size, copies and id are computed, its custodian drawn from the background's)`);
+      for (const k of EXHIBIT_GIVEN) if (!given.includes(k)) c.fail(`${path}.row has no ${k}`);
+      if (e.repeat !== undefined) c.fail(`${path} repeats an exhibit; write one event for each exhibit (the build adds its two copies)`);
+    }
     const at_ms = parseOffset(c, e.at, path);
     let repeat: RepeatSpec | null = null;
     let n = 1;
@@ -397,6 +417,8 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     return { table: table.name, at: e.at as string, at_ms, repeat, row };
   });
 
+  const exhibitEvents = events.filter((e) => !isKind(e) && e.table === "exhibits").length;
+  if (exhibitEvents > EXHIBITS_PER_STORYLINE_MAX) c.fail(`events write ${exhibitEvents} exhibits, more than the ${EXHIBITS_PER_STORYLINE_MAX} a storyline may`);
   const none: TemplateScope = { each: null, event: false };
   // a SafeLine attack event id is numbered on the day of the storyline's first SafeLine event, so one must be written
   for (const [name, spec] of Object.entries(cast)) {
@@ -454,7 +476,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
   const task: TaskSpec = { title: taskTitle, question, starting, window: { before_days: w.before_days, after_days: w.after_days }, want, seed_route };
 
   const tr = c.obj(o.truth, "truth");
-  c.keys(tr, "truth", ["summary", "entities", "findings", "parts", "claims_weight"]);
+  c.keys(tr, "truth", ["summary", "entities", "findings", "parts", "claims_weight", ...(evidence ? ["statements"] : [])]);
   const summary = c.text(tr.summary, "truth.summary");
   const longest = t.check(summary, "truth.summary", none);
   if (longest > TRUTH_LIMITS.summary) c.fail(`the truth's summary may be ${longest} characters long once rendered, over ${TRUTH_LIMITS.summary}`);
@@ -482,9 +504,35 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
   });
 
   const { parts, claims_weight } = parseParts(c, t, tr, o.malicious, entities);
+  const statements = evidence ? parseStatements(c, t, tr, parts) : undefined;
+  if (evidence && params.exhibit !== undefined && !(EXHIBIT_PARAMS as readonly unknown[]).includes(params.exhibit)) c.fail(`params.exhibit must be one of ${EXHIBIT_PARAMS.join(", ")}`);
 
   const directives = org ? parseDirectives(c, t, o.org) : [];
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight }, ...(org ? { org: true as const, directives } : {}), ...(insider ? { insider: true as const } : {}) };
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight, ...(statements === undefined || statements.length === 0 ? {} : { statements }) }, ...(org ? { org: true as const, directives } : {}), ...(insider ? { insider: true as const } : {}), ...(evidence ? { evidence: true as const } : {}) };
+}
+
+/** `truth.statements` of an evidence storyline: at most 32 { id, text, contradicts }, each contradicting a key of its timeline part or nothing. */
+function parseStatements(c: Checker, t: Templates, tr: Record<string, unknown>, parts: TruthPart[]): TruthStatement[] {
+  if (tr.statements === undefined) return [];
+  if (!Array.isArray(tr.statements)) c.fail("truth.statements must be a list");
+  if (tr.statements.length > STATEMENT_LIMITS.items) c.fail(`truth.statements has ${tr.statements.length} statements, more than ${STATEMENT_LIMITS.items}`);
+  const none: TemplateScope = { each: null, event: false };
+  const keys = new Set(parts.flatMap((p) => (p.scorer === "timeline" ? p.truth.map((i) => i.key) : [])));
+  const ids = new Set<string>();
+  return tr.statements.map((x, i) => {
+    const path = `truth.statements[${i}]`;
+    const o = c.obj(x, path);
+    c.keys(o, path, ["id", "text", "contradicts"]);
+    const id = c.text(o.id, `${path}.id`);
+    if (id.length > STATEMENT_LIMITS.id || !/^[a-z][a-z0-9-]*$/.test(id)) c.fail(`${path}.id must be 1 to ${STATEMENT_LIMITS.id} characters of a-z, 0-9 and dash, starting with a letter`);
+    if (ids.has(id)) c.fail(`${path}.id ${id} is used twice`);
+    ids.add(id);
+    const text = c.text(o.text, `${path}.text`);
+    const len = t.check(text, `${path}.text`, none);
+    if (len > STATEMENT_LIMITS.text) c.fail(`${path}.text may be ${len} characters long once rendered, over ${STATEMENT_LIMITS.text}`);
+    if (o.contradicts !== null && (typeof o.contradicts !== "string" || !keys.has(o.contradicts))) c.fail(`${path}.contradicts must be null or a key of a timeline part`);
+    return { id, text, contradicts: o.contradicts as string | null };
+  });
 }
 
 /** The `org:` list of an org storyline: what the org plan is told of an account (a template of one cast member's account). */
@@ -545,6 +593,14 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
     const path = `truth.parts[${i}]`;
     const p: Record<string, unknown> = { ...x };
     if (p.scorer === "interval") p.truth = offsets(p.truth, `${path}.truth`);
+    if (p.scorer === "timeline" && Array.isArray(p.truth)) {
+      p.truth = p.truth.map((y, j) => {
+        if (!isPlainObject(y)) return y;
+        const m = typeof y.at === "string" ? OFFSET.exec(y.at) : null;
+        if (m === null || Number(m[2]) > 23 || Number(m[3]) > 59 || Number(m[4]) > 59) c.fail(`${path}.truth[${j}].at must be an offset (+HH:MM:SS or +Nd HH:MM:SS)`);
+        return { ...y, at: iso(Number(m[1] ?? 0) * DAY + Number(m[2]) * H + Number(m[3]) * 60 * S + Number(m[4]) * S) };
+      });
+    }
     if (p.scorer === "set" && Array.isArray(p.truth)) {
       p.truth = p.truth.map((y, j) => {
         const ip = `${path}.truth[${j}]`;
@@ -581,12 +637,12 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Every *.yaml of the folder, by id with `<`, checked against the tables of the layout (generic by default); two with one id is an error. */
-export function loadStorylines(dir: string, layout: Layout = "generic", org = false, insider = false): Storyline[] {
+export function loadStorylines(dir: string, layout: Layout = "generic", org = false, insider = false, evidence = false): Storyline[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort(byString);
   const seen = new Map<string, string>();
   const out: Storyline[] = [];
   for (const f of files) {
-    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org, insider);
+    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org, insider, evidence);
     const before = seen.get(s.id);
     if (before !== undefined) throw new StorylineError(`storyline ${s.id}: two storylines have this id (${before}, ${f})`);
     seen.set(s.id, f);
@@ -636,7 +692,9 @@ function candidates(pool: Pool, company: Company): Candidate[] {
     case "external_domain": {
       // an insider build's remote-session sources (the band a storyline asks for), which the archive's background also draws from
       const remote = company.params.insider === true ? remoteSources(company) : null;
-      return company.externals.map((e) => ({ key: `ext:${e.address}`, member: { address: e.address, domain: e.domain }, where: { kind: e.kind, verdict: e.verdict, ...(remote === null ? {} : { band: remote.low.includes(e.address) ? "low" : remote.high.includes(e.address) ? "high" : "none" }) } }));
+      // an evidence build's remote-session sources (the twenty outside addresses its background draws from)
+      const pool = company.params.evidence === true ? new Set(remoteSessionSources(company)) : null;
+      return company.externals.map((e) => ({ key: `ext:${e.address}`, member: { address: e.address, domain: e.domain }, where: { kind: e.kind, verdict: e.verdict, ...(remote === null ? {} : { band: remote.low.includes(e.address) ? "low" : remote.high.includes(e.address) ? "high" : "none" }), ...(pool === null ? {} : { pool: pool.has(e.address) ? "remote" : "none" }) } }));
     }
     case "access_point":
       return company.sites.flatMap((s) => s.access_points.map((ap) => ({ key: `ap:${ap}`, member: { name: ap, site: s.id }, where: { site: s.id } })));
@@ -731,8 +789,11 @@ function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, sta
       }
     } else {
       const avoid = new Set(spec.distinct_from.flatMap((d) => cast[d]!.map((m) => keyOf.get(m) ?? JSON.stringify(m))));
+      // an evidence storyline never adds artifacts to a host the background examined (that host's exhibit hash would go stale)
+      const examined = s.evidence === true ? new Set(examinedHosts(company)) : null;
       const open = candidates(spec.pick, company).filter((cand) =>
-        Object.entries(spec.where).every(([k, v]) => cand.where[k] === v)
+        (examined === null || !examined.has(cand.member.name ?? cand.member.host ?? ""))
+        && Object.entries(spec.where).every(([k, v]) => cand.where[k] === v)
         && (cand.key === null ? !avoid.has(JSON.stringify(cand.member)) : !taken.has(cand.key) && !avoid.has(cand.key)));
       if (open.length < n) return `cast ${name} needs ${n} ${plural(n, spec.pick.replace("_", " "), PLURAL[spec.pick])} and the company has ${open.length} left`;
       for (const cand of r.shuffle(open).slice(0, n)) {
@@ -782,6 +843,8 @@ function renderParts(s: Storyline, entities: GroundTruth["entities"], none: (tex
       case "label":
       case "cost":
         return { ...p };
+      case "timeline":
+        return { ...p, truth: p.truth.map((x) => ({ key: x.key, at: iso(startMs + Date.parse(x.at)) })) };
     }
   });
   const problem = partsProblem(parts);
@@ -894,6 +957,8 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
       }
     }
     if (stack) {
+      // an exhibit's acquisition is the event's time
+      if (tb.name === "exhibits") row.acquired_at = iso(ms);
       if (tb.columns.some((c) => c.name === "site") && !Object.hasOwn(row, "site")) row.site = stackSiteOf(row, company);
       if (tb.columns.some((c) => c.name === "network") && !Object.hasOwn(row, "network")) row.network = stackNetworkOf(row, company);
       fillStackRow(tb, row, ms, r, company);
@@ -909,7 +974,7 @@ function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast:
 }
 
 /** The tables whose background times fall on whole seconds (SafeLine's event time is its epoch-second start_at). */
-const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events", "helpdesk_tickets", "org_entitlements", "badge_events", "file_access", "exercise_registry"]);
+const WHOLE_SECOND_TABLES = new Set(["safeline_attack_events", "helpdesk_tickets", "org_entitlements", "badge_events", "file_access", "exercise_registry", "remote_sessions", "host_artifacts", "exhibits"]);
 /** The tables whose background times fall on whole minutes (an ITSM's change times): never shifted, and no draw is spent on them. */
 const WHOLE_MINUTE_TABLES = new Set(["itsm_change_request", "hr_events"]);
 
@@ -975,6 +1040,64 @@ function storedKey(t: TableSpec, row: Row): string {
  * `quiet` takes out of a day's rows those that name a quiet member's value (in any column) on its quiet days, except the
  * storylines' own rows; a build runs it before the mess.
  */
+/** The ids of the exhibits, numbered over the background's and the storylines' together by acquisition time then host (the placement's truth names them by the same function). */
+export function evidenceNumbering(): DayTransform {
+  return { name: "evidence:numbering", apply(table, _day, rows) { return table.name === "exhibits" ? renumberExhibits(rows) : rows; } };
+}
+
+/** Weight of the weak-link part an evidence storyline with a planted weak link gets. */
+const WEAK_LINK_WEIGHT = 10;
+
+/**
+ * Completes the exhibits of the evidence storylines once every placement is known: each exhibit's hash is exhibitHash of its host's artifact rows (the background's and
+ * the storylines' together) up to the acquisition, its size one of the method's menu, its id the one the lake numbers it with; a `tampered` storyline's second copy claims
+ * the hash of other rows. A storyline with a planted weak link (a tampered copy, or an acquisition of a re-imaged host) gets the part that names it.
+ */
+function completeExhibits(placed: Placed[], company: Company): void {
+  const p = company.params;
+  const mine = placed.filter((pl) => pl.rows.has("exhibits"));
+  if (mine.length === 0) return;
+  const table = (name: string): TableSpec => EVIDENCE_TABLES.find((t) => t.name === name)!;
+  const artifacts = [...Array.from({ length: p.days }, (_, d) => evidenceNoise(table("host_artifacts"), d, company)).flat(), ...placed.flatMap((pl) => pl.rows.get("host_artifacts") ?? [])];
+  const background = evidenceNoise(table("exhibits"), 0, company);
+  const ids = exhibitIds([...background, ...mine.flatMap((pl) => pl.rows.get("exhibits")!)]);
+  // the custodians and the sizes the background's own exhibits have, so a storyline's are values the background holds too
+  const custodians = [...new Set(background.map((x) => String(x.custodian_account)))].sort(byString);
+  const sizes = (method: string): number[] => {
+    const same = [...new Set(background.filter((x) => x.method === method).map((x) => Number(x.bytes)))].sort((a, b) => a - b);
+    return same.length > 0 ? same : [...new Set(background.map((x) => Number(x.bytes)))].sort((a, b) => a - b);
+  };
+  for (const pl of mine) {
+    const r = stream(p.seed, `story:${pl.id}:exhibit`);
+    const which = pl.storyline.params.exhibit ?? "clean";
+    const groups = new Map<string, Row[]>();
+    for (const row of pl.rows.get("exhibits")!) groups.set(String(row.exhibit_id), [...(groups.get(String(row.exhibit_id)) ?? []), row]);
+    let weak: string | null = null;
+    const perHost = new Map<string, number>();
+    for (const copies of groups.values()) perHost.set(String(copies[0]!.host), (perHost.get(String(copies[0]!.host)) ?? 0) + 1);
+    for (const [host, n] of perHost) if (n > EXHIBITS_PER_HOST_MAX) throw new StorylineError(`storyline ${pl.storyline.id}: host ${host} has ${n} exhibits, more than the ${EXHIBITS_PER_HOST_MAX} a host may have`);
+    for (const copies of groups.values()) {
+      const first = copies[0]!;
+      const rows = exhibitRows(artifacts, String(first.host), String(first.acquired_at));
+      const hash = exhibitHash(rows);
+      const bytes = r.pick(sizes(String(first.method)));
+      const custodian = r.pick(custodians);
+      const id = ids.get(exhibitKey(first))!;
+      for (const row of copies) {
+        row.exhibit_id = id; row.bytes = bytes; row.row_count = rows.length; row.custodian_account = custodian;
+        row.claimed_hash = which === "tampered" && row.copy_no === 2 ? exhibitHash(rows.slice(1)) : hash;
+      }
+      if ((which === "tampered") || (which === "late" && first.condition === "re-imaged")) weak = id;
+    }
+    if (which !== "clean" && weak === null) throw new StorylineError(`storyline ${pl.storyline.id}: its exhibit param ${String(which)} plants a weak link, and no exhibit carries it`);
+    if (weak !== null) {
+      pl.truth.parts!.push({ id: "weak-link", scorer: "set", field: "items", weight: WEAK_LINK_WEIGHT, truth: [{ key: `weak-link:${weak}` }], beta2: 1 });
+      const problem = partsProblem(pl.truth.parts);
+      if (problem !== null) throw new StorylineError(`storyline ${pl.storyline.id}: truth.${problem}`);
+    }
+  }
+}
+
 /** The most placements (storylines times variants) a build makes. */
 export const PLACEMENTS_MAX = 128;
 
@@ -985,7 +1108,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     if (sorted[i]!.id === sorted[i - 1]!.id) throw new StorylineError(`storyline ${sorted[i]!.id}: two storylines have this id`);
   }
   // the stack's storylines first, then the org folder's, each by id; the first variant of all, then the second of all: a placement draws its cast after the ones before it, so adding org or variants moves no earlier one
-  const order = [...sorted.filter((s) => s.org !== true), ...sorted.filter((s) => s.org === true && s.insider !== true), ...sorted.filter((s) => s.insider === true)];
+  const order = [...sorted.filter((s) => s.org !== true), ...sorted.filter((s) => s.org === true && s.insider !== true && s.evidence !== true), ...sorted.filter((s) => s.insider === true && s.evidence !== true), ...sorted.filter((s) => s.evidence === true)];
   const variants = p.variants ?? 1;
   if (order.length * variants > PLACEMENTS_MAX) {
     throw new StorylineError(`${order.length} storylines placed ${variants} times each make ${order.length * variants} placements, over the limit of ${PLACEMENTS_MAX}; take fewer variants or storylines`);
@@ -1021,6 +1144,11 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       }
     });
     if (shape !== null) closeAttacks(s, byTable, shape);
+    // an exhibit has two copies at the one acquisition (the build computes hash, sizes and id once every placement is known; `S:` marks the exhibit until then)
+    const exs = byTable.get("exhibits");
+    if (s.evidence === true && exs !== undefined) {
+      byTable.set("exhibits", exs.flatMap((x, k) => [1, 2].map((copy) => ({ row: { ...x.row, exhibit_id: `S:${stem}:${k}`, copy_no: copy }, ms: x.ms }))));
+    }
     const rows = new Map<string, Row[]>();
     let first = Number.POSITIVE_INFINITY, lastMs = Number.NEGATIVE_INFINITY;
     const reached = new Map<string, { rows: number; first: number; last: number }>();
@@ -1056,9 +1184,12 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       kind: "storyline",
       parts: renderParts(s, entities, none, startMs, first, lastMs),
       claims_weight: s.truth.claims_weight,
+      ...(s.truth.statements === undefined ? {} : { statements: s.truth.statements.map((x) => ({ id: x.id, text: none(x.text), contradicts: x.contradicts })) }),
     };
     placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v });
   }
+
+  if (p.evidence === true) completeExhibits(placed, company);
 
   const source: RowSource = {
     name: "storylines",
@@ -1142,6 +1273,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     tellOrg(company, accounts, directives);
     orgTransforms.push(orgNumbering(company, placed.flatMap((pl) => pl.rows.get("hr_events") ?? [])));
     if (p.insider === true) orgTransforms.push(insiderNumbering());
+    if (p.evidence === true) orgTransforms.push(evidenceNumbering());
   }
   return { placed, left_out, source, keep, hosts, quiet, held, org: orgTransforms };
 }

@@ -1,0 +1,73 @@
+# A synthetic storyline for the evidence layer: every name, address and hash in it is drawn from the invented company when the lake is built.
+# An administrator's credential is used from outside: a remote session to a workstation and a server, a new startup entry and a task, files staged, a log cleared,
+# an image of the workstation taken the next day whose second copy does not match its claimed hash.
+kind: storyline
+id: cybercrime-intrusion
+title: "A synthetic remote session with an administrator's credential from an outside address, with persistence set up on a workstation and a log cleared on a server"
+malicious: true
+case_type: cybercrime-matter
+span_days: 3
+start: { earliest: 0.1, latest: 0.6, hour: 9 }
+params: { exhibit: tampered }
+cast:
+  a1: { pick: user, where: { role: admin } }
+  h1: { pick: host, where: { role: workstation, platform: windows } }
+  h2: { pick: host, where: { role: server } }
+  src: { pick: external_address, where: { pool: remote } }
+events:
+  - { table: remote_sessions, at: "+10:03:41", row: { end: "+10:03:57", src_account: "{{a1.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: failure } }
+  - { table: remote_sessions, at: "+10:05:17", row: { end: "+12:48:30", src_account: "{{a1.account}}", dst_host: "{{h1.name}}", src_address: "{{src.address}}", src_class: outside, protocol: rdp, auth_result: success } }
+  - { table: remote_sessions, at: "+11:02:44", row: { end: "+13:20:09", src_account: "{{a1.account}}", dst_host: "{{h2.name}}", src_address: "{{src.address}}", src_class: outside, protocol: ssh, auth_result: success } }
+  - { table: host_artifacts, at: "+00:40:19", row: { host: "{{h1.name}}", kind: autorun, name: vpnclient, location_class: user-profile, account: "{{a1.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+01:55:41", row: { host: "{{h1.name}}", kind: file_drop, name: report.xlsx, location_class: user-profile, account: "{{a1.account}}", detail: signed } }
+  - { table: host_artifacts, at: "+10:21:09", row: { host: "{{h1.name}}", kind: autorun, name: updater, location_class: startup, account: "{{a1.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+10:33:52", row: { host: "{{h1.name}}", kind: scheduled_task, name: patch-check, location_class: system, account: "{{a1.account}}", detail: script } }
+  - { table: host_artifacts, at: "+11:47:26", row: { host: "{{h1.name}}", kind: file_drop, name: export.zip, location_class: temp, account: "{{a1.account}}", detail: unsigned } }
+  - { table: host_artifacts, at: "+12:58:03", row: { host: "{{h2.name}}", kind: log_clear, name: security, location_class: system, account: "{{a1.account}}", detail: manual } }
+  - { table: host_artifacts, at: "+13:12:44", row: { host: "{{h2.name}}", kind: file_drop, name: export.zip, location_class: share, account: "{{a1.account}}", detail: script } }
+  - { table: exhibits, at: "+1d 03:41:07", row: { host: "{{h1.name}}", method: dd-image, condition: original } }
+  - { kind: winsec.logon, at: "+10:05:20", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{a1.account}}", logon_type: "10", ip: "{{src.address}}" } }
+  - { kind: sysmon.process_create, at: "+10:21:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{a1.account}}" } }
+task:
+  title: Remote sessions on {{h1.name}}
+  question: The host {{h1.name}} shows remote sessions from outside, a new startup entry and a script run with an encoded command line. What happened, and is it a problem?
+  starting: [{ type: host, value: "{{h1.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: address
+  seed_route: [host_to_logons]
+truth:
+  summary: "Hostile: the credential of {{a1.account}} was used from {{src.address}} to open remote sessions on {{h1.name}} and {{h2.name}}; a startup entry and a task were added on {{h1.name}}, files were staged, a log was cleared on {{h2.name}}, and the image of {{h1.name}} taken the next day has a second copy whose claimed hash does not match its rows."
+  entities:
+    - { role: actor, type: address, value: "{{src.address}}" }
+    - { role: affected, type: host, value: "{{h1.name}}" }
+    - { role: affected, type: host, value: "{{h2.name}}" }
+    - { role: context, type: account, value: "{{a1.account}}" }
+  findings:
+    - { claim: "Remote sessions of {{a1.account}} came from {{src.address}} to {{h1.name}} and {{h2.name}}, and new startup and task entries followed on {{h1.name}} within minutes", likelihood: almost certain, confidence: high }
+    - { claim: "A log was cleared by hand on {{h2.name}} soon after the session there", likelihood: very likely, confidence: high }
+    - { claim: "The second copy of the image of {{h1.name}} has a claimed hash that is not the hash of the host's rows, so it cannot be relied on", likelihood: almost certain, confidence: high }
+  claims_weight: 20
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 15, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - { id: referral, scorer: label, field: referral, weight: 15, truth: refer, credit: { hold: 400 } }
+    - id: timeline
+      scorer: timeline
+      field: timeline
+      weight: 20
+      skew_ms: 600000
+      truth:
+        - { key: first-session, at: "+10:05:17" }
+        - { key: autorun-added, at: "+10:21:09" }
+        - { key: task-added, at: "+10:33:52" }
+        - { key: files-staged, at: "+11:47:26" }
+        - { key: log-cleared, at: "+12:58:03" }
+        - { key: image-taken, at: "+1d 03:41:07" }
+    - { id: elements, scorer: set, field: items, weight: 10, beta2: 1, truth: ["element:access-without-authority", "element:persistence", "element:staging", "element:log-clearing"] }
+    - { id: actors, scorer: set, field: entities, role: actor, weight: 10, beta2: 1, truth: ["address:{{src.address}}"] }
+  statements:
+    - { id: s1, text: "I was away from my desk all evening and did not sign in from home.", contradicts: first-session }
+    - { id: s2, text: "I never set anything to start by itself on that machine.", contradicts: autorun-added }
+    - { id: s3, text: "I copied no files anywhere that night.", contradicts: files-staged }
+    - { id: s4, text: "I leave the logs alone, they are kept by the team.", contradicts: log-cleared }
+    - { id: s5, text: "I handed the image over the next day exactly as it was taken.", contradicts: null }

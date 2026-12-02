@@ -366,7 +366,7 @@ test("each mistake in truth.parts is refused with its sentence when the storylin
   refused(withParts((o) => { o.truth.parts[2].truth[0] = { key: "address:{{villain.address}}" }; }), "truth.parts[2].truth[0].key uses {{villain.address}}, and villain is not a param, a cast member, each or event");
   refused(withParts((o) => { o.truth.parts[0].scorer = "interval"; }), "truth.parts[0]: the interval scorer does not read verdict (it reads window)");
   refused(withParts((o) => { o.truth.parts[1].id = "verdict"; }), "truth.parts[1]'s id verdict is used twice");
-  refused(withParts((o) => { o.truth.parts[0].field = "disposition"; }), "truth.parts[0]: the label scorer does not read disposition (it reads verdict, route, category, inquiry, deconfliction, notify)");
+  refused(withParts((o) => { o.truth.parts[0].field = "disposition"; }), "truth.parts[0]: the label scorer does not read disposition (it reads verdict, route, category, inquiry, deconfliction, notify, referral)");
   refused(withParts((o) => { o.truth.parts[3].truth.from = "soon"; }), "truth.parts[3].truth.from must be an offset (+HH:MM:SS or +Nd HH:MM:SS)");
   refused(withParts((o) => { o.truth.parts[3].truth = { from: "+01:00:00", to: "+00:10:00" }; }), "truth.parts[3].truth must be { from, to }, ISO times with to not before from");
   refused(withParts((o) => { o.truth.parts = Array.from({ length: 9 }, (_, i) => ({ ...o.truth.parts[0], id: `v${i}` })); }), "there are 9 parts, more than 8");
