@@ -136,6 +136,10 @@ const anyTime = (r: Rng, base: number): number => base + r.int(0, DAY - 1);
 /** The deployment agent's encoded command: a fixed synthetic text, base64. */
 const DEPLOY_COMMAND = btoa("inventory --from https://deploy.corp.example/agents/inventory --report");
 const DEPLOY_AGENT = "C:\\Programs\\ExampleDeploy\\deployagent.exe";
+/** The deployment tooling of an evidence build: the run the evidence storylines plant, as the background shows it too (same image, parent, command shape and payload). */
+const SCRIPT_RUN = "C:\\Programs\\ExampleDeploy\\scriptrun.exe";
+const SCRIPT_RUN_PARENT = "C:\\Programs\\ExampleDeploy\\deploy-agent.exe";
+const SCRIPT_RUN_COMMAND = `scriptrun.exe -nop -e ${btoa("deploy.corp.example/agents/patch-check")} --from https://deploy.corp.example/agents/patch-check`;
 /** A user's own reporting tool and its encoded command: a fixed synthetic text, base64. */
 const REPORT_TOOL = "C:\\Programs\\ExampleTools\\reportgen.exe";
 const REPORT_COMMAND = btoa("report --format csv --out C:\\Temp\\report.csv");
@@ -201,6 +205,18 @@ function lineRows(c: Company, l: QueueLine, day: number, events: number): Row[] 
       case "q.encoded": {
         // the deployment agent runs its inventory with an encoded command line, again as it retries
         const h = r.pick(hosts);
+        if (c.params.evidence === true) {
+          // an evidence build: the deployment tooling the evidence storylines show (scriptrun, launched by deploy-agent, an encoded command that fetches a report) runs
+          // as ordinary background, by an administrator or a service account at any hour (own stream, so nothing else moves)
+          const e = stream(c.params.seed, `stack:evidence:deploy-runs:${day}`);
+          const who = [...admins, ...c.users.filter((u) => u.role === "service")];
+          const user = e.pick(who.length > 0 ? who : people).account;
+          const first = e.chance(0.6) ? workHours(e, base) : base + e.int(0, DAY - BURST_SPAN - 1);
+          for (const at of burst(first, n)) {
+            emit("sysmon.process_create", at, h.name, { image: SCRIPT_RUN, command_line: SCRIPT_RUN_COMMAND, parent_image: SCRIPT_RUN_PARENT, user });
+          }
+          break;
+        }
         for (const at of burst(workHours(r, base), n)) {
           emit("sysmon.process_create", at, h.name, {
             image: DEPLOY_AGENT, command_line: `"${DEPLOY_AGENT}" -enc ${DEPLOY_COMMAND}`, parent_image: "C:\\System\\services.exe", user: h.owner,

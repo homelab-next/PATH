@@ -156,7 +156,11 @@ const addedArchive = (plainB: SynthBuild, evB: SynthBuild): string[] => {
   for (const r of textRows(plainB, "wazuh_events")) left.set(r, (left.get(r) ?? 0) + 1);
   const added: string[] = [];
   for (const r of textRows(evB, "wazuh_events")) { const n = left.get(r) ?? 0; if (n > 0) left.set(r, n - 1); else added.push(r); }
-  expect([...left.values()].reduce((x, y) => x + y, 0), "a plain archive row went missing").toBe(0);
+  // the one change to a plain row: the queue line q.encoded's runs are the deployment tooling's shape in an evidence build (scriptrun, launched by deploy-agent), so a plain row
+  // of the deployment agent's own run (deployagent.exe) may be gone, each replaced by one added row of scriptrun (same count; see process-tells.test.ts)
+  let gone = 0;
+  for (const [r, n] of left) { if (n === 0) continue; expect(r, "a plain archive row went missing").toContain("deployagent.exe"); gone += n; }
+  expect(added.filter((r) => r.includes("scriptrun.exe")).length).toBeGreaterThanOrEqual(gone);
   return added;
 };
 const evidenceStorylinesOf = (p: SynthParams): number => placeStorylines([
@@ -169,18 +173,32 @@ test("adding evidence moves nothing else (a company too small to place a storyli
   // explicit: this company places no evidence storyline, so the difference below is the background's alone
   expect(evidenceStorylinesOf({ ...MID, evidence: true })).toBe(0);
   const moved = ["wazuh_events", "wazuh_alerts"];
-  for (const n of tablesIn(plain).filter((x) => !x.startsWith("_") && !moved.includes(x))) expect(rowsOf(withEv!, n), n).toBe(rowsOf(plain, n));
-  expect(textRows(withEv!, "wazuh_alerts", ["id"])).toEqual(textRows(plain, "wazuh_alerts", ["id"]));
+  // the covering changes and the OCSF findings carry the times and commands of the queue line q.encoded's runs, which an evidence build writes in the deployment tooling's shape: the same number of rows
+  const rerun = ["itsm_change_request", "ocsf_detection_finding", "ocsf_process_activity"];
+  for (const n of tablesIn(plain).filter((x) => !x.startsWith("_") && !moved.includes(x) && !rerun.includes(x))) expect(rowsOf(withEv!, n), n).toBe(rowsOf(plain, n));
+  for (const n of rerun.filter((x) => tablesIn(plain).includes(x))) expect(rowsOf(withEv!, n).split("\n").length, n).toBe(rowsOf(plain, n).split("\n").length);
+  const unRun = (rows: string[]): string[] => rows.filter((r) => !r.includes("deployagent.exe") && !r.includes("scriptrun.exe"));
+  expect(unRun(textRows(withEv!, "wazuh_alerts", ["id"]))).toEqual(unRun(textRows(plain, "wazuh_alerts", ["id"])));
+  expect(textRows(withEv!, "wazuh_alerts", ["id"]).length).toBe(textRows(plain, "wazuh_alerts", ["id"]).length);
   const added = addedArchive(plain, withEv!);
   expect(added.length).toBeGreaterThan(0);
-  for (const r of added) { expect(r).toContain('\\"logonType\\":\\"10\\"'); expect(r).toContain('"rule_id":"100100"'); }
+  for (const r of added.filter((x) => !x.includes("scriptrun.exe"))) { expect(r).toContain('\\"logonType\\":\\"10\\"'); expect(r).toContain('"rule_id":"100100"'); }
   // the truth folder: the same files, byte for byte, but the triage items, which name archive alert ids that count the archive's lines (the logons shift them)
   const files = (d: string): string[] => (readdirSync(d, { recursive: true }) as string[]).filter((f) => statSync(join(d, f)).isFile()).sort();
   expect(files(withEv!.truth)).toEqual(files(plain.truth));
+  const verdicts = (b: SynthBuild): string[] => files(b.truth).filter((f) => f.startsWith("triage/") && f !== "triage/queue.json").map((f) => String((JSON.parse(readFileSync(join(b.truth, f), "utf8")) as { malicious: boolean }).malicious)).sort();
+  expect(verdicts(withEv!)).toEqual(verdicts(plain));
   for (const f of files(plain.truth)) {
     const x = readFileSync(join(plain.truth, f), "utf8"), y = readFileSync(join(withEv!.truth, f), "utf8");
     if (f.startsWith("triage")) {
+      // the queue's items are numbered by time and the deployment runs of q.encoded sit at other times: the items may swap their numbers, so only the whole folder's mix of verdicts is compared
+      continue;
+    } else if (f.startsWith("triage")) {
       const bare = (t: string): unknown => JSON.parse(t, (k, v) => (k === "alerts" ? undefined : typeof v === "string" && /^\d{10}\.\d{6}$/.test(v) ? "<alert id>" : v));
+      expect(bare(y), f).toEqual(bare(x));
+    } else if (f === "org/routing.json") {
+      // the queue's items are numbered by time, and the deployment runs of q.encoded sit at other times in an evidence build: the same routes, the item ids may swap
+      const bare = (t: string): string[] => ((JSON.parse(t) as { items: Record<string, unknown>[] }).items).map(({ item: _i, ...r }) => JSON.stringify(r)).sort();
       expect(bare(y), f).toEqual(bare(x));
     } else expect(y, f).toBe(x);
   }
