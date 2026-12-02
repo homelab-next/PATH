@@ -23,13 +23,17 @@ export interface DecoyRows { rows: Map<string, Row[]>; disposition: "fp" | "beni
 
 /** How each older stack storyline's decoys recur: its whole run (a routine that recurs) or each event singly; `times` occurrences of each. `swap` names cast members of an outside address that a decoy takes from the company's other outside addresses of the same kind (another scanner). */
 const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; times: number; swap?: string[] }>> = {
+  "backup-job": { mode: "replay", times: 3 },
   "it-admin": { mode: "replay", times: 3 },
+  "smart-tv": { mode: "replay", times: 5 },
   "travel-ssh": { mode: "replay", times: 3 },
   "crypto-miner": { mode: "solo", times: 3 },
   "firewall-beacon": { mode: "solo", times: 3 },
+  "insider-exfil": { mode: "solo", times: 3 },
   "password-spray": { mode: "solo", times: 3 },
   "phish-chain": { mode: "solo", times: 3 },
   "ssh-key": { mode: "solo", times: 3 },
+  "waf-burst": { mode: "replay", times: 3, swap: ["scanner"] },
 };
 export const HARDENED_STORYLINES: readonly string[] = Object.freeze(Object.keys(DECOYS));
 
@@ -155,6 +159,11 @@ const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64
 const ADMIN_TOOLS = ["patch-check", "inventory-sync", "config-audit", "asset-probe"];
 /** The pools by storyline: a literal of the manifest (a substring of any text, outside a template; a number where it is one) and what it may be in a build. The first is the manifest's own. */
 const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
+  "backup-job": [
+    { from: "/opt/example/bin/backupd", to: ["/opt/example/bin/backupd", "/opt/example/bin/vaultd", "/opt/example/bin/snapsyncd", "/opt/example/bin/arcpush"] },
+    { from: "--nightly", to: ["--nightly", "--scheduled", "--cycle"] },
+    { from: "/var/lib/example/backup", to: ["/var/lib/example/backup", "/var/lib/example/snapshots", "/srv/example/archive"] },
+  ],
   "crypto-miner": [
     { from: "/tmp/.cache/kworkerx", to: ["/tmp/.cache/kworkerx", "/tmp/.cache/kswapd1x", "/tmp/.cache/ksoftirqx", "/tmp/.cache/kdevtmpfsx"] },
     { from: 3333, to: [3333, 4444, 5555, 7777] },
@@ -181,12 +190,23 @@ const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
     { from: "invoice-0425", to: ["invoice-0425", "remit-1180", "po-7731"] },
     { from: "/invoice/view", to: ["/invoice/view", "/billing/view", "/docs/open"] },
   ],
+  "smart-tv": [
+    { from: "demodisplays", to: ["demodisplays", "samplescreens", "placeholderview", "exampleglass"] },
+    { from: "tv-lounge", to: ["tv-lounge", "tv-atrium", "tv-canteen", "display-lobby"] },
+  ],
   "ssh-key": [
     { from: "/opt/example/repos/app", to: ["/opt/example/repos/app", "/opt/example/repos/portal", "/opt/example/repos/api"] },
     { from: "/tmp/.r/app.tgz", to: ["/tmp/.r/app.tgz", "/tmp/.x/bundle.tgz", "/tmp/.s/src.tgz"] },
   ],
   "travel-ssh": [
     { from: "/opt/example/bin/service-status --all", to: ["/opt/example/bin/service-status --all", "/opt/example/bin/svc-report --all", "/opt/example/bin/health-dump --all"] },
+  ],
+  "insider-exfil": [
+    { from: "fs-finance-read", to: ["fs-finance-read", "fs-hr-read", "fs-legal-read", "fs-ops-read"] },
+  ],
+  "waf-burst": [
+    { from: "SampleScanner/3.0", to: ["SampleScanner/3.0", "ProbeKit/2.1", "ScanBot/5.4"] },
+    { from: "/admin/console", to: ["/admin/console", "/manager/html", "/cgi-bin/status"] },
   ],
 };
 

@@ -33,23 +33,25 @@ An INTENDED_SIGNAL (`tests/helpers/stack-intended.ts`, one line of reason each) 
 
     HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-sweep.test.ts
 
-It builds with `hardened: true`, prints the red list, and fails one test per storyline listing its tells. Phase 2 turns it green and drops the gate.
+It builds with `hardened: true`, prints the red list, and fails one test per storyline listing its tells. Phase 2c turns it green and drops the gate; the value and rule classes are asserted without the gate from phase 2a.
 
-## Status per storyline (phase 1, the red list: tells by class on the hardened build)
+## Status per storyline (phase 2a, the red list: tells by class on the hardened build; phase 1 had 739, value 353 with rule)
 
 | storyline | tells |
 |---|---|
-| backup-job | cadence 7, count 9, fanout 16, id 1, lag 3, queue 1, size 2, time 3, value 21 |
-| crypto-miner | cadence 6, count 6, fanout 11, join 1, lag 2, queue 4, rule 4, size 1, time 2, value 51 |
-| firewall-beacon | cadence 1, count 2, fanout 1, queue 2, rule 1, time 1, value 19 |
-| insider-exfil | cadence 13, count 5, fanout 7, lag 8, queue 3, size 3, time 1, value 13 |
-| it-admin | count 5, fanout 11, queue 1, rule 4, time 8, value 52 |
-| password-spray | count 15, fanout 31, id 2, join 2, lag 8, queue 4, rule 2, time 2, value 47 |
-| phish-chain | cadence 5, count 4, fanout 7, join 1, lag 2, queue 2, rule 4, size 1, time 6, value 62 |
-| smart-tv | cadence 12, count 2, fanout 7, lag 2, size 1, value 15 |
-| ssh-key | count 11, fanout 15, lag 1, queue 4, rule 1, size 5, value 23 |
-| travel-ssh | count 11, fanout 30, queue 1, time 8, value 14 |
-| waf-burst | count 5, fanout 26, id 2, lag 2, time 1, value 21 |
+| backup-job | count 9, fanout 16, id 1, queue 1 |
+| crypto-miner | count 10, fanout 11, join 1, lag 2, queue 3, time 4 |
+| firewall-beacon | count 2, fanout 1, queue 2, time 1 |
+| insider-exfil | cadence 4, count 7, fanout 7, id 1, lag 6, queue 3 |
+| it-admin | count 7, fanout 11, queue 1, time 1 |
+| password-spray | count 14, fanout 31, id 2, join 2, lag 6, queue 4, time 1 |
+| phish-chain | count 5, fanout 7, join 1, lag 2, queue 2, time 5 |
+| smart-tv | count 2, fanout 7 |
+| ssh-key | count 10, fanout 15, queue 4 |
+| travel-ssh | count 9, fanout 30, queue 1, time 2 |
+| waf-burst | count 5, fanout 26, id 2, time 1 |
+
+307 tells: fanout 162, count 80, queue 21, lag 16, time 15, id 6, cadence 4, join 4; value and rule 0 (phase 2b: count, fanout, cadence, lag, time, size; phase 2c: queue, rule, id, join). The decoys sit on the storylines' own cast, which is why count and fanout stay (a cast host or user has background rows of the storyline's kind only where a decoy put them, and the storyline's actor is the one with the most): 2b spreads decoys over other hosts and users of the same pool.
 
 Counts are the numbers on the 14-day sweep company; the detail of each tell (the key and the background count) is in the gated suite's failure messages.
 
@@ -69,4 +71,4 @@ Code: `src/synth/stack/hardened.ts` (called from `placeStorylines` only when `ha
 
 **Detector.** The sweep (`tests/helpers/stack-tells.ts`) now reads a Suricata-style timestamp (`...+0000`) as a time, and a number whose background values are nearly all distinct (at least eight rows) as a measure (the size class), however few rows the background has; both were reading unique values of a sparse column as enumerated values.
 
-Phase 2a done so far: it-admin, phish-chain, crypto-miner, firewall-beacon, password-spray, ssh-key, travel-ssh. The value and rule classes are asserted in `hardening-sweep.test.ts` for every storyline in `HARDENED_STORYLINES`; the other classes (cadence, count, fanout, lag, time, queue, id, join, size) are phases 2b and 2c.
+Phase 2a covers all eleven storylines (the value and rule classes are zero on the sweep company). The value and rule classes are asserted in `hardening-sweep.test.ts` for every storyline in `HARDENED_STORYLINES`; the other classes (cadence, count, fanout, lag, time, queue, id, join, size) are phases 2b and 2c.
