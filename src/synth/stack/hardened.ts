@@ -36,6 +36,13 @@ const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; swap?: string[]
   "waf-burst": { mode: "replay", swap: ["scanner"] },
 };
 export const HARDENED_STORYLINES: readonly string[] = Object.freeze(Object.keys(DECOYS));
+/** The decoys of the effects storylines (slice 25; placed only in an `effects` build, so not in HARDENED_STORYLINES): each recurs as its older twin does, a hostile one's events singly on other days. */
+const EFFECT_DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; swap?: string[] }>> = {
+  "contain-takes": { mode: "solo" },
+  "did-not-take": { mode: "solo" },
+  "contain-collateral": { mode: "solo" },
+};
+export const EFFECTS_STORYLINES: readonly string[] = Object.freeze(Object.keys(EFFECT_DECOYS));
 
 /** Why each hardened line's alerts fire (the cause a background queue item of a decoy states): neutral, every value invented. */
 export function hardenedCause(line: string): string | null {
@@ -56,6 +63,9 @@ const CAUSES: Readonly<Record<string, string>> = {
   "phish-chain": "An office macro's report script and an authorised exercise tool tripped the Sysmon rules: routine document automation and a security exercise.",
   "ssh-key": "The deployment key signed in from the build service and a backup uploaded to storage, as approved changes allow.",
   "waf-burst": "A vulnerability scanner of the security team probed the web front and tripped the WAF's rules: an authorised scan.",
+  "contain-takes": "A research host looked up a mining pool and a package build wrote a helper under /tmp: routine security-research and build work that trips the rules.",
+  "did-not-take": "An engineer's account signed in to a colleague's workstation for a shared task and at its own console: routine sign-ins that trip the logon rules.",
+  "contain-collateral": "A server's nightly backup ran as on other nights, and a maintenance account opened sessions to it from an outside address, as approved changes allow.",
 };
 
 const clone = (m: Record<string, Member[]>): Record<string, Member[]> => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map((x) => ({ ...x }))]));
@@ -149,9 +159,12 @@ function reshape(s: Storyline, r: Rng): Shaped {
       if (d === null) {
         const rp = e0.repeat!;
         const over = rp.over !== null;
-        const f = over ? logU(r, 0.6, 1.4) : logU(r, 0.5, 2);
+        // an effects beat's series keeps its span (the harm it makes must outlast any stop by the time the storyline says): the interval is drawn, the count follows from the span
+        const beat = e0.beat !== undefined && !over;
+        const f = over ? logU(r, 0.6, 1.4) : beat ? logU(r, 0.7, 1.4) : logU(r, 0.5, 2);
         const ev = rp.every_s >= 120 ? Math.max(1, Math.round(rp.every_s * f / 60)) * 60 : Math.max(2, Math.round(rp.every_s * f));
-        d = { count: over ? 0 : Math.max(3, Math.round(rp.count! * logU(r, 0.6, 1.5))), every: ev, jitter: Math.min(240, Math.max(2, Math.round(ev * (0.04 + 0.16 * r.next())))) };
+        const n = beat ? Math.max(3, Math.round((rp.count! * rp.every_s) / ev)) : over ? 0 : Math.max(3, Math.round(rp.count! * logU(r, 0.6, 1.5)));
+        d = { count: n, every: ev, jitter: Math.min(240, Math.max(2, Math.round(ev * (0.04 + 0.16 * r.next())))) };
         draws.set(key, d);
         if (PUSH.has(s.id)) pushes.push({ end: e0.at_ms + (rp.count! - 1) * rp.every_s * S, delta: Math.max(0, (d.count - 1) * d.every - (rp.count! - 1) * rp.every_s) * S });
       }
@@ -323,7 +336,7 @@ function retag(row: Row, table: string, occ: number): Row {
  * its own day (never as its chain). `used` holds every key any storyline's cast holds.
  */
 export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs: number, cast: Record<string, Member[]>, company: Company, used: ReadonlySet<string>): DecoyRows | null {
-  const cfg = DECOYS[s.id];
+  const cfg = DECOYS[s.id] ?? EFFECT_DECOYS[s.id];
   if (cfg === undefined) return null;
   const p = company.params;
   const sd = Math.floor((startMs - dayStart(p, 0)) / DAY);
@@ -469,7 +482,7 @@ interface Entry { from: Pick; to: readonly Pick[] | ((drawn: ReadonlyMap<Pick, P
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 const ADMIN_TOOLS = ["patch-check", "inventory-sync", "config-audit", "asset-probe"];
 /** The pools by storyline: a literal of the manifest (a substring of any text, outside a template; a number where it is one) and what it may be in a build. The first is the manifest's own. */
-const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
+const VALUE_POOLS: Record<string, readonly Entry[]> = {
   "backup-job": [
     { from: "/opt/example/bin/backupd", to: ["/opt/example/bin/backupd", "/opt/example/bin/vaultd", "/opt/example/bin/snapsyncd", "/opt/example/bin/arcpush"] },
     { from: "--nightly", to: ["--nightly", "--scheduled", "--cycle"] },
@@ -520,6 +533,10 @@ const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
     { from: "/admin/console", to: ["/admin/console", "/manager/html", "/cgi-bin/status"] },
   ],
 };
+
+// the effects storylines write the literals of their older twins: the same pools (the miner's file and port, the backup daemon's paths, the status command)
+VALUE_POOLS["contain-takes"] = VALUE_POOLS["crypto-miner"]!;
+VALUE_POOLS["contain-collateral"] = [...VALUE_POOLS["backup-job"]!, ...VALUE_POOLS["travel-ssh"]!];
 
 /** What a storyline's fixed literals are in a build (the manifest's own, or a pool's), by literal, from the stream `stack:hardened:value:<sid>`. */
 export function hardenedPicks(id: string, seed: number, sid: string, avoid: ReadonlyMap<Pick, Pick> | null = null): Map<Pick, Pick> {

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeCompany } from "../../src/synth/company";
 import type { SynthParams } from "../../src/synth/params";
-import { SYNTH_STORYLINES_STACK } from "../../src/synth/paths";
+import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_EFFECTS } from "../../src/synth/paths";
 import { loadStorylines, placeStorylines } from "../../src/synth/storyline";
 import { tablesOf, type Row } from "../../src/synth/tables";
 import { INTENDED_SIGNALS } from "./stack-intended";
@@ -36,7 +36,11 @@ export function labelLake(dir: string, only?: readonly string[]): Labeled {
   try {
     const params = JSON.parse((db.query("SELECT value FROM _lake_meta WHERE key = 'params'").get() as { value: string }).value) as SynthParams;
     const company = makeCompany(params);
-    const placed = placeStorylines(loadStorylines(SYNTH_STORYLINES_STACK, "stack"), company).placed;
+    // an effects build also places the effects folder's storylines (slice 25), parsed with their beats
+    const effects = params.effects === true;
+    const stories = loadStorylines(SYNTH_STORYLINES_STACK, "stack", false, false, false, effects);
+    if (effects) stories.push(...loadStorylines(SYNTH_STORYLINES_STACK_EFFECTS, "stack", false, false, false, true));
+    const placed = placeStorylines(stories, company).placed;
     const tables = new Map<string, Lab[]>();
     let want = 0, found = 0;
     for (const t of tablesOf("stack")) {

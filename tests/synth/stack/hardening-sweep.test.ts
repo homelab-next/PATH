@@ -123,7 +123,7 @@ describe("INTENDED_SIGNALS", () => {
   test("every entry names real storylines, a feature prefix and a one-line reason", () => {
     for (const s of INTENDED_SIGNALS) {
       expect(s.storylines.length).toBeGreaterThan(0);
-      for (const id of s.storylines) expect(ELEVEN).toContain(id);
+      for (const id of s.storylines) expect([...ELEVEN, "contain-takes", "did-not-take", "contain-collateral"]).toContain(id);
       expect(s.feature).toMatch(/^(cadence:|relation:|join:|lag:|id:|count:|fanout:|size:|time:|value:|queue:)/);
       expect(s.reason.length).toBeGreaterThan(20);
       expect(s.reason).not.toContain("\n");

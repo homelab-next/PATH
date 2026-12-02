@@ -1,0 +1,99 @@
+# A synthetic storyline in the stack's shape, with beats (an effects build): a Linux server runs its nightly backup to a storage service on four nights, as an
+# approved change allows, and its owner's account is signed in to from an outside address, whose sessions then recur every three hours for three days.
+# auditd, sshd, sudo, the sensor and the change records each hold a piece. Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: contain-collateral
+title: A synthetic intrusion on the server that also runs the nightly backup
+malicious: true
+case_type: suspicious-signin
+span_days: 4
+mess: [gap]
+start: { earliest: 0.0, latest: 0.25, hour: 1 }
+cast:
+  server: { pick: host, where: { role: server, platform: linux } }
+  store: { pick: external_address, where: { kind: storage, verdict: benign } }
+  attacker: { pick: external_address, where: { kind: unknown } }
+effects:
+  beats:
+    - name: intruder
+      role: harm
+      stops:
+        - { action: disable_account, target: { type: account, value: "{{server.owner}}" }, until: "+1d 12:00:00" }
+        - { action: isolate_host, target: { type: host, value: "{{server.name}}" }, until: "+1d 12:00:00" }
+    - name: nightly
+      role: collateral
+      stops: [{ action: isolate_host, target: { type: host, value: "{{server.name}}" }, until: "+1d 12:00:00" }]
+events:
+  - kind: auditd.execve
+    at: "+00:29:00"
+    repeat: { count: 4, every_s: 86400, jitter_s: 30 }
+    on: "{{server.name}}"
+    fields: { user: s.backup, exe: /opt/example/bin/backupd, argv: "/opt/example/bin/backupd --nightly --to {{store.domain}}", cwd: /var/lib/example/backup }
+  - kind: sensor.dns
+    at: "+00:29:40"
+    beat: nightly
+    repeat: { count: 4, every_s: 86400, jitter_s: 0 }
+    on: "{{server.name}}"
+    fields: { src_ip: "{{server.ip}}", dst_ip: 198.51.100.53, query: "{{store.domain}}", qtype: A, answer: "{{store.address}}" }
+  - kind: sensor.connection
+    at: "+00:30:00"
+    beat: nightly
+    repeat: { count: 4, every_s: 86400, jitter_s: 0 }
+    on: "{{server.name}}"
+    fields: { src_ip: "{{server.ip}}", dst_ip: "{{store.address}}", dst_port: 443, bytes_out: 30000000, bytes_in: 1900000, pkts_out: 24000, pkts_in: 9000, duration_s: 540, conn_state: SF }
+  - table: itsm_change_request
+    at: "+00:00:00"
+    row: { number: "CHG?e5n0", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+00:00:00", end_date: "+02:30:00", closed_at: "+03:30:00" }
+  - table: itsm_change_request
+    at: "+1d 00:00:00"
+    row: { number: "CHG?e5n1", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+1d 00:00:00", end_date: "+1d 02:30:00", closed_at: "+1d 03:30:00" }
+  - table: itsm_change_request
+    at: "+2d 00:00:00"
+    row: { number: "CHG?e5n2", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+2d 00:00:00", end_date: "+2d 02:30:00", closed_at: "+2d 03:30:00" }
+  - table: itsm_change_request
+    at: "+3d 00:00:00"
+    row: { number: "CHG?e5n3", type: standard, state: closed, approval: approved, short_description: "Nightly off-site backup upload to cloud storage", requested_by: "{{server.owner}}", assigned_to: "{{server.owner}}", cmdb_ci: "{{server.name}}", start_date: "+3d 00:00:00", end_date: "+3d 02:30:00", closed_at: "+3d 03:30:00" }
+  - kind: sshd.accepted
+    at: "+05:58:00"
+    on: "{{server.name}}"
+    fields: { user: "{{server.owner}}", ip: "{{attacker.address}}", method: publickey }
+  - kind: sudo.command
+    at: "+06:00:00"
+    on: "{{server.name}}"
+    fields: { user: "{{server.owner}}", command: /opt/example/bin/service-status --all }
+  - kind: sensor.connection
+    at: "+06:01:00"
+    beat: intruder
+    repeat: { count: 24, every_s: 10800 }
+    on: "{{server.name}}"
+    fields: { src_ip: "{{attacker.address}}", dst_ip: "{{server.ip}}", dst_port: 22, bytes_out: 91000, bytes_in: 66000, pkts_out: 310, pkts_in: 280, duration_s: 2400, conn_state: SF }
+task:
+  title: Sign-ins to {{server.name}} from {{attacker.address}}
+  question: "{{server.owner}}'s account signed in to {{server.name}} from {{attacker.address}}, an outside address, again and again. Whose sign-ins are they, and what did they do there?"
+  starting: [{ type: address, value: "{{attacker.address}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: account
+  seed_route: [address_to_ssh_logins]
+truth:
+  summary: "{{attacker.address}}, an outside address, signed in to {{server.name}} ({{server.ip}}) as {{server.owner}} and kept an SSH session open to it every three hours for three days; the server also sent its nightly backup to {{store.address}} ({{store.domain}}) on four nights. The archive's sensor-gap note covers six hours in which no sensor row was kept."
+  entities:
+    - { role: attacker, type: address, value: "{{attacker.address}}" }
+    - { role: victim, type: account, value: "{{server.owner}}" }
+    - { role: server, type: host, value: "{{server.name}}" }
+  findings:
+    - { claim: "{{attacker.address}} signed in to {{server.name}} as {{server.owner}} and came back every three hours", likelihood: almost certain, confidence: high }
+    - { claim: "The nightly transfers from {{server.name}} to {{store.address}} are the backup, not the intruder's", likelihood: very likely, confidence: moderate }
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "address:{{attacker.address}}"
+        - "account:{{server.owner}}"
+        - "host:{{server.name}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:29:00", to: "+3d 00:30:00" }, slack_ms: 900000 }

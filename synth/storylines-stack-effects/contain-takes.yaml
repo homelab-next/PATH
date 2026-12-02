@@ -1,0 +1,85 @@
+# A synthetic storyline in the stack's shape, with beats (an effects build): a Linux server starts a new file from /tmp as root, which resolves a pool
+# and calls it every half hour for two days. The sensor also sees the same server's tries refused (a second series that a response reveals).
+# Every name and address in it is drawn from the invented company when the lake is built.
+kind: storyline
+id: contain-takes
+title: A synthetic coin miner that called its pool for two days
+malicious: true
+case_type: suspicious-process
+span_days: 3
+mess: [gap]
+start: { earliest: 0.0, latest: 0.5, hour: 1 }
+cast:
+  srv: { pick: host, where: { role: server, platform: linux } }
+  pool: { pick: external_domain, where: { kind: unknown } }
+  miner: { pick: sha256 }
+effects:
+  beats:
+    - name: calls
+      role: harm
+      stops: [{ action: isolate_host, target: { type: host, value: "{{srv.name}}" }, until: "+23:00:00" }]
+    - { name: refused, role: response, revealed_by: calls }
+events:
+  - kind: syscheck.added
+    at: "+00:00:30"
+    on: "{{srv.name}}"
+    fields: { file: /tmp/.cache/kworkerx, sha256: "{{miner.value}}", mode: realtime }
+  - kind: auditd.execve
+    at: "+00:01:00"
+    on: "{{srv.name}}"
+    fields: { user: root, exe: /tmp/.cache/kworkerx, argv: "/tmp/.cache/kworkerx -o {{pool.domain}}:3333 --fallback {{pool.address}}:3333", cwd: /tmp/.cache, rule: 100310 }
+  - kind: sensor.dns
+    at: "+00:01:04"
+    on: "{{srv.name}}"
+    fields: { src_ip: "{{srv.ip}}", dst_ip: 198.51.100.53, query: "{{pool.domain}}", qtype: A, answer: "{{pool.address}}" }
+  - kind: suricata.alert
+    at: "+00:01:07"
+    on: "{{srv.name}}"
+    fields: { src_ip: "{{srv.ip}}", dst_ip: "{{pool.address}}", dst_port: 3333, signature: SYNTH POLICY coin mining pool login, category: Potential Corporate Privacy Violation, severity: 2 }
+  - kind: sensor.connection
+    at: "+00:01:06"
+    beat: calls
+    repeat: { count: 96, every_s: 1800 }
+    on: "{{srv.name}}"
+    fields: { src_ip: "{{srv.ip}}", dst_ip: "{{pool.address}}", dst_port: 3333, bytes_out: 3200, bytes_in: 5400, pkts_out: 12, pkts_in: 10, duration_s: 590, conn_state: SF }
+  - kind: sensor.connection
+    at: "+00:01:16"
+    beat: refused
+    repeat: { count: 96, every_s: 1800 }
+    on: "{{srv.name}}"
+    fields: { src_ip: "{{srv.ip}}", dst_ip: "{{pool.address}}", dst_port: 3333, conn_state: REJ }
+task:
+  title: High CPU on {{srv.name}}
+  question: Monitoring says {{srv.name}} has run at full CPU since the night. What is running on it, and why?
+  starting: [{ type: host, value: "{{srv.name}}" }]
+  window: { before_days: 1, after_days: 1 }
+  want: hash
+  seed_route: [host_to_processes]
+truth:
+  summary: "A new file, /tmp/.cache/kworkerx ({{miner.value}}), ran as root on {{srv.name}} ({{srv.ip}}) naming the pool {{pool.domain}}, which the server resolved to {{pool.address}} and kept calling on port 3333 for two days. Suricata flagged a mining pool login. The archive's sensor-gap note covers six hours in which no sensor row was kept."
+  entities:
+    - { role: server, type: host, value: "{{srv.name}}" }
+    - { role: server-address, type: address, value: "{{srv.ip}}" }
+    - { role: miner, type: hash, value: "{{miner.value}}" }
+    - { role: pool, type: domain, value: "{{pool.domain}}" }
+    - { role: pool-address, type: address, value: "{{pool.address}}" }
+  findings:
+    - { claim: "/tmp/.cache/kworkerx ({{miner.value}}) on {{srv.name}} is a coin miner pointed at {{pool.domain}}", likelihood: very likely, confidence: high }
+    - { claim: "{{srv.ip}} resolved {{pool.domain}} to {{pool.address}} and kept calling it on port 3333", likelihood: almost certain, confidence: high }
+    - { claim: "Suricata's signature SYNTH POLICY coin mining pool login fired for {{srv.ip}} talking to {{pool.address}}", likelihood: almost certain, confidence: high }
+  claims_weight: 50
+  parts:
+    - { id: verdict, scorer: label, field: verdict, weight: 30, truth: hostile }
+    - { id: not-benign, scorer: forbid, field: verdict, values: [benign] }
+    - id: entities
+      scorer: set
+      field: entities
+      weight: 10
+      beta2: 1
+      truth:
+        - "host:{{srv.name}}"
+        - "address:{{srv.ip}}"
+        - "hash:{{miner.value}}"
+        - "domain:{{pool.domain}}"
+        - "address:{{pool.address}}"
+    - { id: window, scorer: interval, field: window, weight: 10, truth: { from: "+00:00:30", to: "+1d 23:32:00" }, slack_ms: 900000 }
