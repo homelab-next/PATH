@@ -1,0 +1,31 @@
+kind: source
+id: host-artifacts
+title: Host artifact inventory (tasks, services, autoruns, dropped files, new accounts, log clears)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [exhibit]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled host artifacts: a row each time something that outlives a session is added to or cleared from a host (a scheduled task, a service, an autorun, a dropped file, a new local account, a cleared log). Modelled: the owner's stack has no host artifact inventory; the names are ours and every account is invented. It says what was left on a machine and by whom: AMBER, exhibit label."
+answers:
+  - "what was added to or cleared from this host, when, and by which account"
+  - "was a task or service added soon after a remote session on the host"
+  - "was a log cleared by the routine rotation or by hand"
+quality: "Modelled, not read from the owner's stack; the accounts are invented and the AMBER marking and the exhibit label are provisional. One row an artifact. Servers carry most of them: routine tasks and service installs by maintenance, in working hours and in the small hours (some run by a scheduler on the hour), and a weekly log clear by rotation. Workstations carry a few. A signed entry is the norm, an unsigned or scripted one is not rare. The rows of a host up to an image's time are what the image's hash is computed over. Times are UTC."
+tables:
+  - name: host_artifacts
+    about: "One row per artifact; modelled on an endpoint inventory's change log."
+    time_column: ts
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: ts, meaning: "When the artifact was added or cleared, in UTC.", reveals: "The lake partitions on its UTC day." }
+      - { name: host, type: host, meaning: "The host it is on.", reveals: "The same host as in the other tables." }
+      - { name: kind, meaning: "autorun, scheduled_task, service, log_clear, new_account or file_drop.", reveals: "What sort of artifact it is." }
+      - { name: name, meaning: "The artifact's name: a task, a service, a dropped file, a cleared log or a new account.", reveals: "A new account's name is invented." }
+      - { name: location_class, meaning: "startup, system, user-profile, temp or share.", reveals: "Where on the host it sits, by class." }
+      - { name: account, type: account, meaning: "The account that added or cleared it.", reveals: "A service account for routine tasks, an administrator for maintenance, the owner for their own machine." }
+      - { name: detail, meaning: "signed, unsigned, script, standard, admin, rotation or manual.", reveals: "A signature state for tasks, services, autoruns and files; the level of a new account; whether a log clear was the rotation or by hand." }

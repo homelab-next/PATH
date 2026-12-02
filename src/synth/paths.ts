@@ -18,3 +18,5 @@ export const SYNTH_STORYLINES_STACK_ORG: string = join(import.meta.dir, "..", ".
 export const SYNTH_CATALOGUE_STACK_ORG_INSIDER: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-org-insider");
 /** <package>/synth/storylines-stack-org-insider: the storylines an insider build (org only) places after the org folder's, one YAML manifest each. */
 export const SYNTH_STORYLINES_STACK_ORG_INSIDER: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-insider");
+/** <package>/synth/catalogue-stack-org-evidence: the three modelled sources an evidence build (org only) copies over the org catalogue's. */
+export const SYNTH_CATALOGUE_STACK_ORG_EVIDENCE: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-org-evidence");

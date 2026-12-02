@@ -1,0 +1,32 @@
+kind: source
+id: exhibit-register
+title: Exhibit register (images of examined hosts and their copies)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [exhibit]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled register of exhibits: each image taken of a host, a row for each of its two copies, the hash the copy is claimed to have and the rows it was made from. Modelled: the owner's stack has no forensic imaging or exhibit system; names and hashes are ours and every account is invented. It says what was imaged and who holds it, so the source is AMBER with the exhibit label."
+answers:
+  - "which host was imaged, when, by whom and by what method"
+  - "does a copy's claimed hash match the hash of the host's rows up to the image's time"
+  - "was a host imaged again later, and what is the older image's standing"
+quality: "Modelled, not read from the owner's stack; the accounts are invented and the AMBER marking and the exhibit label are provisional. One row a copy: every exhibit has two copies that share the host, the time, the method, the size, the row count and, when both are clean, the claimed hash. A host that was imaged again later has an older exhibit (superseded) and a newer one (re-imaged) under different ids, whose hashes differ because the host's rows changed in between; that is not a mismatch. The claimed hash is the sha256 of the host's artifact rows up to the acquisition time, in the canonical form the host artifact source describes. Times are UTC."
+tables:
+  - name: exhibits
+    about: "One row per copy of an exhibit; modelled on an exhibit register."
+    time_column: null
+    columns:
+      - { name: exhibit_id, meaning: "The exhibit's id, EX- and four digits.", reveals: "Invented; both copies of an exhibit share it." }
+      - { name: host, type: host, meaning: "The host that was imaged.", reveals: "The same host as in the other tables." }
+      - { name: acquired_at, meaning: "When the image was acquired, in UTC.", reveals: "The host's rows up to this time are what the hash is over." }
+      - { name: method, meaning: "dd-image, logical-copy or memory-snapshot.", reveals: "How the image was taken." }
+      - { name: condition, meaning: "original, re-imaged or superseded.", reveals: "Whether this is the host's first image, a later one, or an older one that a later image replaced." }
+      - { name: copy_no, meaning: "1 or 2: which copy of the exhibit.", reveals: "Every exhibit has two copies." }
+      - { name: claimed_hash, meaning: "The hash the copy is claimed to have: 64 lower-case hex digits.", reveals: "To be checked against the host's rows, not trusted." }
+      - { name: bytes, meaning: "The size of the image in bytes.", reveals: "Both copies of an exhibit are the same size." }
+      - { name: row_count, meaning: "How many artifact rows the host had up to the acquisition.", reveals: "A later image of a host holds at least as many rows as an earlier one." }
+      - { name: custodian_account, type: account, meaning: "The account that took the image and holds the exhibit.", reveals: "An invented administrator." }

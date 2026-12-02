@@ -3,6 +3,7 @@
 // the columns a query looks a row up by, and how many background rows a day each holds.
 import type { Company } from "./company";
 import { layoutOf, type Layout, type SynthParams } from "./params";
+import { EVIDENCE_TABLES, evidenceProjectedBytes } from "./evidence/tables";
 import { INSIDER_TABLES, insiderProjectedBytes } from "./insider/tables";
 import { ORG_TABLES, orgProjectedBytes } from "./org/tables";
 import { STACK_TABLES, stackProjectedBytes } from "./stack/tables";
@@ -105,15 +106,20 @@ const BY_NAME_ORDER = (a: TableSpec, b: TableSpec): number => (a.name < b.name ?
 const STACK_ORG_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES].sort(BY_NAME_ORDER));
 const STACK_ORG_INSIDER_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES, ...INSIDER_TABLES].sort(BY_NAME_ORDER));
 
-/** The tables of a layout, in name order: TABLES for the generic layout, STACK_TABLES (src/synth/stack/tables.ts) for the stack, with `org` (stack only) the org tables too (src/synth/org/tables.ts), and with `insider` (org only) the four insider tables (src/synth/insider/tables.ts). */
-export function tablesOf(layout: Layout, org = false, insider = false): readonly TableSpec[] {
+const STACK_ORG_EVIDENCE_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES, ...EVIDENCE_TABLES].sort(BY_NAME_ORDER));
+const STACK_ORG_INSIDER_EVIDENCE_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES, ...INSIDER_TABLES, ...EVIDENCE_TABLES].sort(BY_NAME_ORDER));
+
+/** The tables of a layout, in name order: TABLES for the generic layout, STACK_TABLES (src/synth/stack/tables.ts) for the stack, with `org` (stack only) the org tables too (src/synth/org/tables.ts), with `insider` (org only) the four insider tables (src/synth/insider/tables.ts), and with `evidence` (org only) the three evidence tables (src/synth/evidence/tables.ts). */
+export function tablesOf(layout: Layout, org = false, insider = false, evidence = false): readonly TableSpec[] {
   if (layout === "generic") return TABLES;
-  return org ? (insider ? STACK_ORG_INSIDER_TABLES : STACK_ORG_TABLES) : STACK_TABLES;
+  if (!org) return STACK_TABLES;
+  if (evidence) return insider ? STACK_ORG_INSIDER_EVIDENCE_TABLES : STACK_ORG_EVIDENCE_TABLES;
+  return insider ? STACK_ORG_INSIDER_TABLES : STACK_ORG_TABLES;
 }
 
 /** What the lake file is projected to weigh on disk: an event table's rows a day for every day, an inventory's rows once, each row at its width, with the indexes' overhead. */
 export function projectedBytes(p: SynthParams): number {
-  if (layoutOf(p) === "stack") return stackProjectedBytes(p) + orgProjectedBytes(p) + insiderProjectedBytes(p);
+  if (layoutOf(p) === "stack") return stackProjectedBytes(p) + orgProjectedBytes(p) + insiderProjectedBytes(p) + evidenceProjectedBytes(p);
   let total = 0;
   for (const t of tablesOf(layoutOf(p))) total += t.per_day(p) * (t.partitioned ? p.days : 1) * rowBytes(t) * FILE_OVERHEAD;
   return Math.ceil(total);

@@ -1,0 +1,32 @@
+kind: source
+id: remote-sessions
+title: Remote session audit (who opened a session to which host, from where)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [exhibit]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled remote sessions: one row per attempt to open a remote desktop, shell or management session on a host, from an outside address, a jump host or an office workstation. Modelled: the owner's stack has no remote-session audit; the names are ours and every account is invented. It says what a person did on which machine, so the source is AMBER and carries the exhibit compartment label."
+answers:
+  - "which accounts opened sessions on this host, from where, and when"
+  - "did this account ever open a session on this host before"
+  - "was the sign-in accepted, refused or stopped at the second factor"
+quality: "Modelled, not read from the owner's stack; the accounts are invented and the AMBER marking and the exhibit label are provisional. One row an attempt. Administrators open sessions at night (maintenance windows, some started by a scheduler exactly on the hour); people who work from outside open them in working hours; a refused or second-factor-stopped attempt lasts seconds. A session may end after the day it began. Addresses of outside sources are in the documentation ranges; a jump host or workstation address is the company's own. Times are UTC."
+tables:
+  - name: remote_sessions
+    about: "One row per remote session attempt; modelled on a remote-access gateway's audit."
+    time_column: start
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: start, meaning: "When the attempt began, in UTC.", reveals: "The lake partitions on its UTC day." }
+      - { name: end, meaning: "When the session ended or the attempt was refused, in UTC.", reveals: "The length of the session; a refused attempt lasts seconds." }
+      - { name: src_account, type: account, meaning: "The account that signed in.", reveals: "The same account as in the other tables." }
+      - { name: dst_host, type: host, meaning: "The host the session was opened on.", reveals: "The same host as in the host tables." }
+      - { name: src_address, meaning: "The address the session came from.", reveals: "An outside address is in a documentation range; a jump host or an office workstation is the company's own." }
+      - { name: src_class, meaning: "outside, jump-host or office.", reveals: "Where the session came from, by class of source." }
+      - { name: protocol, meaning: "rdp, ssh, winrm or vnc.", reveals: "How the session was opened." }
+      - { name: auth_result, meaning: "success, failure or mfa-denied.", reveals: "Whether the sign-in was accepted." }

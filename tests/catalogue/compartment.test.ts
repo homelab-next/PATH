@@ -19,7 +19,7 @@ const load = (extra: string): Registry => {
 };
 
 test("the fixed list of compartments", () => {
-  expect([...COMPARTMENTS]).toEqual(["insider", "privileged-legal", "exercise"]);
+  expect([...COMPARTMENTS]).toEqual(["insider", "privileged-legal", "exercise", "exhibit"]);
   expect(MAX_COMPARTMENTS).toBe(4);
 });
 

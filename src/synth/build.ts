@@ -9,11 +9,12 @@ import { sourceHealthTruths } from "./health";
 import { buildLake } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
+import { evidenceRefusal } from "./evidence/limits";
 import { insiderRefusal } from "./insider/limits";
 import { orgRefusal } from "./org/limits";
 import { populationItems, routingItems, variantItems } from "./org/routing";
 import { readOrgTruth, type OrgTruth } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
@@ -88,13 +89,15 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
  * triage truths (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const orgRefused = orgRefusal(p);
   if (orgRefused !== null) throw new SynthRefused(orgRefused);
   const insiderRefused = insiderRefusal(p);
   if (insiderRefused !== null) throw new SynthRefused(insiderRefused);
+  const evidenceRefused = evidenceRefusal(p);
+  if (evidenceRefused !== null) throw new SynthRefused(evidenceRefused);
   const projected = projectedBytes(p);
   if (projected > MAX_LAKE_BYTES) throw new SynthRefused(`the lake is projected at ${projected} bytes, over the limit of ${MAX_LAKE_BYTES}; take fewer days, hosts, users or less volume`);
   const existed = existsSync(dir);
@@ -110,6 +113,8 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   if (p.org === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG);
   // an insider build (org only) also copies the four modelled person-level sources
   if (p.insider === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG_INSIDER)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG_INSIDER);
+  // an evidence build (org only) also copies the three modelled exhibit sources
+  if (p.evidence === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG_EVIDENCE)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE);
   const copies = [...from.keys()].sort(byString);
   let stories: Storyline[];
   try {
