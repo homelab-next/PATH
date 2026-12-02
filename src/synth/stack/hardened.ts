@@ -24,6 +24,8 @@ export interface DecoyRows { rows: Map<string, Row[]>; disposition: "fp" | "beni
 /** How each older stack storyline's decoys recur: its whole run (a routine that recurs) or each event singly; `times` occurrences of each. `swap` names cast members of an outside address that a decoy takes from the company's other outside addresses of the same kind (another scanner). */
 const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; times: number; swap?: string[] }>> = {
   "it-admin": { mode: "replay", times: 3 },
+  "crypto-miner": { mode: "solo", times: 3 },
+  "firewall-beacon": { mode: "solo", times: 3 },
   "phish-chain": { mode: "solo", times: 3 },
 };
 export const HARDENED_STORYLINES: readonly string[] = Object.freeze(Object.keys(DECOYS));
@@ -150,6 +152,16 @@ const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64
 const ADMIN_TOOLS = ["patch-check", "inventory-sync", "config-audit", "asset-probe"];
 /** The pools by storyline: a literal of the manifest (a substring of any text, outside a template; a number where it is one) and what it may be in a build. The first is the manifest's own. */
 const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
+  "crypto-miner": [
+    { from: "/tmp/.cache/kworkerx", to: ["/tmp/.cache/kworkerx", "/tmp/.cache/kswapd1x", "/tmp/.cache/ksoftirqx", "/tmp/.cache/kdevtmpfsx"] },
+    { from: 3333, to: [3333, 4444, 5555, 7777] },
+    { from: ":3333", to: (d) => `:${String(d.get(3333))}` },
+    { from: "CVE-2099-0451", to: ["CVE-2099-0451", "CVE-2099-0522", "CVE-2098-1187"] },
+  ],
+  "firewall-beacon": [
+    { from: "updsvc", to: ["updsvc", "syncsvc", "pushagent", "netupd"] },
+    { from: 4443, to: [4443, 8443, 9443, 4444] },
+  ],
   "it-admin": [
     { from: "patch-check", to: ADMIN_TOOLS },
     { from: "ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s=", to: (d) => b64(`deploy.corp.example/agents/${String(d.get("patch-check"))}`) },

@@ -69,4 +69,4 @@ Code: `src/synth/stack/hardened.ts` (called from `placeStorylines` only when `ha
 
 **Detector.** The sweep (`tests/helpers/stack-tells.ts`) now reads a Suricata-style timestamp (`...+0000`) as a time, and a number whose background values are nearly all distinct (at least eight rows) as a measure (the size class), however few rows the background has; both were reading unique values of a sparse column as enumerated values.
 
-Phase 2a done so far: it-admin, phish-chain. The value and rule classes are asserted in `hardening-sweep.test.ts` for every storyline in `HARDENED_STORYLINES`; the other classes (cadence, count, fanout, lag, time, queue, id, join, size) are phases 2b and 2c.
+Phase 2a done so far: it-admin, phish-chain, crypto-miner, firewall-beacon. The value and rule classes are asserted in `hardening-sweep.test.ts` for every storyline in `HARDENED_STORYLINES`; the other classes (cadence, count, fanout, lag, time, queue, id, join, size) are phases 2b and 2c.
