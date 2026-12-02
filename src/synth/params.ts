@@ -6,7 +6,7 @@ export const LAYOUTS = ["generic", "stack"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
 /** `layout` is absent for the generic layout, so a generic build writes the parameters it wrote before layouts existed. */
-export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number; layout?: "stack"; org?: true; variants?: 2 | 3 | 4; insider?: true; evidence?: true }
+export interface SynthParams { seed: number; start: string; days: number; users: number; hosts: number; sites: number; volume: number; scale: number; layout?: "stack"; org?: true; variants?: 2 | 3 | 4; insider?: true; evidence?: true; hardened?: true }
 
 /** The layout of a set of parameters: generic when the key is absent. */
 export const layoutOf = (p: SynthParams): Layout => p.layout ?? "generic";
@@ -34,12 +34,12 @@ function realDay(s: unknown): s is string {
  * The parameters with defaults filled, or the refusal: a seed that is not a safe integer of zero or more, a start that is not a real YYYY-MM-DD, a value outside its limits,
  * a layout that is not one of LAYOUTS, an unknown key. `layout: "generic"` is dropped (the default, so nothing written changes); `layout: "stack"` is kept.
  */
-export function checkParams(given: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean }): SynthParams | string {
+export function checkParams(given: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean }): SynthParams | string {
   // `layout`, `org`, `variants` and `insider` are accepted but not listed, so the v0.5.0 sentence for an unknown key is unchanged
   for (const k of Object.keys(given)) {
-    if (k !== "layout" && k !== "org" && k !== "variants" && k !== "insider" && k !== "evidence" && !(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
+    if (k !== "layout" && k !== "org" && k !== "variants" && k !== "insider" && k !== "evidence" && k !== "hardened" && !(KEYS as readonly string[]).includes(k)) return `${k} is not a parameter (${KEYS.join(", ")})`;
   }
-  const { layout, org, variants, insider, evidence, ...rest } = given;
+  const { layout, org, variants, insider, evidence, hardened, ...rest } = given;
   const p: SynthParams = { ...DEFAULT_PARAMS, ...rest };
   if (typeof p.seed !== "number" || !Number.isSafeInteger(p.seed) || p.seed < 0) return `seed must be a whole number of zero or more, not ${show(p.seed)}`;
   if (!realDay(p.start)) return `start must be a real day written YYYY-MM-DD, not ${JSON.stringify(p.start)}`;
@@ -64,8 +64,11 @@ export function checkParams(given: Partial<Omit<SynthParams, "layout" | "org" | 
   if (insider === true && org !== true) return "insider needs org: the person-level tables are the org's (org: true)";
   if (evidence !== undefined && typeof evidence !== "boolean") return `evidence must be true or false, not ${show(evidence)}`;
   if (evidence === true && org !== true) return "evidence needs org: the modelled sessions, artifacts and exhibits belong to the org's people (org: true)";
-  if (org === true) { const { variants: v, ...kept } = p; return { ...kept, org: true, ...(v === undefined ? {} : { variants: v }), ...(insider === true ? { insider: true as const } : {}), ...(evidence === true ? { evidence: true as const } : {}) }; }
-  return p;
+  if (hardened !== undefined && typeof hardened !== "boolean") return `hardened must be true or false, not ${show(hardened)}`;
+  if (hardened === true && layout !== "stack") return 'hardened needs the stack layout (layout: "stack"); only the stack storylines are hardened';
+  const hard = hardened === true ? { hardened: true as const } : {};
+  if (org === true) { const { variants: v, ...kept } = p; return { ...kept, org: true, ...(v === undefined ? {} : { variants: v }), ...(insider === true ? { insider: true as const } : {}), ...(evidence === true ? { evidence: true as const } : {}), ...hard }; }
+  return { ...p, ...hard };
 }
 
 /** UTC milliseconds of the start of day `n` (0-based) of the period. */

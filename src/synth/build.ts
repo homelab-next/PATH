@@ -89,7 +89,7 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
  * triage truths (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const orgRefused = orgRefusal(p);
