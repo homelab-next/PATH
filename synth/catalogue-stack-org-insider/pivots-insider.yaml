@@ -1,0 +1,164 @@
+kind: pivots
+# Synthetic, the insider layout (slice 23): lookups over the person-level tables (badge swipes, the file-activity audit, the data inventory), all free (weight 0) and bound to one account or host over the
+# window. The sources are MODELLED (the owner's stack has no badge system, file-activity audit or data inventory; every person is invented) and AMBER with the insider label. Two of them are aggregate-only:
+# the summary always answers with one row (zero counts when the account did nothing), and the day-by-day badge lookup groups swipes by day and zone and shows no badge number. No lookup reads the exercise
+# register (ruling R8). The HR lookups the inquiry also needs (account_to_person, account_to_hr_events) are the org layout's.
+pivots:
+  - id: account_to_file_activity
+    title: "File activity of the account"
+    answers: "what did this account read, copy, write to a removable device or upload in the window, on which host and share, how much, and where did it go"
+    from: account
+    to: host
+    source: file-audit
+    query: "select host, share, path_class, action, dest_class, label, count(*) as actions, sum(bytes) as bytes, sum(record_count) as records, min(ts) as first_seen, max(ts) as last_seen from file_access where ts >= {window.from} and ts < {window.to} and account = {value} group by host, share, path_class, action, dest_class, label order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { host: host }
+    times: { first: first_seen, last: last_seen, count: actions }
+    columns:
+      dest_class:
+        means: "Where the data went: internal, removable or external."
+        reveals: "A copy can go to any of the three; removable and external leave the company's control."
+      records:
+        means: "How many records of people the actions touched; 0 for paths that hold none."
+        reveals: "A size for what a store's exposure would mean."
+  - id: host_to_file_activity
+    title: "File activity on the host"
+    answers: "which accounts read, copied, wrote to a removable device or uploaded files from this host in the window, and how much"
+    from: host
+    to: account
+    source: file-audit
+    query: "select account, share, path_class, action, dest_class, label, count(*) as actions, sum(bytes) as bytes, sum(record_count) as records, min(ts) as first_seen, max(ts) as last_seen from file_access where ts >= {window.from} and ts < {window.to} and host = {value} group by account, share, path_class, action, dest_class, label order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    times: { first: first_seen, last: last_seen, count: actions }
+  - id: account_file_summary
+    title: "File activity of the account, in numbers"
+    answers: "how many file actions did this account make in the window, how many left the company's control, how many records of people did they touch and over how many shares"
+    from: account
+    to: account
+    source: file-audit
+    query: "select {value} as account, count(*) as actions, coalesce(sum(case when dest_class <> 'internal' then 1 else 0 end), 0) as outside, coalesce(sum(record_count), 0) as records, count(distinct share) as shares from file_access where ts >= {window.from} and ts < {window.to} and account = {value}"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    columns:
+      outside:
+        means: "The actions whose destination was removable or external."
+        reveals: "Zero says the account moved nothing outside in the window, as far as the audit sees."
+  - id: account_to_badge_days
+    title: "Badge swipes of the account, by day and zone"
+    answers: "was this account on site on a day in the window, between which times, and in which zones"
+    from: account
+    to: account
+    source: badge
+    query: "select account, substr(ts, 1, 10) as day, site, zone, direction, count(*) as swipes, min(ts) as first_seen, max(ts) as last_seen from badge_events where ts >= {window.from} and ts < {window.to} and account = {value} group by account, day, site, zone, direction order by day, first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    times: { first: first_seen, last: last_seen, count: swipes }
+    columns:
+      direction:
+        means: "in or out."
+        reveals: "A lobby in with no later lobby out can be a forgotten swipe; a day with no swipe is not a finding by itself (home working, leave)."
+  - id: account_touched_stores
+    title: "Stores of personal data the account touched"
+    answers: "which stores and shares did this account touch in the window, what class of data and which categories of personal data do they hold, and how many records did the account's actions touch"
+    from: account
+    to: host
+    source: person-data
+    query: "select d.store as store, f.share as share, d.data_class as data_class, d.pii_categories as pii_categories, d.record_count as inventory_records, sum(f.record_count) as records_touched, min(f.ts) as first_seen, max(f.ts) as last_seen, count(*) as actions from file_access f join data_inventory d on d.share = f.share where f.ts >= {window.from} and f.ts < {window.to} and f.account = {value} group by d.store, f.share, d.data_class, d.pii_categories, d.record_count order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { store: host }
+    times: { first: first_seen, last: last_seen, count: actions }
+    columns:
+      inventory_records:
+        means: "How many records the store holds, as its owner estimates."
+        reveals: "An estimate, not an exact count."
+      records_touched:
+        means: "How many records of people the account's actions touched in the window."
+        reveals: "The measure of what an exposure would be; counted in code, never by a model."
+  # Slice 25 (catalogue completeness), PATH's own: the lookups that reach and leave the badge and the share, so the explorer can route across every person-level table. Free (weight 0), like the above.
+  - id: account_to_badges
+    title: "Badges of the account"
+    answers: "which badge numbers did this account swipe in the window, at which site, and how often"
+    from: account
+    to: badge
+    source: badge
+    query: "select badge_id, site, count(*) as swipes, min(ts) as first_seen, max(ts) as last_seen from badge_events where ts >= {window.from} and ts < {window.to} and account = {value} group by badge_id, site order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { badge_id: badge }
+    times: { first: first_seen, last: last_seen, count: swipes }
+  - id: badge_to_accounts
+    title: "Accounts that swiped a badge"
+    answers: "which accounts used this badge number in the window, at which site, and how often"
+    from: badge
+    to: account
+    source: badge
+    query: "select account, site, count(*) as swipes, min(ts) as first_seen, max(ts) as last_seen from badge_events where ts >= {window.from} and ts < {window.to} and badge_id = {value} group by account, site order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    times: { first: first_seen, last: last_seen, count: swipes }
+    columns:
+      account:
+        means: "The account the badge belongs to."
+        reveals: "More than one account on one badge number is a borrowed badge."
+  - id: account_to_shares
+    title: "Shares the account used"
+    answers: "which shares did this account act on in the window, from which host, and how much did it move"
+    from: account
+    to: share
+    source: file-audit
+    query: "select share, host, count(*) as actions, sum(bytes) as bytes, sum(record_count) as records, min(ts) as first_seen, max(ts) as last_seen from file_access where ts >= {window.from} and ts < {window.to} and account = {value} group by share, host order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { share: share, host: host }
+    times: { first: first_seen, last: last_seen, count: actions }
+  - id: share_to_accounts
+    title: "Accounts that acted on a share"
+    answers: "which accounts read, copied, wrote to a removable device or uploaded from this share in the window, from which host, and how much"
+    from: share
+    to: account
+    source: file-audit
+    query: "select account, host, action, dest_class, count(*) as actions, sum(bytes) as bytes, sum(record_count) as records, min(ts) as first_seen, max(ts) as last_seen from file_access where ts >= {window.from} and ts < {window.to} and share = {value} group by account, host, action, dest_class order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account, host: host }
+    times: { first: first_seen, last: last_seen, count: actions }
+  - id: share_to_store
+    title: "The store that holds a share"
+    answers: "which host holds this share, what class of data and which categories of personal data it holds, and which team owns it"
+    from: share
+    to: host
+    source: data-inventory
+    query: "select store, data_class, pii_categories, record_count, owner_team from data_inventory where share = {value} order by store limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { store: host, owner_team: team }
+    columns:
+      record_count:
+        means: "How many records the store holds, as its owner estimates."
+        reveals: "An estimate, not an exact count."
+  - id: host_to_shares
+    title: "Shares a host holds"
+    answers: "which shares and applications does this host hold, of which class of data, and which team owns each"
+    from: host
+    to: share
+    source: data-inventory
+    query: "select share, data_class, pii_categories, record_count, owner_team from data_inventory where store = {value} order by share limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { share: share, owner_team: team }

@@ -25,7 +25,7 @@ tables:
       - { name: ts, meaning: "When the action happened, in UTC.", reveals: "The lake partitions on its UTC day." }
       - { name: account, type: account, meaning: "The account that did it.", reveals: "A person, or a service account such as the backup's." }
       - { name: host, type: host, meaning: "The host the action ran on.", reveals: "Usually the person's own workstation." }
-      - { name: share, meaning: "The share: a unit's common, projects or records share, or one of the company's.", reveals: "A unit's records share holds personal data (see the data inventory)." }
+      - { name: share, type: share, meaning: "The share: a unit's common, projects or records share, or one of the company's.", reveals: "A unit's records share holds personal data (see the data inventory)." }
       - { name: path_class, meaning: "documents, projects, records, reports or archive.", reveals: "A coarse kind of path, never a file name." }
       - { name: action, meaning: "read, copy, usb_write or upload.", reveals: "usb_write goes to a removable device, upload to somewhere outside the company." }
       - { name: bytes, meaning: "How many bytes the action moved.", reveals: "A power of two of a size in the range of the others." }

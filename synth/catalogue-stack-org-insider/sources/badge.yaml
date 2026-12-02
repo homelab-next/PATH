@@ -27,4 +27,4 @@ tables:
       - { name: site, meaning: "The site the swipe was at.", reveals: "Matches the site columns of the other tables." }
       - { name: zone, meaning: "The door or zone: lobby, floor, lab, server-room or loading-bay.", reveals: "The lobby swipes are the site's entry and exit; the others are zones inside it." }
       - { name: direction, meaning: "in or out.", reveals: "A lobby in with no later lobby out can be a forgotten swipe." }
-      - { name: badge_id, meaning: "The badge's number, B- and five digits.", reveals: "One badge a person; invented." }
+      - { name: badge_id, type: badge, meaning: "The badge's number, B- and five digits.", reveals: "One badge a person; invented." }

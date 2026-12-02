@@ -22,6 +22,6 @@ tables:
       - { name: host, type: host, meaning: "The host's name, or the host that serves the application.", reveals: "OT hosts are in this table only." }
       - { name: app, meaning: "The application (mail, files, payroll, crm, wiki or vpn); empty on a host row.", reveals: "An application is in the unit of its host." }
       - { name: unit, type: unit, meaning: "The owning business unit.", reveals: "Every host and application is in exactly one unit." }
-      - { name: owner_team, meaning: "The owning team.", reveals: "A team of that unit." }
+      - { name: owner_team, type: team, meaning: "The owning team.", reveals: "A team of that unit." }
       - { name: owner_account, type: account, meaning: "The person who answers for it.", reveals: "The person to ask whether an activity was expected." }
       - { name: kind, meaning: "workstation, server or ot.", reveals: "An ot host is in the unit that holds the OT segment." }

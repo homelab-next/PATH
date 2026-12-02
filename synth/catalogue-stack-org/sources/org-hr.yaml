@@ -22,7 +22,7 @@ tables:
       - { name: account, type: account, meaning: "The person's account.", reveals: "The key to every other table of the stack." }
       - { name: name, meaning: "The person's name.", reveals: "Invented." }
       - { name: manager, type: account, meaning: "The person's manager's account; empty for a unit head.", reveals: "Follow it up to the head; a chain is at most four people." }
-      - { name: team, meaning: "The person's team, team-<unit>-<n>.", reveals: "Each unit has two teams." }
+      - { name: team, type: team, meaning: "The person's team, team-<unit>-<n>.", reveals: "Each unit has two teams." }
       - { name: unit, type: unit, meaning: "The person's business unit: unit-a, unit-b or unit-c.", reveals: "Who owns the person's hosts and applications." }
       - { name: title, meaning: "The person's job title.", reveals: "A contractor's title says so." }
       - { name: site, meaning: "The person's site.", reveals: "Matches the site columns of the other tables." }

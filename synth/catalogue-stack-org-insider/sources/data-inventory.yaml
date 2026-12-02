@@ -20,8 +20,8 @@ tables:
     time_column: null
     columns:
       - { name: store, type: host, meaning: "The host that holds it.", reveals: "The same host as in the unit-assets table." }
-      - { name: share, meaning: "The share or application.", reveals: "The same share as in the file audit; an application is named as the application." }
+      - { name: share, type: share, meaning: "The share or application.", reveals: "The same share as in the file audit; an application is named as the application." }
       - { name: data_class, meaning: "public, internal, confidential or personal.", reveals: "Personal means records of people." }
       - { name: pii_categories, meaning: "Comma-separated categories of personal data: identity, contact, financial, health, employment; empty when the class is not personal.", reveals: "More categories, more weight if the store is breached." }
       - { name: record_count, meaning: "How many records the store holds, as its owner estimates.", reveals: "A size for the harm of a breach; not exact." }
-      - { name: owner_team, meaning: "The team that owns it, or team-company.", reveals: "Who to ask, and who approves access." }
+      - { name: owner_team, type: team, meaning: "The team that owns it, or team-company.", reveals: "Who to ask, and who approves access." }

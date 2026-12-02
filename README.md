@@ -149,6 +149,17 @@ It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals
 
 **Three views over the same graph.** *All* draws every type; *Layers* draws the types and sources by distance from the starts, to a chosen depth, over the pivots the filters allow; *Path* shows only what the found paths (or the plan's hops) touch. A seeded layout means nothing moves when the view changes. Field view draws columns as nodes, find a node highlights matches, and the view you chose is kept for the session (browser `sessionStorage`); the plan is not.
 
+**The full catalogue (slice 25).** The synthetic company's catalogue is three folders, one per layer: `synth/catalogue-stack/`, then the org overlay `synth/catalogue-stack-org/` and the insider overlay `synth/catalogue-stack-org-insider/` (a build merges them into `<synth>/root/`, which also carries the mess's quality notes). The page's config takes several roots, and the three folders do not clash (each file name is its own), so to explore every table the company generates, name them all:
+
+```yaml
+roots:
+  - { path: synth/catalogue-stack, trusted: true }
+  - { path: synth/catalogue-stack-org, trusted: true }
+  - { path: synth/catalogue-stack-org-insider, trusted: true }
+```
+
+then `pivot serve`. `/v1/graph` then carries the person-level types (`unit`, `team`, `ticket`, `entitlement`, `badge`, `share`) and their pivots, and the explorer routes an `address` to an entitlement or a unit and an `account` to its file activity, shares and badges. (Pointing the page at `<synth>/root` of a built company does the same over one folder, and runs lookups too.) `tests/synth/explore-full-catalogue.test.ts` pins this; `tests/synth/catalogue-coverage.test.ts` checks, for each layout, that every table and column in the lake is declared, every type has a pivot in and out, and the person-level types lie in one component with `account`, `host` and `address`.
+
 **Suggest paths** turns a few words ("an ip and an email, find the customer") into starts and goals from the catalogue's own words, offline; with a model configured it asks that model and checks its answer against the catalogue.
 
 ## A synthetic company

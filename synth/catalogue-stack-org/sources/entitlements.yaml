@@ -20,7 +20,7 @@ tables:
     time_column: null
     columns:
       - { name: account, type: account, meaning: "The account that holds the entitlement.", reveals: "Should be a person in org_people." }
-      - { name: entitlement, meaning: "The access held: mail, files:read, files:write, wiki, vpn, crm, payroll:read, repo:write, ci:deploy, ticketing, ot:console, domain-admin or backup-admin.", reveals: "What the person can do." }
+      - { name: entitlement, type: entitlement, meaning: "The access held: mail, files:read, files:write, wiki, vpn, crm, payroll:read, repo:write, ci:deploy, ticketing, ot:console, domain-admin or backup-admin.", reveals: "What the person can do." }
       - { name: granted_at, meaning: "When it was granted, in UTC.", reveals: "A grant inside the period may have a ticket." }
       - { name: granted_by, type: account, meaning: "The account that granted it.", reveals: "Usually an administrator." }
       - { name: last_used_at, meaning: "When the entitlement was last used, in UTC.", reveals: "Over 90 days before the period's end is dormant." }

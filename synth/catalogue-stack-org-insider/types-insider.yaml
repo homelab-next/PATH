@@ -1,0 +1,5 @@
+kind: types
+# The types the insider overlay adds (slice 25): a badge number and a file share, so the explorer can route from an account to its badges and shares and back. Everything they match is invented.
+types:
+  - { id: badge, title: Badge, pattern: 'B-\d{5}', normalise: 'upper-case B, a dash and five digits', stix: [], tags: [physical, personal-data] }
+  - { id: share, title: File share, pattern: '[a-z][a-z0-9-]{2,30}', recognise: false, normalise: 'lower case, as the file server and the data inventory name it', stix: [], tags: [file, asset] }

@@ -1,0 +1,46 @@
+# Synthetic, the insider layout (slice 23): one source for the lookup that joins what a person did with files to what the data inventory says of the store, so the breach assessment and the inquiry's
+# profile can name the class, the categories and the size of what was touched. A lookup may read the tables of one source only, so this source declares the file-activity audit and the data inventory
+# again, as PATH does (a test keeps the columns equal), over the same lake file. Modelled, like theirs: the owner's stack has no file-activity audit and no data inventory, every person is invented,
+# and the tables say what people did, so the source is AMBER with the insider label (provisional: the owner's open question Q3).
+kind: source
+id: person-data
+title: File activity with the data inventory
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:AMBER"
+compartment: [insider]
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "What each account did with the company's files, beside which stores and shares hold personal data, of which categories and how many records. Modelled: no file-activity audit or data inventory is the owner's; every person is invented. The insider inquiry and the breach assessment read the two together. It says what people did, so the source is AMBER with the insider label."
+answers:
+  - "which stores that hold personal data did this account touch, of which categories and how many records"
+quality: "Modelled, not read from the owner's stack; the people are invented and the AMBER marking and the insider label are provisional. The audit has one row a file action and sees the share, the kind of path and the action, not a file's name or content; the inventory is a static register whose record counts are estimates a team entered. A share the inventory does not list is not inventoried, which says nothing of what it holds."
+tables:
+  - name: file_access
+    about: "One row per file action; modelled on a file server's audit log."
+    time_column: ts
+    guarded: false
+    large_columns: []
+    columns:
+      - { name: ts, meaning: "When the action happened, in UTC.", reveals: "The lake partitions on its UTC day." }
+      - { name: account, type: account, meaning: "The account that did it.", reveals: "A person, or a service account such as the backup's." }
+      - { name: host, type: host, meaning: "The host the action ran on.", reveals: "Usually the person's own workstation." }
+      - { name: share, type: share, meaning: "The share: a unit's common, projects or records share, or one of the company's.", reveals: "A unit's records share holds personal data (see the data inventory)." }
+      - { name: path_class, meaning: "documents, projects, records, reports or archive.", reveals: "A coarse kind of path, never a file name." }
+      - { name: action, meaning: "read, copy, usb_write or upload.", reveals: "usb_write goes to a removable device, upload to somewhere outside the company." }
+      - { name: bytes, meaning: "How many bytes the action moved.", reveals: "A power of two of a size in the range of the others." }
+      - { name: label, meaning: "The data label of the file: public, internal, confidential or restricted.", reveals: "Restricted marks records of people." }
+      - { name: record_count, meaning: "How many records of people the action touched; 0 for paths that hold none.", reveals: "Counts only on records and archive paths." }
+      - { name: dest_class, meaning: "Where the data went: internal, removable or external.", reveals: "A copy can go to any of the three." }
+  - name: data_inventory
+    about: "One row per store and share; modelled on a data-protection register."
+    time_column: null
+    columns:
+      - { name: store, type: host, meaning: "The host that holds it.", reveals: "The same host as in the unit-assets table." }
+      - { name: share, type: share, meaning: "The share or application.", reveals: "The same share as in the file audit; an application is named as the application." }
+      - { name: data_class, meaning: "public, internal, confidential or personal.", reveals: "Personal means records of people." }
+      - { name: pii_categories, meaning: "Comma-separated categories of personal data: identity, contact, financial, health, employment; empty when the class is not personal.", reveals: "More categories, more weight if the store is breached." }
+      - { name: record_count, meaning: "How many records the store holds, as its owner estimates.", reveals: "A size for the harm of a breach; not exact." }
+      - { name: owner_team, type: team, meaning: "The team that owns it, or team-company.", reveals: "Who to ask, and who approves access." }

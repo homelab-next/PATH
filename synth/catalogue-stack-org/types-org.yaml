@@ -3,3 +3,6 @@ kind: types
 types:
   - { id: ticket, title: Ticket, pattern: '(?:HR|HD)\d{6}', normalise: 'upper-case prefix and six digits', stix: [], tags: [itsm, personal-data] }
   - { id: unit, title: Business unit, pattern: 'unit-[a-c]', recognise: false, normalise: 'unit- and one lower-case letter', stix: [], tags: [org] }
+  # Slice 25 (catalogue completeness): the access and the team, so the explorer can route from an account to what it holds and from a unit to who is in it. Both are small vocabularies, never recognised in a cell.
+  - { id: entitlement, title: Entitlement, pattern: '[a-z][a-z:-]{1,24}', recognise: false, normalise: 'lower case, as the access-management export writes it (a colon separates scope from action)', stix: [], tags: [identity, access] }
+  - { id: team, title: Team, pattern: 'team-(?:unit-[a-c]-[12]|company)', recognise: false, normalise: 'team- then unit-a-1 style, or company; lower case', stix: [], tags: [org] }
