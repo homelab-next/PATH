@@ -24,9 +24,12 @@ export interface DecoyRows { rows: Map<string, Row[]>; disposition: "fp" | "beni
 /** How each older stack storyline's decoys recur: its whole run (a routine that recurs) or each event singly; `times` occurrences of each. `swap` names cast members of an outside address that a decoy takes from the company's other outside addresses of the same kind (another scanner). */
 const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; times: number; swap?: string[] }>> = {
   "it-admin": { mode: "replay", times: 3 },
+  "travel-ssh": { mode: "replay", times: 3 },
   "crypto-miner": { mode: "solo", times: 3 },
   "firewall-beacon": { mode: "solo", times: 3 },
+  "password-spray": { mode: "solo", times: 3 },
   "phish-chain": { mode: "solo", times: 3 },
+  "ssh-key": { mode: "solo", times: 3 },
 };
 export const HARDENED_STORYLINES: readonly string[] = Object.freeze(Object.keys(DECOYS));
 
@@ -167,12 +170,23 @@ const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
     { from: "ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s=", to: (d) => b64(`deploy.corp.example/agents/${String(d.get("patch-check"))}`) },
     { from: "scriptrun", to: ["scriptrun", "taskrunner", "jobhost"] },
   ],
+  "password-spray": [
+    { from: "sync-helper", to: ["sync-helper", "cache-warm", "index-prep"] },
+    { from: "synthpw-1a2b", to: ["synthpw-1a2b", "synthpw-77c1", "synthpw-e09d"] },
+  ],
   "phish-chain": [
     { from: "credsnatch", to: ["credsnatch", "hashgrab", "pwdlift"] },
     { from: "stager", to: ["stager", "loader", "dropper"] },
     { from: "upd.js", to: ["upd.js", "sync.js", "chk.js"] },
     { from: "invoice-0425", to: ["invoice-0425", "remit-1180", "po-7731"] },
     { from: "/invoice/view", to: ["/invoice/view", "/billing/view", "/docs/open"] },
+  ],
+  "ssh-key": [
+    { from: "/opt/example/repos/app", to: ["/opt/example/repos/app", "/opt/example/repos/portal", "/opt/example/repos/api"] },
+    { from: "/tmp/.r/app.tgz", to: ["/tmp/.r/app.tgz", "/tmp/.x/bundle.tgz", "/tmp/.s/src.tgz"] },
+  ],
+  "travel-ssh": [
+    { from: "/opt/example/bin/service-status --all", to: ["/opt/example/bin/service-status --all", "/opt/example/bin/svc-report --all", "/opt/example/bin/health-dump --all"] },
   ],
 };
 
