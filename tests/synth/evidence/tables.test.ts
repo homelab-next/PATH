@@ -3,17 +3,19 @@
 // with the company (its hosts, accounts and documentation-range addresses), that a build holds them only with `evidence`, and that adding them moves nothing else.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSynth, type SynthBuild } from "../../../src/synth/build";
 import { makeCompany, type Company } from "../../../src/synth/company";
 import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
+import { tablesOf } from "../../../src/synth/tables";
 import type { Row } from "../../../src/synth/tables";
 import { exhibitHash, exhibitRows } from "../../../src/synth/evidence/exhibit";
 import { ARTIFACT_KINDS, EVIDENCE_TABLE_CAPS, EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES, EVIDENCE_VALUES, evidenceProjectedBytes } from "../../../src/synth/evidence/tables";
 import { evidenceNoise, remoteSessionSources } from "../../../src/synth/evidence/noise";
-import { treeHash } from "../../helpers/tree-hash";
+import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "../../../src/synth/paths";
+import { loadStorylines, placeStorylines } from "../../../src/synth/storyline";
 
 const MID: SynthParams = { ...TINY_PARAMS, days: 12, users: 60, hosts: 40, sites: 3, volume: 0.1, layout: "stack", org: true };
 const TS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
@@ -146,11 +148,68 @@ test("an evidence build holds the three tables and an org build does not; the pa
   for (const t of withEv!.tables.filter((x) => NAMES.includes(x.name))) expect(t.rows).toBeGreaterThan(0);
 });
 
-test("adding evidence moves nothing else: every other table's rows and the whole truth folder are the org build's", () => {
+/** A table's rows as text, in order; `skip` names columns left out (the alert ids count the archive's lines, so they move with the logons the sessions leave). */
+const textRows = (b: SynthBuild, table: string, skip: string[] = []): string[] => { const db = new Database(b.lake, { readonly: true }); try { return (db.query(`SELECT * FROM "${table}" ORDER BY rowid`).all() as Record<string, unknown>[]).map((r) => JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => !skip.includes(k))))); } finally { db.close(); } };
+/** The archive's rows the evidence build added: its rows less the plain build's (a multiset difference), which must all be remote desktop logons (4624, type 10). */
+const addedArchive = (plainB: SynthBuild, evB: SynthBuild): string[] => {
+  const left = new Map<string, number>();
+  for (const r of textRows(plainB, "wazuh_events")) left.set(r, (left.get(r) ?? 0) + 1);
+  const added: string[] = [];
+  for (const r of textRows(evB, "wazuh_events")) { const n = left.get(r) ?? 0; if (n > 0) left.set(r, n - 1); else added.push(r); }
+  expect([...left.values()].reduce((x, y) => x + y, 0), "a plain archive row went missing").toBe(0);
+  return added;
+};
+const evidenceStorylinesOf = (p: SynthParams): number => placeStorylines([
+  ...loadStorylines(SYNTH_STORYLINES_STACK, "stack"), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG, "stack", true),
+  ...loadStorylines(SYNTH_STORYLINES_STACK_ORG_EVIDENCE, "stack", true, false, true),
+], makeCompany(p)).placed.filter((x) => ["admin-maintenance", "cybercrime-intrusion"].includes(x.storyline.id)).length;
+
+test("adding evidence moves nothing else (a company too small to place a storyline): every other table's rows are the org build's, the archive gains only the sessions' logons, the truth folder is the same", () => {
   expect(err).toBeNull();
-  for (const n of tablesIn(plain).filter((x) => !x.startsWith("_"))) expect(rowsOf(withEv!, n), n).toBe(rowsOf(plain, n));
-  expect(treeHash(withEv!.truth)).toBe(treeHash(plain.truth));
+  // explicit: this company places no evidence storyline, so the difference below is the background's alone
+  expect(evidenceStorylinesOf({ ...MID, evidence: true })).toBe(0);
+  const moved = ["wazuh_events", "wazuh_alerts"];
+  for (const n of tablesIn(plain).filter((x) => !x.startsWith("_") && !moved.includes(x))) expect(rowsOf(withEv!, n), n).toBe(rowsOf(plain, n));
+  expect(textRows(withEv!, "wazuh_alerts", ["id"])).toEqual(textRows(plain, "wazuh_alerts", ["id"]));
+  const added = addedArchive(plain, withEv!);
+  expect(added.length).toBeGreaterThan(0);
+  for (const r of added) { expect(r).toContain('\\"logonType\\":\\"10\\"'); expect(r).toContain('"rule_id":"100100"'); }
+  // the truth folder: the same files, byte for byte, but the triage items, which name archive alert ids that count the archive's lines (the logons shift them)
+  const files = (d: string): string[] => (readdirSync(d, { recursive: true }) as string[]).filter((f) => statSync(join(d, f)).isFile()).sort();
+  expect(files(withEv!.truth)).toEqual(files(plain.truth));
+  for (const f of files(plain.truth)) {
+    const x = readFileSync(join(plain.truth, f), "utf8"), y = readFileSync(join(withEv!.truth, f), "utf8");
+    if (f.startsWith("triage")) {
+      const bare = (t: string): unknown => JSON.parse(t, (k, v) => (k === "alerts" ? undefined : typeof v === "string" && /^\d{10}\.\d{6}$/.test(v) ? "<alert id>" : v));
+      expect(bare(y), f).toEqual(bare(x));
+    } else expect(y, f).toBe(x);
+  }
 });
+
+test("adding evidence moves nothing else (a company that places the storylines): every table no evidence storyline writes is the org build's, the archive gains the sessions' logons and the storylines' events only", () => {
+  const P: SynthParams = { ...TINY_PARAMS, days: 30, users: 200, hosts: 150, sites: 3, volume: 0.1, layout: "stack", org: true, insider: true };
+  expect(evidenceStorylinesOf({ ...P, evidence: true })).toBe(2);
+  const dir = mkdtempSync(join(tmpdir(), "pivot-evidence-tables-placed-"));
+  try {
+    const a = buildSynth(join(dir, "a"), P), b = buildSynth(join(dir, "b"), { ...P, evidence: true });
+    // the other storylines are placed again beside the evidence ones (their casts are drawn from what is left), so (the org's directives move its people and units too) only a stack table no storyline of either build writes is
+    // the same; the archive and what derives from it are compared apart
+    const stories = (ev: boolean): ReturnType<typeof loadStorylines> => [
+      ...loadStorylines(SYNTH_STORYLINES_STACK, "stack"), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG, "stack", true), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG_INSIDER, "stack", true, true),
+      ...(ev ? [...loadStorylines(SYNTH_STORYLINES_STACK_ORG_EVIDENCE, "stack", true, false, true), ...loadStorylines(SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, "stack", true, true, true)] : []),
+    ];
+    const written = new Set<string>(["wazuh_events", "wazuh_alerts", "ocsf_authentication", "ocsf_detection_finding", "ocsf_network_activity", "ocsf_vulnerability_finding", ...NAMES]);
+    for (const ev of [false, true]) for (const pl of placeStorylines(stories(ev), makeCompany({ ...P, ...(ev ? { evidence: true as const } : {}) })).placed) for (const t of pl.rows.keys()) written.add(t);
+    const same: string[] = [];
+    const stackTables = new Set(tablesOf("stack").map((t) => t.name));
+    for (const n of tablesIn(a)) if (stackTables.has(n) && !written.has(n)) { same.push(n); expect(rowsOf(b, n), n).toBe(rowsOf(a, n)); }
+    expect(same.length).toBeGreaterThanOrEqual(4);
+    // the archive: nothing of the org+insider build is lost, and what is added are logons (the sessions') and the storylines' own events
+    const added = addedArchive(a, b);
+    expect(added.length).toBeGreaterThan(30);
+    expect(added.filter((r) => r.includes('\\"logonType\\":\\"10\\"')).length).toBeGreaterThan(30);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);
 
 test("an evidence build is reproducible: the same parameters in a new folder give the same digest", () => {
   expect(err).toBeNull();

@@ -258,6 +258,9 @@ function makePlan(c: Company): Plan {
 }
 
 /** The background rows of an evidence table for one day. A table that is not partitioned has its rows on day 0. */
+/** The background's remote sessions of one day (the sessions an evidence build's archive also holds the logons of). */
+export function backgroundSessions(c: Company, day: number): Row[] { return (planOf(c).sessions.get(day) ?? []).map((x) => ({ ...x })); }
+
 export function evidenceNoise(table: TableSpec, day: number, c: Company): Row[] {
   const plan = planOf(c);
   switch (table.name) {

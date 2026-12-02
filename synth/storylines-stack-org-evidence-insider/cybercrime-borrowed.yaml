@@ -30,8 +30,8 @@ events:
   - { table: host_artifacts, at: "+1d 15:30:27", row: { host: "{{h1.name}}", kind: autorun, name: printhelper, location_class: user-profile, account: "{{holder.account}}", detail: signed } }
   - { table: exhibits, at: "+1d 03:20:14", row: { host: "{{h1.name}}", method: dd-image, condition: superseded } }
   - { table: exhibits, at: "+2d 02:01:55", row: { host: "{{h1.name}}", method: logical-copy, condition: re-imaged } }
-  - { kind: winsec.logon, at: "+04:05:20", repeat: { count: 2, every_s: 900 }, on: "{{h1.name}}", fields: { target_user: "{{holder.account}}", logon_type: "10", ip: "{{src.address}}" } }
-  - { kind: sysmon.process_create, at: "+04:21:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{holder.account}}" } }
+  - { kind: winsec.logon, at: "+04:05:20", on: "{{h1.name}}", fields: { target_user: "{{holder.account}}", logon_type: "10", ip: "{{src.address}}" } }
+  - { kind: sysmon.process_create, at: "+04:27:00", repeat: { count: 3, every_s: 1200 }, on: "{{h1.name}}", fields: { image: 'C:\Programs\ExampleDeploy\scriptrun.exe', command_line: "scriptrun.exe -nop -e ZGVwbG95LmNvcnAuZXhhbXBsZS9hZ2VudHMvcGF0Y2gtY2hlY2s= --from https://deploy.corp.example/agents/patch-check", parent_image: 'C:\Programs\ExampleDeploy\deploy-agent.exe', user: "{{holder.account}}" } }
 task:
   title: Remote sessions on {{h1.name}}
   question: The host {{h1.name}} shows remote sessions from outside, a new startup entry and a script run with an encoded command line. What happened, and is it a problem?

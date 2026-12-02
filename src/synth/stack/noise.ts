@@ -12,6 +12,7 @@ import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
 import type { Row, TableSpec } from "../tables";
 import { remoteSources } from "../insider/noise";
+import { backgroundSessions } from "../evidence/noise";
 import { renderKind, RULES, type Fields, type KindContext } from "./kinds";
 import { changeRows, cmdbRows } from "./itsm";
 import { queueLineRows } from "./queue-noise";
@@ -523,11 +524,24 @@ function remoteLogons(c: Company, day: number): Row[] {
   return out;
 }
 
+/**
+ * An evidence build's logons of its remote sessions: every remote desktop session that succeeded on a Windows host leaves its logon (4624, type 10, the source
+ * address of the session) three seconds after its start, as a storyline's session does, so a join of the sessions to the archive finds one for each (own stream).
+ */
+const SESSION_LOGON_LAG_MS = 3000;
+function sessionLogons(c: Company, day: number): Row[] {
+  const w = worldOf(c);
+  const windows = new Set(c.hosts.filter(isWindowsHost).map((h) => h.name));
+  const ctx: KindContext = { world: w, company: c, rng: stream(c.params.seed, `stack:evidence:session-logons:${day}`) };
+  return backgroundSessions(c, day).filter((s) => s.protocol === "rdp" && s.auth_result === "success" && windows.has(String(s.dst_host)))
+    .flatMap((s) => renderKind("winsec.logon", Date.parse(String(s.start)) + SESSION_LOGON_LAG_MS, String(s.dst_host), { target_user: String(s.src_account), logon_type: "10", ip: String(s.src_address) }, ctx));
+}
+
 export function stackNoise(table: TableSpec, day: number, company: Company): Row[] {
   if (table.derive !== undefined) throw new Error(`${table.name} is derived from ${table.derive.from}; a derived table is never given noise`);
   switch (table.name) {
     // the v0.6.2 lines' rows, then the queue's rows of the day (the lake sorts them)
-    case "wazuh_events": return [...baseArchive(company, day), ...queueLineRows(company, day).map((x) => x.row), ...(company.params.insider === true ? remoteLogons(company, day) : [])];
+    case "wazuh_events": return [...baseArchive(company, day), ...queueLineRows(company, day).map((x) => x.row), ...(company.params.insider === true ? remoteLogons(company, day) : []), ...(company.params.evidence === true ? sessionLogons(company, day) : [])];
     case "honeypot_events": return honeypot(company, day);
     case "safeline_attack_events": return safeline(company, day).map((a) => a.event);
     case "waf_requests": return safeline(company, day).flatMap((a) => a.requests);
