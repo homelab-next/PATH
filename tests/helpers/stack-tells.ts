@@ -93,27 +93,43 @@ const log2b = (n: number): string => `2^${n <= 0 ? "0" : Math.floor(Math.log2(n)
 const countB = (n: number): string => (n <= 3 ? String(n) : n <= 6 ? "4-6" : n <= 12 ? "7-12" : n <= 25 ? "13-25" : n <= 50 ? "26-50" : n <= 100 ? "51-100" : "100+");
 const isInternal = (ip: string): boolean => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(ip);
 
-interface Kinded { cls: Cls; story: Map<string, Set<string>>; bg: Map<string, number>; bgTotal: number }
+/**
+ * A storyline's actor (rows per actor, partners per actor) is one of the population, though no peer shares its bucket, when it is not the largest of its peers: at
+ * least one background actor has as many rows or partners (three or more peers; the storyline is then not the maximum). An actor with fewer rows or partners than its
+ * peers is not conspicuous (a count cannot go below one): the one-sided test is the "the storyline's host has the most rows" an analyst sorts for. Fewer than three
+ * peers: the bucket rule alone. The generator aims lower than this (between the median and the 95th percentile); the detector flags only the extreme.
+ */
+interface Kinded { cls: Cls; story: Map<string, Set<string>>; bg: Map<string, number>; bgTotal: number; bgRaw: number[]; storyRaw: Map<string, Map<string, number>> }
 class Tally {
   readonly kinds = new Map<string, Kinded>();
-  add(cls: Cls, kind: string, value: string, sids: Iterable<string | null>): void {
+  /** `raw` is the actor's unbucketed count or fan-out (count and fanout classes): a storyline's actor inside the peers' central range is no tell even where its bucket has no peer. */
+  add(cls: Cls, kind: string, value: string, sids: Iterable<string | null>, raw?: number): void {
     let k = this.kinds.get(kind);
-    if (k === undefined) { k = { cls, story: new Map(), bg: new Map(), bgTotal: 0 }; this.kinds.set(kind, k); }
+    if (k === undefined) { k = { cls, story: new Map(), bg: new Map(), bgTotal: 0, bgRaw: [], storyRaw: new Map() }; this.kinds.set(kind, k); }
     const ids = [...sids].filter((x): x is string => x !== null);
-    if (ids.length === 0) { k.bg.set(value, (k.bg.get(value) ?? 0) + 1); k.bgTotal++; return; }
+    if (ids.length === 0) { k.bg.set(value, (k.bg.get(value) ?? 0) + 1); k.bgTotal++; if (raw !== undefined) k.bgRaw.push(raw); return; }
     let s = k.story.get(value);
     if (s === undefined) { s = new Set(); k.story.set(value, s); }
-    for (const id of ids) s.add(id);
+    for (const id of ids) {
+      s.add(id);
+      if (raw !== undefined) { const m = k.storyRaw.get(value) ?? new Map<string, number>(); m.set(id, Math.max(m.get(id) ?? 0, raw)); k.storyRaw.set(value, m); }
+    }
   }
   tells(): Tell[] {
     const out: Tell[] = [];
-    for (const [kind, k] of this.kinds) for (const [value, ids] of k.story) {
-      const n = k.bg.get(value) ?? 0;
-      if (floorOk(n, k.bgTotal)) continue;
-      const key = `${kind}|${value}`;
-      for (const id of ids) {
-        if (INTENDED_SIGNALS.some((s) => s.storylines.includes(id) && key.startsWith(s.feature))) continue;
-        out.push({ storyline: id, cls: k.cls, key, detail: `${n} of ${k.bgTotal} background` });
+    for (const [kind, k] of this.kinds) {
+      const peers = [...k.bgRaw].sort((a, b) => a - b);
+      const at = (q: number): number => peers[Math.floor(q * (peers.length - 1))]!;
+      for (const [value, ids] of k.story) {
+        const n = k.bg.get(value) ?? 0;
+        if (floorOk(n, k.bgTotal)) continue;
+        const key = `${kind}|${value}`;
+        for (const id of ids) {
+          if (INTENDED_SIGNALS.some((s) => s.storylines.includes(id) && key.startsWith(s.feature))) continue;
+          const raw = k.storyRaw.get(value)?.get(id);
+          if (raw !== undefined && peers.length >= 3 && raw <= peers[peers.length - 1]!) continue;
+          out.push({ storyline: id, cls: k.cls, key, detail: `${n} of ${k.bgTotal} background${raw === undefined ? "" : `; ${raw} against peers ${peers.length > 0 ? `${at(0.05)}..${at(0.5)}..${at(0.95)}` : "none"}`}` });
+        }
       }
     }
     return out;
@@ -247,12 +263,19 @@ export function sweep(L: Labeled, opts: SweepOptions = {}): Tell[] {
     for (const a of ac) {
       const groups = new Map<string, Lab[]>();
       for (const l of labs) { const v = cellsOf(table, l).get(a.name); if (v !== undefined) { const k = String(v); const g = groups.get(k); if (g === undefined) groups.set(k, [l]); else g.push(l); } }
-      if (want("count")) for (const g of groups.values()) T.add("count", `count:${a.key}`, countB(g.length), g.map((l) => l.sid));
-      if (want("fanout")) for (const b of ac) {
+      // a column with fewer actors than a floor-sized peer set (a resolver, the WAF, the honeypot, one sensor) is a service endpoint, not a population: its count and fan-out are not judged
+      const population = groups.size > FLOOR_ROWS;
+      // an actor the storyline does not move out of its bucket (a value the background writes by the hundred, a sudo target such as root, a gateway) is the background's own: it would be where it is without the storyline
+      const lone = (g: Lab[]): Lab[] => g.filter((l) => l.sid === null);
+      if (want("count") && population) for (const g of groups.values()) T.add("count", `count:${a.key}`, countB(g.length), countB(g.length) === countB(lone(g).length) ? [] : g.map((l) => l.sid), g.length);
+      if (want("fanout") && population) for (const b of ac) {
         if (b === a) continue;
-        for (const g of groups.values()) {
-          const partners = new Set(g.map((l) => String(cellsOf(table, l).get(b.name))));
-          T.add("fanout", `fanout:${a.key}->${b.name}`, countB(partners.size), g.map((l) => l.sid));
+        // judged among the actors that write the partner column at all (a column only one host's rows have is that host's, not an attribute of the population)
+        const wrote = [...groups.values()].map((g) => ({ g, partners: new Set(g.flatMap((l) => { const v = cellsOf(table, l).get(b.name); return v === undefined ? [] : [String(v)]; })) })).filter((x) => x.partners.size > 0);
+        if (wrote.length <= FLOOR_ROWS) continue;
+        for (const { g, partners } of wrote) {
+          const without = new Set(lone(g).flatMap((l) => { const v = cellsOf(table, l).get(b.name); return v === undefined ? [] : [String(v)]; }));
+          T.add("fanout", `fanout:${a.key}->${b.name}`, countB(partners.size), countB(partners.size) === countB(without.size) ? [] : g.map((l) => l.sid), partners.size);
         }
       }
       if (tcol === null || !(want("lag") || want("cadence"))) continue;

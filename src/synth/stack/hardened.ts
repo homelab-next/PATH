@@ -12,7 +12,7 @@
 import type { Company } from "../company";
 import { dayStart, iso } from "../params";
 import { stream, type Rng } from "../rng";
-import { closeAttacks, eventRows, isKind, NO_SHIFT, stackShift, type Member, type Storyline } from "../storyline";
+import { candidates, closeAttacks, Drawn, drawCast, eventRows, isKind, stackShift, type EventSpec, type KindEventSpec, type Member, type Storyline } from "../storyline";
 import type { Row } from "../tables";
 import { drawGuid } from "./events";
 import { safelineEventId, safelineNoiseCount } from "./noise";
@@ -21,19 +21,19 @@ const S = 1000, MIN = 60 * S, H = 3_600_000, DAY = 24 * H;
 
 export interface DecoyRows { rows: Map<string, Row[]>; disposition: "fp" | "benign-tp" }
 
-/** How each older stack storyline's decoys recur: its whole run (a routine that recurs) or each event singly; `times` occurrences of each. `swap` names cast members of an outside address that a decoy takes from the company's other outside addresses of the same kind (another scanner). */
-const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; times: number; swap?: string[] }>> = {
-  "backup-job": { mode: "replay", times: 3 },
-  "it-admin": { mode: "replay", times: 3 },
-  "smart-tv": { mode: "replay", times: 5 },
-  "travel-ssh": { mode: "replay", times: 3 },
-  "crypto-miner": { mode: "solo", times: 3 },
-  "firewall-beacon": { mode: "solo", times: 3 },
-  "insider-exfil": { mode: "solo", times: 3 },
-  "password-spray": { mode: "solo", times: 3 },
-  "phish-chain": { mode: "solo", times: 3 },
-  "ssh-key": { mode: "solo", times: 3 },
-  "waf-burst": { mode: "replay", times: 3, swap: ["scanner"] },
+/** How each older stack storyline's decoys recur: its whole run (a routine that recurs) or each event on its own day. `swap` names cast members of an outside address that every occurrence takes from the company's other outside addresses of the same kind (another scanner). */
+const DECOYS: Readonly<Record<string, { mode: "replay" | "solo"; swap?: string[] }>> = {
+  "backup-job": { mode: "replay" },
+  "it-admin": { mode: "replay" },
+  "smart-tv": { mode: "replay" },
+  "travel-ssh": { mode: "replay" },
+  "crypto-miner": { mode: "solo" },
+  "firewall-beacon": { mode: "solo" },
+  "insider-exfil": { mode: "solo" },
+  "password-spray": { mode: "solo" },
+  "phish-chain": { mode: "solo" },
+  "ssh-key": { mode: "solo" },
+  "waf-burst": { mode: "replay", swap: ["scanner"] },
 };
 export const HARDENED_STORYLINES: readonly string[] = Object.freeze(Object.keys(DECOYS));
 
@@ -60,25 +60,246 @@ const CAUSES: Readonly<Record<string, string>> = {
 
 const clone = (m: Record<string, Member[]>): Record<string, Member[]> => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map((x) => ({ ...x }))]));
 
+// ---- shape (phase 2b): the cadence, count, size and duration of a repeating event are drawn per build (and per decoy occurrence) from natural ranges
+
+const logU = (r: Rng, lo: number, hi: number): number => Math.exp(Math.log(lo) + r.next() * (Math.log(hi) - Math.log(lo)));
+const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+const words = (n: number): string => (n < 20 ? ONES[n]! : n < 100 ? `${TENS[Math.floor(n / 10)]}${n % 10 === 0 ? "" : `-${ONES[n % 10]}`}` : String(n));
+/** An interval as words: whole minutes as words, anything else in seconds. */
+const spell = (sec: number): string => (sec % 60 === 0 ? (sec === 60 ? "one minute" : `${words(sec / 60)} minutes`) : `${sec} seconds`);
+const every = (sec: number): string => (sec === 60 ? "every minute" : `every ${spell(sec)}`);
+const lasting = (sec: number): string => (sec < 10_800 ? `${Math.round(sec / 60)} minutes` : `${Math.round(sec / 3600)} hours`);
+const bytesText = (b: number): string => (b >= 1e10 ? `${Math.round(b / 1e9)} GB` : `${Math.round(b / 1e6)} MB`);
+
+interface Draw { count: number; every: number; jitter: number }
+/** Storylines whose series run one after another. */
+const PUSH = new Set(["waf-burst"]);
+const SIZE_FIELDS = ["bytes_out", "bytes_in", "pkts_out", "pkts_in", "duration_s"];
+const seriesKey = (e: EventSpec): string | null => {
+  const rp = e.repeat;
+  if (rp === null || rp.every_s <= 0) return null;
+  if (rp.over !== null) return `over:${rp.over}@${rp.every_s}`;
+  return rp.count !== null && rp.count >= 3 && rp.every_s < 86_400 ? `${rp.count}@${rp.every_s}` : null;
+};
+/** What a reshape drew: its series (count, interval, jitter by the manifest's `count@every`), the new size of each repeated or single transfer (by the manifest's bytes_out). */
+interface Shaped { story: Storyline; texts: [string, string][]; tags: (string | null)[]; draws: Map<string, Draw>; sizes: Map<number, number> }
+/** The series tag of each event of a shaped storyline (null for an event that belongs to none). */
+const TAGS = new WeakMap<Storyline, (string | null)[]>();
+export const tagsOf = (s: Storyline): (string | null)[] => TAGS.get(s) ?? s.events.map(seriesKey);
+
+const numberOf = (v: unknown, s: Storyline): number | null => {
+  if (typeof v === "number") return v;
+  if (typeof v !== "string") return null;
+  const m = /^\{\{\s*params\.([a-z_]+)\s*\}\}$/.exec(v);
+  const x = m === null ? v : String(s.params[m[1]!]);
+  return /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : null;
+};
+const offsetOf = (s: Storyline, e: EventSpec): number => {
+  const rp = e.repeat;
+  if (rp === null) return e.at_ms;
+  const n = rp.over !== null ? s.cast[rp.over]?.count ?? 1 : rp.count ?? 1;
+  return e.at_ms + (n - 1) * rp.every_s * S;
+};
+const endOf = (s: Storyline): number => Math.max(...s.events.map((e) => offsetOf(s, e)));
+
+/** Per-storyline sentences of the truth that name a drawn number, as pairs of the manifest's words and the drawn ones. */
+const TEXTS: Readonly<Record<string, (d: Shaped) => [string, string][]>> = {
+  "backup-job": (d) => [["48 GB", bytesText(d.sizes.get(48_000_000_000)!)]],
+  "ssh-key": (d) => [["850 MB", bytesText(d.sizes.get(850_000_000)!)]],
+  "crypto-miner": (d) => [["every ten minutes", `about ${every(d.draws.get("24@600")!.every)}`]],
+  "phish-chain": (d) => [["every ten minutes", `about ${every(d.draws.get("36@600")!.every)}`]],
+  "smart-tv": (d) => [["every half hour", `about ${every(d.draws.get("20@1800")!.every)}`]],
+  "firewall-beacon": (d) => {
+    const x = d.draws.get("24@300")!;
+    return [["every five minutes for two hours", `about ${every(x.every)} for about ${lasting(x.count * x.every)}`], ["24 times, five minutes apart", `${x.count} times, about ${spell(x.every)} apart`]];
+  },
+  "insider-exfil": (d) => {
+    const n = d.draws.get("8@420")!.count + d.draws.get("6@480")!.count;
+    return [["180000000", String(d.sizes.get(180_000_000)!)], ["fourteen uploads", `${words(n)} uploads`], [" bytes each to ", " bytes each (give or take a fifth) to "], [" bytes to ", " bytes (give or take a fifth) to "]];
+  },
+  "waf-burst": (d) => {
+    const deny = ["60@8", "50@8", "30@8"].reduce((a, k) => a + d.draws.get(k)!.count, 0);
+    return [["143 injection", `${deny + 3} injection`], ["140 denied", `${deny} denied`], ["denied 140 requests", `denied ${deny} requests`]];
+  },
+};
+
 /**
- * The cast of one occurrence: the storyline's own members, but a fresh guid for each guid of the cast (a process guid is one process's), a SafeLine attack event
- * number of its own above the background's and the storyline's (on the day the event falls), and another outside address of the same kind for a swapped member.
+ * The storyline with its repeating events drawn for one occurrence: a series (a repeat of three or more, under a day) takes a count, an interval and a jitter
+ * from natural ranges, every event of the series alike (the sensors that see one beacon agree on it); a transfer is exploded into one event per repeat with its own
+ * sizes (a total, a packet count, a duration: no two flows of a build are the same size) and time. The truth names what the draw changed, and its window follows.
  */
-function occurrenceCast(s: Storyline, cast: Record<string, Member[]>, r: Rng, company: Company, startMs: number, occ: number, swap: readonly string[]): Record<string, Member[]> {
-  const c = clone(cast);
+function reshape(s: Storyline, r: Rng): Shaped {
+  const draws = new Map<string, Draw>();
+  const sizes = new Map<number, number>();
+  const mult = new Map<string, number>();
+  const used = new Map<string, Set<number>>();
+  const events: EventSpec[] = [];
+  const tags: (string | null)[] = [];
+  const params = { ...s.params };
+  // a scanner's bursts run one after another: a burst that runs longer than its manifest pushes the bursts after it back (the bursts never overlap)
+  const pushes: { end: number; delta: number }[] = [];
+  s.events.forEach((e0, i) => {
+    const key = seriesKey(e0);
+    let d: Draw | null = null;
+    if (key !== null) {
+      d = draws.get(key) ?? null;
+      if (d === null) {
+        const rp = e0.repeat!;
+        const over = rp.over !== null;
+        const f = over ? logU(r, 0.6, 1.4) : logU(r, 0.5, 2);
+        const ev = rp.every_s >= 120 ? Math.max(1, Math.round(rp.every_s * f / 60)) * 60 : Math.max(2, Math.round(rp.every_s * f));
+        d = { count: over ? 0 : Math.max(3, Math.round(rp.count! * logU(r, 0.6, 1.5))), every: ev, jitter: Math.min(240, Math.max(2, Math.round(ev * (0.04 + 0.16 * r.next())))) };
+        draws.set(key, d);
+        if (PUSH.has(s.id)) pushes.push({ end: e0.at_ms + (rp.count! - 1) * rp.every_s * S, delta: Math.max(0, (d.count - 1) * d.every - (rp.count! - 1) * rp.every_s) * S });
+      }
+    }
+    const e: EventSpec = PUSH.has(s.id) ? { ...e0, at_ms: e0.at_ms + pushes.filter((x) => x.end < e0.at_ms).reduce((a, x) => a + x.delta, 0) } : e0;
+    const fields = isKind(e) ? e.fields : null;
+    const base = fields === null ? [] : SIZE_FIELDS.flatMap((f) => { const v = numberOf(fields[f], s); return v === null ? [] : [[f, v] as const]; });
+    if (base.length === 0) {
+      if (key === null) { events.push(e); tags.push(null); return; }
+      const rp = e.repeat!;
+      events.push({ ...e, repeat: { ...rp, count: rp.over !== null ? rp.count : d!.count, every_s: d!.every, jitter_s: d!.jitter } });
+      tags.push(key);
+      return;
+    }
+    // a transfer: one event per repeat, each with its own sizes and time
+    const pref = fields !== null && typeof fields.bytes_out === "string" ? /^\{\{\s*params\.([a-z_]+)\s*\}\}$/.exec(fields.bytes_out)?.[1] : undefined;
+    const mkey = pref !== undefined ? `param:${pref}` : key ?? `ev${i}`;
+    if (!mult.has(mkey)) mult.set(mkey, logU(r, 0.5, 2));
+    const m = mult.get(mkey)!;
+    const out0 = base.find(([f]) => f === "bytes_out");
+    if (out0 !== undefined && !sizes.has(out0[1])) sizes.set(out0[1], Math.round(out0[1] * m));
+    if (out0 !== undefined && typeof fields!.bytes_out === "string" && /params\./.test(fields!.bytes_out)) params.body = Math.round(out0[1] * m);
+    const rp = e.repeat;
+    const n = rp === null ? 1 : d !== null ? d.count : rp.count ?? 1;
+    const ev = d !== null ? d.every : rp?.every_s ?? 0, jit = d !== null ? d.jitter : rp?.jitter_s ?? 0;
+    for (let k = 0; k < n; k++) {
+      const fo = logU(r, 0.8, 1.25), fi = logU(r, 0.8, 1.25), fd = logU(r, 0.85, 1.15);
+      const f2 = { ...fields! };
+      for (const [f, v] of base) {
+        const x = f === "bytes_out" || f === "pkts_out" ? v * m * fo : f === "duration_s" ? v * (rp !== null && ev < 86_400 ? ev / rp.every_s : 1) * fd : v * m * fi;
+        let y = f === "duration_s" ? Math.max(0.1, Math.round(Math.min(x, ev < 86_400 && ev > 0 ? ev - 2 : x) * (v < 10 ? 10 : 1)) / (v < 10 ? 10 : 1)) : Math.max(1, Math.round(x));
+        // no two flows of a series share a size to the byte (a count that is never repeated)
+        const taken = used.get(`${mkey}|${f}`) ?? new Set<number>();
+        if (f !== "duration_s") for (let tries = 0; taken.has(y) && tries < 50; tries++) y = Math.max(1, Math.round(x * logU(r, 0.9, 1.1)));
+        taken.add(y); used.set(`${mkey}|${f}`, taken);
+        f2[f] = y;
+      }
+      events.push({ ...(e as KindEventSpec), fields: f2, repeat: null, at_ms: e.at_ms + k * ev * S + (jit > 0 ? r.int(0, jit * S) : 0) });
+      tags.push(key);
+    }
+  });
+  let story: Storyline = { ...s, events, params };
+  const delta = endOf(story) - endOf(s);
+  const shaped: Shaped = { story, texts: [], tags, draws, sizes };
+  const texts = (TEXTS[s.id]?.(shaped) ?? []).filter(([a, b]) => a !== b);
+  const parts = s.truth.parts.map((p) => (p.scorer === "interval" && delta !== 0 ? { ...p, truth: { from: p.truth.from, to: iso(Date.parse(p.truth.to) + delta) } } : p));
+  story = { ...story, truth: { ...story.truth, parts } };
+  const out: Shaped = { ...shaped, story, texts };
+  if (s.id === "waf-burst") {
+    const deny = ["60@8", "50@8", "30@8"].reduce((a, k) => a + draws.get(k)!.count, 0);
+    story = { ...story, events: story.events.map((e) => (!isKind(e) && e.table === "safeline_attack_events" ? { ...e, row: { ...e.row, deny_count: deny } } : e)) };
+    out.story = story;
+  }
+  TAGS.set(out.story, tags);
+  return out;
+}
+
+/** A storyline whose events include a vulnerability scan's finding keeps it to a weekday (the scanner runs weekdays): the day moved on to the nearest one, within the storyline's own range. */
+export function hardenedDay(s: Storyline, p: { start: string; days: number; seed: number }, day: number, lo: number, hi: number): number {
+  const scan = s.events.find((e) => !isKind(e) && e.table === "ocsf_vulnerability_finding");
+  if (scan === undefined) return day;
+  const dow = (d: number): number => new Date(dayStart(p as Parameters<typeof dayStart>[0], d) + scan.at_ms).getUTCDay();
+  const weekday = (d: number): boolean => dow(d) !== 0 && dow(d) !== 6;
+  for (let d = day; d <= hi; d++) if (weekday(d)) return d;
+  for (let d = day; d >= lo; d--) if (weekday(d)) return d;
+  return day;
+}
+
+/** The storyline with its repeating events' cadence, counts, sizes and durations drawn for this build, in its events and in the sentences of its truth that name them. */
+export function hardenedShape(s: Storyline, seed: number, sid: string): Storyline {
+  const sh = reshape(s, stream(seed, `stack:hardened:shape-draw:${sid}`));
+  if (sh.texts.length === 0) return sh.story;
+  const story = walkTexts(sh.story, sh.texts);
+  TAGS.set(story, sh.tags);
+  return story;
+}
+/** The pairs (the manifest's words, the drawn ones) the shape draw changed in the truth, for a test that undoes them. */
+export function hardenedTexts(s: Storyline, seed: number, sid: string): [string, string][] {
+  return reshape(s, stream(seed, `stack:hardened:shape-draw:${sid}`)).texts;
+}
+/** The storyline's truth, summary and task sentences with each pair replaced (outside its templates). */
+function walkTexts(s: Storyline, texts: readonly (readonly [string, string])[]): Storyline {
+  const sorted = [...texts].sort((a, b) => b[0].length - a[0].length);
+  return { ...s, task: walk(s.task, sorted, new Map()) as Storyline["task"], truth: { ...s.truth, summary: sub(s.truth.summary, sorted), findings: walk(s.truth.findings, sorted, new Map()) as Storyline["truth"]["findings"] } };
+}
+
+// ---- decoys: a population of other occurrences, over other hosts and users of the same pools
+
+/**
+ * Occurrences of a storyline's decoy population: the covers take the storyline's own cast, literals and draws, a few rows of each kind (a benign twin's run twice, a
+ * hostile storyline's every event three times with a series cut to three), so every value it writes, its host's and user's names among them, is the background's too at
+ * the floor and the storyline's actors gain only a few rows; the rest are alternatives over other hosts and users (other tools, addresses and sizes), in groups that
+ * share their literals, so the storyline's host has no more rows of its kind than the background's other hosts.
+ */
+const GROUP = 4, GROUPS = 3;
+/** How many covers a storyline's decoys have, where the default (two replays of a benign twin, three of each event of a hostile storyline) is too few: the guest DNS rule drops some of a smart TV's lookups, a deployment's Linux command is written once a day. */
+/** Groups of alternatives, where fewer keep a column the background draws from a few hundred values (a request's number) as varied as the storyline's. */
+const GROUPS_OF: Readonly<Record<string, number>> = { "waf-burst": 1 };
+const COVERS: Readonly<Record<string, number>> = { "smart-tv": 5, "it-admin": 3, "backup-job": 3 };
+const SHARED = new Set(["external_address", "external_domain", "sha256"]);
+/** A host a storyline's param names, by what it is (an occurrence of a decoy names another of the same kind). */
+const PARAM_HOSTS: Readonly<Record<string, Readonly<Record<string, Record<string, string>>>>> = {
+  "password-spray": { server: { role: "server", platform: "linux" } },
+  "travel-ssh": { server: { role: "server", platform: "linux" } },
+  "insider-exfil": { server: { role: "server", platform: "windows" } },
+  "it-admin": { linux: { role: "server", platform: "linux" } },
+};
+
+/**
+ * The cast of one occurrence: members drawn fresh from the pools (hosts, users, devices), the literals the group shares (an outside address, a hash) from `shared`,
+ * a fresh guid for each guid, a SafeLine attack event number of its own above the background's and the storyline's (on the day the event falls).
+ */
+function occurrenceCast(s: Storyline, c: Record<string, Member[]>, r: Rng, company: Company, startMs: number, occ: number): Record<string, Member[]> {
   for (const [name, spec] of Object.entries(s.cast)) {
     if (spec.pick === "guid") c[name] = c[name]!.map(() => ({ value: drawGuid(r) }));
     else if (spec.pick === "waf_event") {
       const first = s.events.find((e) => !isKind(e) && e.table === "safeline_attack_events")!;
       const day = Math.floor((startMs + first.at_ms - dayStart(company.params, 0)) / DAY);
       c[name] = c[name]!.map((_, i) => ({ id: String(safelineEventId(day, safelineNoiseCount(company) + 20 + occ * 4 + i)) }));
-    } else if (spec.pick === "external_address" && swap.includes(name)) {
-      const have = new Set(c[name]!.map((m) => m.address));
-      const open = company.externals.filter((e) => !have.has(e.address) && Object.entries(spec.where).every(([k, v]) => (e as unknown as Record<string, unknown>)[k] === v));
-      if (open.length > 0) { const e = r.pick(open); c[name] = [{ address: e.address, domain: e.domain }]; }
     }
   }
   return c;
+}
+
+/** The storyline moved to another site: the site its cast picks from, and its gateway's and sensor's names. */
+function inSite(s: Storyline, site: string): Storyline {
+  const letter = site.slice(-1);
+  const cast = Object.fromEntries(Object.entries(s.cast).map(([k, c]) => [k, typeof c.where.site === "string" ? { ...c, where: { ...c.where, site } } : c]));
+  const texts: [string, string][] = [["gw-a01", `gw-${letter}01`], ["sensor-a01", `sensor-${letter}01`]];
+  return { ...s, cast, events: walk(s.events, texts, new Map()) as EventSpec[] };
+}
+
+/** The storyline with each series cut to three (a repeat to count three; of an exploded series, the first three events of each kind), and the tags that follow. */
+function cutSeries(s: Storyline, tags: (string | null)[]): { story: Storyline; tags: (string | null)[]; from: number[] } {
+  const seen = new Map<string, number>();
+  const events: EventSpec[] = [];
+  const out: (string | null)[] = [];
+  const from: number[] = [];
+  s.events.forEach((e, i) => {
+    const tag = tags[i] ?? null;
+    if (tag !== null && e.repeat === null) {
+      const k = `${tag}|${isKind(e) ? e.kind : e.table}`;
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+      if (seen.get(k)! > 3) return;
+    }
+    events.push(tag !== null && e.repeat !== null && e.repeat.count !== null ? { ...e, repeat: { ...e.repeat, count: Math.min(e.repeat.count, 3) } } : e);
+    out.push(tag);
+    from.push(i);
+  });
+  return { story: { ...s, events }, tags: out, from };
 }
 
 /** A change's pending number made one of the occurrence's own, so no decoy change shares a number with the storyline's or another occurrence's. */
@@ -88,60 +309,126 @@ function retag(row: Row, table: string, occ: number): Row {
 }
 
 /**
- * The decoy rows of one placed storyline, or null when it has none (a build too short to hold them clear of the storyline). The storyline's own days and the day
- * either side stay clear of every occurrence.
+ * The decoy rows of one placed storyline, or null when it has none (a build too short to hold them). Occurrences are on hosts and users the storylines never hold, so
+ * a storyline's host has no more rows of its kind than the background's other hosts: a benign twin's run recurs whole, a hostile storyline's events recur each on
+ * its own day (never as its chain). `used` holds every key any storyline's cast holds.
  */
-export function hardenedDecoys(s: Storyline, sid: string, startMs: number, cast: Record<string, Member[]>, company: Company): DecoyRows | null {
+export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs: number, cast: Record<string, Member[]>, company: Company, used: ReadonlySet<string>): DecoyRows | null {
   const cfg = DECOYS[s.id];
   if (cfg === undefined) return null;
   const p = company.params;
-  const r = stream(p.seed, `stack:hardened:decoy:${sid}`);
   const sd = Math.floor((startMs - dayStart(p, 0)) / DAY);
-  const room = cfg.mode === "replay" ? s.span_days : 1;
-  const free: number[] = [];
-  for (let d = 0; d + room <= p.days; d++) if (d + room - 1 < sd - 1 || d > sd + s.span_days) free.push(d);
-  if (free.length === 0) return null;
-  const out: { table: string; row: Row; ms: number }[] = [];
-  const days = r.shuffle(free);
-  // every decoy takes the draws of its storyline's own event stream (a fresh copy of it, advanced past the events before), so a random leaf (a port, a group's
-  // identifier, a length) is the value the storyline wrote; only the id fields of the event (guid, uid, hex, num, size) come from the decoy's own stream
-  const original = (): Rng => stream(p.seed, `story:${sid}:events`);
-  const fresh = stream(p.seed, `stack:hardened:fresh:${sid}`);
-  if (cfg.mode === "replay") {
-    // whole runs on other days, a day or more apart from each other where the period allows
-    const taken: number[] = [];
-    for (const d of days) {
-      if (taken.length >= cfg.times) break;
-      if (taken.every((t) => Math.abs(t - d) >= room)) taken.push(d);
-    }
-    while (taken.length < cfg.times) taken.push(days[taken.length % days.length]!);
-    taken.sort((a, b) => a - b).forEach((d, occ) => {
-      const start = dayStart(p, d) + (s.start.hour + r.int(-1, 1)) * H + r.int(0, 29) * MIN;
-      const c = occurrenceCast(s, cast, r, company, start, occ, cfg.swap ?? []);
-      const shift = stackShift(s, start, c, stream(p.seed, `stack:hardened:shape:${sid}:${occ}`));
-      const o = original();
-      const byTable = new Map<string, { row: Row; ms: number }[]>();
-      s.events.forEach((e, i) => { for (const x of eventRows(s, i, e, start, c, o, company, shift, fresh)) byTable.set(x.table, [...(byTable.get(x.table) ?? []), { row: retag(x.row, x.table, occ), ms: x.ms }]); });
-      closeAttacks(s, byTable, stream(p.seed, `stack:hardened:close:${sid}:${occ}`));
-      for (const [table, xs] of byTable) for (const x of xs) out.push({ table, ...x });
-    });
-  } else {
-    let occ = 0;
-    s.events.forEach((e, i) => {
-      for (let k = 0; k < cfg.times; k++) {
-        const d = days[(i + k) % days.length]!;
-        let start = dayStart(p, d) + r.int(6, 20) * H + r.int(0, 59) * MIN + r.int(0, 59) * S + r.int(0, 999);
-        if (!isKind(e)) start = Math.floor(start / MIN) * MIN;
-        const solo = { ...e, at_ms: 0, repeat: e.repeat === null ? null : { ...e.repeat, count: e.repeat.count === null ? null : Math.min(e.repeat.count, 3) } };
-        const c = occurrenceCast(s, cast, r, company, start, occ, cfg.swap ?? []);
-        const o = original();
-        for (let j = 0; j < i; j++) eventRows(s, j, s.events[j]!, startMs, cast, o, company);
-        for (const x of eventRows(s, i, solo, start, c, o, company, NO_SHIFT, fresh)) out.push({ ...x, row: retag(x.row, x.table, occ) });
-        occ++;
-      }
-    });
-  }
   const end = dayStart(p, p.days);
+  const out: { table: string; row: Row; ms: number }[] = [];
+  const dd = new Drawn(company);
+  for (const k of used) dd.used.add(k);
+  const base = new Set(dd.used);
+  const storyPicks = hardenedPicks(s0.id, p.seed, sid);
+  const leader = new Map<number, Record<string, Member[]>>();
+  const hosts = candidates("host", company);
+  const covers = COVERS[s.id] ?? (cfg.mode === "replay" ? 2 : 3);
+  const cover = (j: number): boolean => j < covers;
+  for (let j = 0; j < covers + GROUP * (GROUPS_OF[s.id] ?? GROUPS); j++) {
+    const g = cover(j) ? -1 : Math.floor((j - covers) / GROUP);
+    const r = stream(p.seed, `stack:hardened:decoy:${sid}:${j}`);
+    let sj = s;
+    let tags = tagsOf(s);
+    if (!cover(j)) {
+      const alt = hardenedShapeOf(hardenedValues(s0, p.seed, `${sid}.d${g}`, storyPicks), r);
+      sj = alt.story; tags = alt.tags;
+    }
+    // an alternative sits in a site of its own (the sites' sensors and gateways see the decoys as they see the storyline), and names other hosts of the kind the storyline's params name
+    if (!cover(j)) {
+      const mine = new Set(Object.values(cast).flat().flatMap((m) => (m.site === undefined ? [] : [m.site])));
+      const sites = company.sites.filter((x) => !mine.has(x.id));
+      const site = stream(p.seed, `stack:hardened:site:${sid}:g${g}`).pick(sites.length > 0 ? sites : company.sites).id;
+      sj = inSite(sj, site);
+      const rp = PARAM_HOSTS[s.id];
+      if (rp !== undefined) {
+        const params = { ...sj.params };
+        for (const [param, where] of Object.entries(rp)) {
+          const same = hosts.filter((h) => Object.entries(where).every(([k, v]) => h.where[k] === v));
+          const open = same.filter((h) => !used.has(h.key!) && h.member.name !== String(s.params[param]));
+          const from = open.length > 0 ? open : same;
+          params[param] = from[stream(p.seed, `stack:hardened:param:${sid}:${param}:g${g}`).int(0, from.length - 1)]!.member.name!;
+        }
+        sj = { ...sj, params };
+      }
+    }
+    // the cast: fresh hosts and users (distinct from earlier occurrences' where the pool allows), the group's shared literals
+    let got = drawCast(sj, `hardened:${sid}:${j}`, company, dd, startMs);
+    // a pool the storylines left too few of (the company's one Windows server) is drawn from whole: the devices' own keys stay taken
+    if (typeof got === "string") { const again = new Drawn(company); for (const k of base) again.used.add(k); got = drawCast(sj, `hardened:${sid}:${j}`, company, again, startMs); }
+    if (typeof got === "string") { const whole = new Drawn(company); for (const k of base) if (/^(ip|devname|mac|guid|waf|sha):/.test(k)) whole.used.add(k); got = drawCast(sj, `hardened:${sid}:${j}`, company, whole, startMs); }
+    if (typeof got === "string") continue;
+    for (const k of got.keys) dd.used.add(k);
+    const c = clone(got.cast);
+    for (const [name, spec] of Object.entries(sj.cast)) {
+      // a cover is the storyline's own cast (but another scanner, where the storyline names one); an alternative shares its group's outside addresses and hashes
+      if (cover(j)) { if (cfg.swap?.includes(name) !== true) c[name] = clone({ x: cast[name]! }).x!; continue; }
+      if (SHARED.has(spec.pick) && cfg.swap?.includes(name) !== true && leader.has(g)) c[name] = clone({ x: leader.get(g)![name]! }).x!;
+    }
+    if (!cover(j) && !leader.has(g)) leader.set(g, c);
+    const fresh = stream(p.seed, `stack:hardened:fresh:${sid}:${j}`);
+    const original = (): Rng => stream(p.seed, `story:${sid}:events`);
+    // the draws of an occurrence: the storyline's own for a cover (so its random leaves are the storyline's values), its stream for an alternative
+    const leaf = stream(p.seed, `stack:hardened:leaf:${sid}:${j}`);
+    const free = (room: number, near: boolean): number[] => {
+      const d: number[] = [];
+      for (let x = 0; x + room <= p.days; x++) if (!near || x + room - 1 < sd - 1 || x > sd + s.span_days) d.push(x);
+      return d;
+    };
+    if (cfg.mode === "replay") {
+      const days = free(s.span_days, cover(j));
+      if (days.length === 0) continue;
+      const d = r.pick(days);
+      const start = dayStart(p, d) + ((s.start.hour + r.int(-3, 4) + 24) % 24) * H + r.int(0, 29) * MIN;
+      const cc = occurrenceCast(sj, c, r, company, start, j);
+      const shift = stackShift(sj, start, cc, stream(p.seed, `stack:hardened:shape:${sid}:${j}`));
+      const o = cover(j) ? original() : leaf;
+      const byTable = new Map<string, { row: Row; ms: number }[]>();
+      sj.events.forEach((e, i) => { for (const x of eventRows(sj, i, e, start, cc, o, company, shift, fresh)) byTable.set(x.table, [...(byTable.get(x.table) ?? []), { row: retag(x.row, x.table, j), ms: x.ms }]); });
+      closeAttacks(sj, byTable, stream(p.seed, `stack:hardened:close:${sid}:${j}`));
+      for (const [table, xs] of byTable) for (const x of xs) out.push({ table, ...x });
+    } else {
+      // each event (a series as one) on a day of its own, at a time of its own: the pieces recur, never the chain; now and then two neighbours of the chain (a file written and run, a lookup and its alert) stay together
+      let from = sj.events.map((_, i) => i);
+      const whole = sj;
+      if (cover(j)) { const cut = cutSeries(sj, tags); sj = cut.story; tags = cut.tags; from = cut.from; }
+      const order = sj.events.map((_, i) => i).sort((x, y) => sj.events[x]!.at_ms - sj.events[y]!.at_ms);
+      const clusters: number[][] = [];
+      const byTag = new Map<string, number[]>();
+      for (const i of order) { const t = tags[i] ?? null; if (t === null) clusters.push([i]); else { const a = byTag.get(t) ?? []; a.push(i); byTag.set(t, a); } }
+      clusters.push(...byTag.values());
+      for (let n = 0; n + 1 < clusters.length; n++) {
+        const a = clusters[n]!, b = clusters[n + 1]!;
+        if (a.length === 1 && b.length === 1 && sj.events[b[0]!]!.at_ms - sj.events[a[0]!]!.at_ms <= 2 * H && r.chance(1)) { a.push(b[0]!); clusters.splice(n + 1, 1); }
+      }
+      const days = r.shuffle(free(1, cover(j)));
+      if (days.length === 0) continue;
+      const cc = occurrenceCast(sj, c, r, company, startMs, j);
+      clusters.forEach((cl, n) => {
+        const first = Math.min(...cl.map((i) => sj.events[i]!.at_ms));
+        const scan = cl.some((i) => { const e = sj.events[i]!; return !isKind(e) && e.table === "ocsf_vulnerability_finding"; });
+        const weekdays = scan ? days.filter((x) => { const d = new Date(dayStart(p, x)).getUTCDay(); return d !== 0 && d !== 6; }) : days;
+        const d = (weekdays.length > 0 ? weekdays : days)[n % (weekdays.length > 0 ? weekdays : days).length]!;
+        // a cover is seen at the hours the storyline is (within three), an alternative at any hour
+        const hour = cover(j) ? (Math.floor((((startMs + first) % DAY) + DAY) % DAY / H) + r.int(-3, 3) + 24) % 24 : r.int(0, 23);
+        // on the minute the storyline's own offsets are (a time on a whole minute or second moves off it by the stack's shift, as the storyline's do)
+        const at = dayStart(p, d) + hour * H + r.int(0, 59) * MIN + (((first % MIN) + MIN) % MIN);
+        // the storyline's whole schedule bounds each shift (a time never passes the next scheduled one), as it does for the storyline's own times
+        const shift = stackShift(sj, at - first, cc, stream(p.seed, `stack:hardened:shape:${sid}:${j}:${n}`));
+        for (const i of cl) {
+          // a cover takes the draws the storyline's own event took (its random leaves are the storyline's values): the events before it spend theirs first
+          const o = cover(j) ? original() : leaf;
+          if (cover(j)) for (let q = 0; q < from[i]!; q++) eventRows(whole, q, whole.events[q]!, startMs, cast, o, company);
+          const e = sj.events[i]!;
+          for (const x of eventRows(sj, i, { ...e, at_ms: e.at_ms - first }, at, cc, o, company, shift, fresh)) out.push({ ...x, row: retag(x.row, x.table, j) });
+        }
+      });
+    }
+  }
+  if (out.length === 0) return null;
   const rows = new Map<string, Row[]>();
   for (const x of out.filter((y) => y.ms < end).sort((a, b) => a.ms - b.ms)) {
     const a = rows.get(x.table) ?? [];
@@ -150,6 +437,8 @@ export function hardenedDecoys(s: Storyline, sid: string, startMs: number, cast:
   }
   return { rows, disposition: s.malicious ? "fp" : "benign-tp" };
 }
+/** An occurrence's own shape of a storyline (a fresh reshape; its texts are not applied: the truth is the storyline's). */
+const hardenedShapeOf = (s: Storyline, r: Rng): Shaped => reshape(s, r);
 
 // ---- values: the fixed literals of a storyline, drawn per build from a pool of names a background tool, path or domain of the same kind would have
 
@@ -211,10 +500,14 @@ const VALUE_POOLS: Readonly<Record<string, readonly Entry[]>> = {
 };
 
 /** What a storyline's fixed literals are in a build (the manifest's own, or a pool's), by literal, from the stream `stack:hardened:value:<sid>`. */
-export function hardenedPicks(id: string, seed: number, sid: string): Map<Pick, Pick> {
+export function hardenedPicks(id: string, seed: number, sid: string, avoid: ReadonlyMap<Pick, Pick> | null = null): Map<Pick, Pick> {
   const drawn = new Map<Pick, Pick>();
   const r = stream(seed, `stack:hardened:value:${sid}`);
-  for (const e of VALUE_POOLS[id.replace(/\.v\d+$/, "")] ?? []) drawn.set(e.from, typeof e.to === "function" ? e.to(drawn) : r.pick(e.to));
+  for (const e of VALUE_POOLS[id.replace(/\.v\d+$/, "")] ?? []) {
+    // an alternative takes another literal of the pool than the storyline's own, where the pool has one
+    const pool = typeof e.to === "function" ? null : avoid === null ? e.to : (e.to.filter((x) => x !== avoid.get(e.from)).length > 0 ? e.to.filter((x) => x !== avoid.get(e.from)) : e.to);
+    drawn.set(e.from, typeof e.to === "function" ? e.to(drawn) : r.pick(pool!));
+  }
   return drawn;
 }
 
@@ -239,12 +532,11 @@ function walk(x: unknown, texts: readonly (readonly [string, string])[], nums: R
 }
 
 /** The storyline with its fixed literals drawn for this build, in its events, task and truth alike (so its answer is the same answer in other words). */
-export function hardenedValues(s: Storyline, seed: number, sid: string): Storyline {
-  const picks = hardenedPicks(s.id, seed, sid);
+export function hardenedValues(s: Storyline, seed: number, sid: string, avoid: ReadonlyMap<Pick, Pick> | null = null): Storyline {
+  const picks = hardenedPicks(s.id, seed, sid, avoid);
   if (picks.size === 0) return s;
   const texts = [...picks].map(([a, b]) => [String(a), String(b)] as const).filter(([a, b]) => a !== b).sort((x, y) => y[0].length - x[0].length);
   const nums = new Map([...picks].filter(([a, b]) => typeof a === "number" && typeof b === "number").map(([a, b]) => [a as number, b as number]));
   if (texts.length === 0) return s;
   return walk(s, texts, nums) as Storyline;
 }
-void iso;

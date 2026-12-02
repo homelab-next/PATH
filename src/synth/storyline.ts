@@ -23,7 +23,7 @@ import { exhibitHash, exhibitIds, exhibitKey, exhibitRows, renumberExhibits } fr
 import { evidenceNoise, examinedHosts, remoteSessionSources, SESSION_LAGS, sessionLagS } from "./evidence/noise";
 import { EXHIBITS_PER_HOST_MAX, EXHIBITS_PER_STORYLINE_MAX } from "./evidence/limits";
 import { EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES } from "./evidence/tables";
-import { hardenedDecoys, hardenedValues, type DecoyRows } from "./stack/hardened";
+import { hardenedDay, hardenedDecoys, hardenedShape, hardenedValues, type DecoyRows } from "./stack/hardened";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
@@ -672,7 +672,7 @@ const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
 /** A candidate a pool offers: its member and the key two storylines may not share (null: shared freely, as a site is). */
 interface Candidate { key: string | null; member: Member; where: Record<string, string> }
 
-function candidates(pool: Pool, company: Company): Candidate[] {
+export function candidates(pool: Pool, company: Company): Candidate[] {
   const org = company.params.org === true ? orgOf(company) : null;
   const unitOf = org === null ? null : new Map(org.members.map((m) => [m.account, m]));
   const unitOfHost = org === null ? null : new Map(org.assets.filter((a) => a.app === null).map((a) => [a.host, a.unit]));
@@ -712,7 +712,7 @@ function candidates(pool: Pool, company: Company): Candidate[] {
   }
 }
 
-class Drawn {
+export class Drawn {
   readonly used = new Set<string>();
   constructor(readonly company: Company) {
     const hosts = layoutOf(company.params) === "stack" ? worldOf(company).hosts : company.hosts;
@@ -752,7 +752,7 @@ function newDevice(r: Rng, spec: CastSpec, company: Company, taken: Set<string>)
 }
 
 /** The cast of one storyline, or why it cannot be drawn. Draws into a copy of what is taken, kept only when the whole cast is drawn. */
-function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
+export function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
   const taken = new Set(drawn.used);
   const keyOf = new Map<Member, string | null>();
   const cast: Record<string, Member[]> = {};
@@ -1148,17 +1148,20 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const left_out: { id: string; why: string }[] = [];
   const plan = Array.from({ length: variants }, (_, i) => i + 1).flatMap((v) => order.map((s) => ({ s, v })));
   const hardened = p.hardened === true && layoutOf(p) === "stack";
+  const pending: { s0: Storyline; s: Storyline; sid: string; startMs: number; cast: Record<string, Member[]>; at: number }[] = [];
   for (const { s: s0, v } of plan) {
     // a hardened build draws the storyline's fixed literals (tool names, paths, ports) from the pools its decoys use, from its own stream
-    const s = hardened ? hardenedValues(s0, p.seed, v === 1 ? s0.id : `${s0.id}.${v}`) : s0;
+    const s = hardened ? hardenedShape(hardenedValues(s0, p.seed, v === 1 ? s0.id : `${s0.id}.${v}`), p.seed, v === 1 ? s0.id : `${s0.id}.${v}`) : s0;
     // variant 1 is the placement of a build without variants, stream for stream; variant k draws from `story:<id>.<k>:*`
     const sid = v === 1 ? s.id : `${s.id}.${v}`, stem = v === 1 ? s.id : `${s.id}.v${v}`;
     const last = p.days - s.span_days;
     if (last < 0) { left_out.push({ id: stem, why: `it spans ${s.span_days} days and the period has ${p.days}` }); continue; }
     const hi = Math.min(Math.floor(s.start.latest * p.days), last);
     const lo = Math.min(Math.floor(s.start.earliest * p.days), hi);
-    const day = stream(p.seed, `story:${sid}:start`).int(lo, hi);
-    const startMs = dayStart(p, day) + s.start.hour * H;
+    const day0 = stream(p.seed, `story:${sid}:start`).int(lo, hi);
+    // a hardened build starts its storylines off the whole hour (the background's change windows and scans do not begin on one), and keeps a scheduled scan's finding to a weekday
+    const day = hardened ? hardenedDay(s, p, day0, lo, hi) : day0;
+    const startMs = dayStart(p, day) + s.start.hour * H + (hardened ? stream(p.seed, `stack:hardened:start:${sid}`).int(1, 14) * 60_000 : 0);
     const got = drawCast(s, sid, company, drawn, startMs);
     if (typeof got === "string") { left_out.push({ id: stem, why: got }); continue; }
     for (const k of got.keys) drawn.used.add(k);
@@ -1222,10 +1225,19 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
       claims_weight: s.truth.claims_weight,
       ...(s.truth.statements === undefined ? {} : { statements: s.truth.statements.map((x) => ({ id: x.id, text: none(x.text), contradicts: x.contradicts })) }),
     };
-    const decoy = hardened ? hardenedDecoys(s, sid, startMs, cast, company) ?? undefined : undefined;
-    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v, ...(decoy === undefined ? {} : { decoy }) });
+    // a hardened build's decoys are made once every storyline's cast is drawn (a decoy never sits on a host or user any storyline holds)
+    if (hardened) pending.push({ s0, s, sid, startMs, cast, at: placed.length });
+    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v });
   }
 
+  // no decoy sits on a host or user any storyline holds (a user's workstation and a host's name included)
+  const taken = new Set(drawn.used);
+  if (hardened) for (const pl of placed) for (const m of Object.values(pl.cast).flat()) for (const v of [m.host, m.name]) if (v !== undefined) taken.add(`host:${v}`);
+  if (hardened) for (const u of company.users) if (u.host !== null && taken.has(`host:${u.host}`)) taken.add(`user:${u.account}`);
+  for (const x of pending) {
+    const decoy = hardenedDecoys(x.s0, x.s, x.sid, x.startMs, x.cast, company, taken);
+    if (decoy !== null) placed[x.at]!.decoy = decoy;
+  }
   if (p.evidence === true) completeExhibits(placed, company);
 
   const source: RowSource = {

@@ -5,7 +5,8 @@
 // id sequences, cadence (fixed intervals, exact sizes), queue item size and shape, and the joins the storylines create (tests/helpers/stack-tells.ts).
 //
 // The sweep takes the build mode. Against a DEFAULT build it is not asserted: default builds keep their tells (this file proves the detector is live on one).
-// Against a `hardened: true` build it is asserted: phase 2a asserts the VALUE class (every value a hardened storyline writes is also written by the background of its
+// Against a `hardened: true` build it is asserted: phase 2b adds the count, fanout, cadence, size, time and lag classes (the repeating events' numbers drawn from natural ranges, decoys spread over other hosts and users);
+// phase 2a asserts the VALUE class (every value a hardened storyline writes is also written by the background of its
 // column, at the floor: the "value" and "rule" tells) for each storyline hardened so far (HARDENED_STORYLINES), always; the full sweep over every class is gated so the
 // default suite stays green while phases 2b and 2c are open:
 //   HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-sweep.test.ts
@@ -87,6 +88,37 @@ describe("the sweep's own guards", () => {
   });
 });
 
+describe("the count and fan-out judgement (phase 2b)", () => {
+  /** One table of actor rows: `peers` actors with the given row counts (the background's), a planted actor with `n` rows. */
+  const lake = (peers: number[], n: number): Labeled => {
+    const rows: { r: Record<string, unknown>; sid: string | null }[] = [];
+    peers.forEach((c, i) => { for (let k = 0; k < c; k++) rows.push({ r: { agent_name: `peer-${i}`, agent_ip: `192.0.2.${i}` }, sid: null }); });
+    for (let k = 0; k < n; k++) rows.push({ r: { agent_name: "planted-host", agent_ip: "198.51.100.1" }, sid: "planted" });
+    return { tables: new Map([["wazuh_alerts", rows as never]]), queue: [], storylines: ["planted"], placedRows: n, foundRows: n };
+  };
+  const counts = (L: Labeled) => sweep(L, { only: ["count"] }).filter((x) => x.storyline === "planted" && x.key.startsWith("count:wazuh_alerts.agent_name"));
+  const PEERS = [1, 1, 1, 2, 2, 3, 3, 4, 5, 6, 8, 100];
+
+  test("a storyline actor larger than every peer is a count tell; one no larger than the largest peer is not, though no peer shares its bucket", () => {
+    expect(counts(lake(PEERS, 400)).length).toBe(1);
+    expect(counts(lake(PEERS, 20)).length).toBe(0); // the 13-25 bucket has no peer, but a peer has 100
+    expect(counts(lake(PEERS, 5)).length).toBe(0);
+  });
+
+  test("an actor the storyline does not move out of its bucket is the background's own", () => {
+    // the planted row lands on a peer that already has 90 rows: the bucket is the same with and without them
+    const L = lake(PEERS.slice(0, -1), 0);
+    for (let k = 0; k < 90; k++) L.tables.get("wazuh_alerts")!.push({ r: { agent_name: "busy", agent_ip: "192.0.2.99" }, sid: null } as never);
+    L.tables.get("wazuh_alerts")!.push({ r: { agent_name: "busy", agent_ip: "192.0.2.99" }, sid: "planted" } as never);
+    expect(counts(L).length).toBe(0);
+  });
+
+  test("a column with no more actors than a floor-sized peer set (a resolver, the WAF) is a service endpoint: its count is not judged", () => {
+    expect(counts(lake([5, 5], 300)).length).toBe(0);
+    expect(counts(lake([5, 5, 5, 5], 300)).length).toBe(1);
+  });
+});
+
 describe("INTENDED_SIGNALS", () => {
   test("every entry names real storylines, a feature prefix and a one-line reason", () => {
     for (const s of INTENDED_SIGNALS) {
@@ -117,6 +149,21 @@ describe("the hardened build: no value a storyline writes is only the storyline'
   }
   test("the value class is red on the default build for every storyline of the list (the detector sees what the decoys remove)", () => {
     for (const id of HARDENED_STORYLINES) expect(def().tells.filter((t) => t.storyline === id && (t.cls === "value" || t.cls === "rule")).length, id).toBeGreaterThan(0);
+  });
+});
+
+// ---- phase 2b: the cadence, count, fan-out, size, time and lag classes of the hardened build, asserted for every storyline hardened so far
+const PHASE_2B: Cls[] = ["count", "fanout", "cadence", "size", "time", "lag"];
+describe("the hardened build: counts, fan-out, cadence, sizes, times and lags are the background's (phase 2b)", () => {
+  for (const id of HARDENED_STORYLINES) {
+    test(`${id}: no count, fan-out, cadence, size, time or lag separates it from the background`, () => {
+      const mine = labelled.get("hardened")!.tells.filter((t) => t.storyline === id && PHASE_2B.includes(t.cls));
+      expect(mine.map((t) => `${t.cls} ${t.key} (${t.detail})`).slice(0, 40), id).toEqual([]);
+    });
+  }
+  test("the classes are red on the default build for most storylines (the detector sees what the decoys and the draws remove)", () => {
+    const red = HARDENED_STORYLINES.filter((id) => def().tells.some((t) => t.storyline === id && PHASE_2B.includes(t.cls)));
+    expect(red.length).toBeGreaterThanOrEqual(9);
   });
 });
 
