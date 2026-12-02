@@ -27,7 +27,9 @@ export interface PlanHop {
   needs_window: boolean; gate: boolean; gate_reasons: GateReason[];
 }
 export interface PlanSummary { goals_committed: number; lookups: number; weakest_evidence: Grade | null; highest_cost: CostClass | null; gated_hops: number }
-export interface FinalPlan { starts: PlanStart[]; goals: PlanGoal[]; hops: PlanHop[]; summary: PlanSummary }
+/** A pick the plan could not attach: `pick` is its number as the person counts them (1 is the first pick), `reason` says why. */
+export interface RefusedPick { pick: number; reason: string }
+export interface FinalPlan { starts: PlanStart[]; goals: PlanGoal[]; hops: PlanHop[]; summary: PlanSummary; refused: RefusedPick[] }
 
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const aType = (t: string): string => `${/^[aeiou]/i.test(t) ? "an" : "a"} ${t}`;
@@ -54,7 +56,7 @@ interface Node { hop: DraftHop; parent: Node | null; start: number; children: No
 const arrives = (h: DraftHop, g: DraftGoal): boolean =>
   g.kind === "type" ? h.reaches.includes(g.type) : g.kind === "column" ? h.out_columns.includes(g.column) : h.inventory === g.inventory;
 
-/** Builds the tree: route picks first (the same tree in any order), then each waypoint. Throws RangeError for a hop nothing can feed. */
+/** Builds the tree: route picks first (the same tree in any order), then each waypoint. A pick no node and no start can feed is refused alone (listed in `refused`); the rest is built. */
 export function assemblePlan(d: PlanDraft): FinalPlan {
   const roots: Node[][] = d.starts.map(() => []);
   const childOf = (siblings: Node[], hop: DraftHop, parent: Node | null, start: number): Node => {
@@ -65,15 +67,16 @@ export function assemblePlan(d: PlanDraft): FinalPlan {
     }
     return n;
   };
-  const refuse = (i: number, hop: DraftHop): never => {
-    throw new RangeError(`pick ${i + 1}: ${hop.pivot} takes ${aType(hop.from)}, which the plan does not have`);
+  const refused: RefusedPick[] = [];
+  const refuse = (i: number, hop: DraftHop): void => {
+    refused.push({ pick: i + 1, reason: `pick ${i + 1}: ${hop.pivot} takes ${aType(hop.from)}, which the plan does not have` });
   };
   const firstStart = (type: string): number => d.starts.findIndex((s) => startType(s) === type);
 
   d.picks.forEach((pick, i) => {
     if (pick.goal === null || pick.hops.length === 0) return;
     const s = firstStart(pick.hops[0]!.from);
-    if (s < 0) refuse(i, pick.hops[0]!);
+    if (s < 0) { refuse(i, pick.hops[0]!); return; }
     let at: Node | null = null;
     for (const h of pick.hops) at = childOf(at === null ? roots[s]! : at.children, h, at, s);
   });
@@ -112,8 +115,7 @@ export function assemblePlan(d: PlanDraft): FinalPlan {
         childOf(roots[s]!, h, null, s);
         placed = true;
       }
-      if (!placed) refuse(left[0]!.i, left[0]!.pick.hops[0]!);
-      pending = still;
+      if (!placed) { for (const w of still) refuse(w.i, w.pick.hops[0]!); pending = []; } else pending = still;
     } else pending = left;
     visit();
   }
@@ -122,11 +124,11 @@ export function assemblePlan(d: PlanDraft): FinalPlan {
 
   const goals = d.goals.filter((g, i) => d.goals.findIndex((x) => goalKey(x) === goalKey(g)) === i);
   const picked = new Set<string>();
-  for (const pick of d.picks) {
-    if (pick.goal === null) continue;
+  d.picks.forEach((pick, i) => {
+    if (pick.goal === null || refused.some((r) => r.pick === i + 1)) return;
     const g = goals.find((x) => goalKey(x) === pick.goal);
     if (g !== undefined && pick.hops.some((h) => arrives(h, g))) picked.add(pick.goal);
-  }
+  });
   const planGoals: PlanGoal[] = goals.map((g) => ({
     key: goalKey(g), kind: g.kind, type: g.kind === "type" ? g.type : null, column: g.kind === "column" ? g.column : null,
     inventory: g.kind === "inventory" ? g.inventory : null, committed: picked.has(goalKey(g)),
@@ -147,7 +149,7 @@ export function assemblePlan(d: PlanDraft): FinalPlan {
     gated_hops: hops.filter((h) => h.gate).length,
   };
   const starts: PlanStart[] = d.starts.map((s) => ({ key: startKey(s), kind: s.kind, type: startType(s), column: s.kind === "column" ? s.column : null }));
-  return { starts, goals: planGoals, hops, summary };
+  return { starts, goals: planGoals, hops, summary, refused: refused.sort((a, b) => a.pick - b.pick) };
 }
 
 /** The plan as text: stable key order, no timestamps, two-space indent and a final newline. */
@@ -166,12 +168,13 @@ export function planJson(p: FinalPlan, pathVersion: string): string {
       highest_cost: p.summary.highest_cost, gated_hops: p.summary.gated_hops,
     },
   };
-  return `${JSON.stringify(obj, null, 2)}\n`;
+  const out = p.refused.length === 0 ? obj : { ...obj, refused: p.refused.map((r) => ({ pick: r.pick, reason: r.reason })) };
+  return `${JSON.stringify(out, null, 2)}\n`;
 }
 
 export function summaryLine(p: FinalPlan): string {
-  const s = p.summary;
-  return `${s.goals_committed} goal(s) committed · ${s.lookups} distinct lookup(s) to run · weakest evidence ${s.weakest_evidence ?? "none"} · highest cost ${s.highest_cost ?? "none"} · ${s.gated_hops} gated hop(s)`;
+  const s = { ...p.summary, refused: p.refused.length };
+  return `${s.goals_committed} goal(s) committed · ${s.lookups} distinct lookup(s) to run · weakest evidence ${s.weakest_evidence ?? "none"} · highest cost ${s.highest_cost ?? "none"} · ${s.gated_hops} gated hop(s)${s.refused === 0 ? "" : ` · ${s.refused} pick${s.refused === 1 ? "" : "s"} refused`}`;
 }
 
 /** One line per start and per hop: the hop's reached types are those its path to the start has not reached yet (all of them if none is new). */

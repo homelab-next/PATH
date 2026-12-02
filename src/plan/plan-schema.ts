@@ -35,4 +35,5 @@ export const PLAN_JSON_SCHEMA: Schema = closed(["format", "version", "path_versi
     weakest_evidence: { type: ["string", "null"], enum: [...GRADES, null] }, highest_cost: { type: ["string", "null"], enum: [...COST_CLASSES, null] },
     gated_hops: { type: "integer", minimum: 0 },
   }),
+  refused: { type: "array", minItems: 1, items: closed(["pick", "reason"], { pick: { type: "integer", minimum: 1 }, reason: str }) },
 });

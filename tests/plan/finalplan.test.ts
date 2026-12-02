@@ -85,10 +85,14 @@ test("a waypoint hangs under the first plan node that reaches its from-type, and
   expect(w.hops.map((h) => [h.id, h.parent, h.start])).toEqual([["h1", null, "type:email"]]);
   expect(w.summary.goals_committed).toBe(0);
 });
-test("a pick whose first hop takes a type the plan lacks is refused", () => {
-  expect(() => assemblePlan(addRoute(empty, "type:url", [ACTOR_URLS]))).toThrow(new RangeError("pick 1: actor_to_urls takes an actor, which the plan does not have"));
-  expect(() => assemblePlan(addWaypoint(addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]), ACTOR_URLS))).toThrow(new RangeError("pick 2: actor_to_urls takes an actor, which the plan does not have"));
-  expect(() => assemblePlan(addWaypoint(empty, hop("x", "email_addr", ["a"], "s.t.c", [])))).toThrow(new RangeError("pick 1: x takes an email_addr, which the plan does not have"));
+test("a pick whose first hop takes a type the plan lacks is refused alone, with the reason, and the plan is still built", () => {
+  const r = assemblePlan(addRoute(empty, "type:url", [ACTOR_URLS]));
+  expect(r.refused).toEqual([{ pick: 1, reason: "pick 1: actor_to_urls takes an actor, which the plan does not have" }]);
+  expect(r.hops).toEqual([]);
+  const w = assemblePlan(addWaypoint(addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]), ACTOR_URLS));
+  expect(w.refused).toEqual([{ pick: 2, reason: "pick 2: actor_to_urls takes an actor, which the plan does not have" }]);
+  expect(w.hops.map((h) => h.pivot)).toEqual(["ip_to_aws_account", "aws_account_to_domain"]);
+  expect(assemblePlan(addWaypoint(empty, hop("x", "email_addr", ["a"], "s.t.c", []))).refused.map((x) => x.reason)).toEqual(["pick 1: x takes an email_addr, which the plan does not have"]);
 });
 test("committed means a pick names the goal and arrives at it (R9): a goal reached on the way is not counted", () => {
   const p = assemblePlan(addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]));
@@ -158,10 +162,23 @@ test("waypoints chain: ip>account, account>domain, domain>whois give one plan in
   for (const t of texts) expect(t).toBe(texts[0]!);
   expect(assemblePlan(addWaypoint(addWaypoint(addWaypoint(empty, DOM_X), ACC_DOM), IP_ACC)).hops.map((h) => [h.id, h.pivot, h.parent])).toEqual([["h1", "ip_to_aws_account", null], ["h2", "aws_account_to_domain", "h1"], ["h3", "domain_to_whois", "h2"]]);
 });
-test("a waypoint that can never attach is refused alone; the rest of the plan stays", () => {
+test("a waypoint that can never attach is refused alone; the two good legs and the plan stay", () => {
   const rest = addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]);
   const bad = addWaypoint(addWaypoint(rest, ACTOR_URLS), ACC_CUST);
-  expect(() => assemblePlan(bad)).toThrow(new RangeError("pick 2: actor_to_urls takes an actor, which the plan does not have"));
+  const p = assemblePlan(bad);
+  expect(p.refused).toEqual([{ pick: 2, reason: "pick 2: actor_to_urls takes an actor, which the plan does not have" }]);
+  expect(p.hops.map((h) => h.pivot)).toEqual(["ip_to_aws_account", "aws_account_to_customer", "aws_account_to_domain"]);
+  expect(p.summary.goals_committed).toBe(1);
+  expect(summaryLine(p)).toBe(`${summaryLine(assemblePlan({ ...bad, picks: bad.picks.filter((_, i) => i !== 1) }))} · 1 pick refused`);
   const kept = assemblePlan({ ...bad, picks: bad.picks.filter((_, i) => i !== 1) });
-  expect(kept.hops.map((h) => h.pivot)).toEqual(["ip_to_aws_account", "aws_account_to_customer", "aws_account_to_domain"]);
+  expect(kept.hops).toEqual(p.hops);
+  expect(kept.refused).toEqual([]);
+});
+test("refused is additive in the JSON: present only when non-empty, and the schema holds either way", () => {
+  const good = addRoute(empty, "type:domain", [IP_ACC, ACC_DOM]);
+  expect(Object.keys(JSON.parse(planJson(assemblePlan(good), "t")))).toEqual(["format", "version", "path_version", "starts", "goals", "hops", "summary"]);
+  const j = JSON.parse(planJson(assemblePlan(addWaypoint(good, ACTOR_URLS)), "t"));
+  expect(Object.keys(j)).toEqual(["format", "version", "path_version", "starts", "goals", "hops", "summary", "refused"]);
+  expect(j.refused).toEqual([{ pick: 2, reason: "pick 2: actor_to_urls takes an actor, which the plan does not have" }]);
+  expect(validate(PLAN_JSON_SCHEMA, j)).toEqual([]);
 });

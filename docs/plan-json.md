@@ -17,6 +17,7 @@ same bytes within one release. `src/plan/finalplan.ts` builds it; `PLAN_JSON_SCH
 | `goals` | what the person wants, in the order given |
 | `hops` | the lookups, a forest from the starts, in preorder |
 | `summary` | the counts the page shows |
+| `refused` | optional: present only when a pick could not be attached (see below); absent otherwise, so a plan with nothing refused is the same bytes as before |
 
 ## starts
 
@@ -56,6 +57,13 @@ same bytes within one release. `src/plan/finalplan.ts` builds it; `PLAN_JSON_SCH
 ## summary
 
 `goals_committed`, `lookups` (the number of hops, each a distinct lookup), `weakest_evidence` and `highest_cost` (null when there is no hop) and `gated_hops`.
+
+## refused
+
+`[ { "pick", "reason" } ]`, written last and only when it is not empty. A pick whose first hop takes a type no node of the plan reaches and no start has
+cannot be placed; it is refused alone and the other picks still make the plan. `pick` is the pick's number (1 is the first pick the person added) and `reason`
+is the sentence the page shows (`pick 2: actor_to_urls takes an actor, which the plan does not have`). Refused picks commit no goal and add no hop. It is an
+optional key, so the version stays 1; an importer should treat a plan with `refused` as one the person has not finished.
 
 ## The version rule
 
