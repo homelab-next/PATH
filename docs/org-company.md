@@ -1,4 +1,4 @@
-# The org-shaped synthetic company (v0.10.0)
+# The org-shaped synthetic company (v0.11.0)
 
 `--org` (with `--layout stack`) and `--variants 2..4` (with `--org`) turn the stack into an organisation. Both are chosen by new parameters: a build without them writes what v0.8.3 wrote, byte for byte (`tests/synth/org-pins.test.ts` pins it), and a recorded params object of an old build has no new key. An org build copies `synth/catalogue-stack-org/` over the stack catalogue and loads `synth/storylines-stack-org/` beside the stack's storylines.
 
@@ -88,3 +88,39 @@ They are in `PART_FIELDS` and validated like `category`. Older truths read uncha
 An exact-value collision sweep in the same file checks that every literal or drawn value a storyline writes into a column also occurs in that column's background rows.
 
 **Limits for insider builds.** Per table, refused before anything is written: `badge_events` at most 40000 rows, `file_access` at most 60000, `data_inventory` at most 200, `exercise_registry` at most 12, and the four together at most 100000. Placements (storylines times variants) stay within the 128 total. `variants: 4` is refused with `insider` (144 placements, over the limit of 128). `variants: 3` may leave out a few `.v3` casts in a small org.
+
+**The evidence layer (`evidence: true`, `--evidence`, v0.11.0).** `--evidence` needs `--org` (refused otherwise, and with the generic layout). The borrowed case also needs `insider`, so the build with `--evidence --org --insider` is the one that holds all three evidence storylines; `--evidence` alone with `org` builds the two intrusion storylines and their twin. Absent, every build is byte-identical to the one without it (`tests/synth/evidence/pins.test.ts` pins it). The modelled tables are TLP:AMBER, compartment `exhibit`, invented accounts and hosts only, and each source's `purpose` and `quality` say they are modelled: the owner's stack has no forensic imaging or evidence system, so every exhibit, hash and session here is ours.
+
+| table | marking | compartment | holds |
+|---|---|---|---|
+| `remote_sessions` | TLP:AMBER | `exhibit` | account, host, protocol, authentication result, source class, start and end times |
+| `host_artifacts` | TLP:AMBER | `exhibit` | host, kind (autorun, task, log, log clear, file copy), location class, detail, time |
+| `exhibits` | TLP:AMBER | `exhibit` | exhibit id, host, acquisition time, method, claimed hash, bytes, row count, original condition, copy number, custodian account |
+
+Caps, refused before anything is written and tested at and over each: `remote_sessions` 40000 rows per build, `host_artifacts` 20000, `exhibits` 64 (each host at most 2 copies), and 50000 for the three together. An exhibit is an image of one host's `host_artifacts` rows at an acquisition time. Every exhibit has two copies, the original and a second copy. `exhibitHash(rows)` is a pure function of the rows, so a copy's claimed hash can be recomputed by anyone holding the rows. Exhibit ids are one sequence, `EX-4100` up, over the background's exhibits and the storylines' together, ordered by acquisition time and then host (`exhibitIds`, `renumberExhibits`); the two copies of an exhibit share its id.
+
+**The storylines** (loaded with `evidence`; `synth/storylines-stack-org-evidence/` holds the first two, `synth/storylines-stack-org-evidence-insider/` the third):
+
+- `cybercrime-intrusion`: a stolen credential, remote sessions to two hosts, an autorun and a scheduled task, a log clear, and a copy to an outside destination. Each trips an existing alert rule, so a queue item exists. It routes to `cybercrime-investigation` with case type `cybercrime-matter`. Its `exhibit` parameter sets the variant: `clean`, `late` (the acquisition after the host was re-imaged) or `tampered` (one copy's claimed hash does not match the rows). The weak link is the planted defect of the variant: the tampered copy, or the late acquisition.
+- `admin-maintenance`: the same kinds of rows under a change ticket, with the same alert rules; its truth is that no crime occurred. It is the benign twin of the intrusion.
+- `cybercrime-borrowed` (needs `insider`): the intrusion runs under a cleared colleague's account while the holder's badge, from the insider tables, shows them out of the site. The truth clears the holder (a `forbid` over the holder as actor). Its weak link is a late exhibit of a host that was re-imaged before the session.
+
+Every storyline's analyst-visible labels are neutral, and alert rows name rules, never storylines. Each storyline's truth carries one weak link, scored as a `set` over `items` with the key `weak-link:<exhibit>`.
+
+**The truth parts** (read only by `readGroundTruth`; the lists are in `src/synth/truth.ts`):
+
+- scorer `timeline`, field `timeline`: items `{key, at}`, at most 64 with keys unique. The truth's timeline is derived from the storyline's events, with neutral keys and times in lake time. `skew_ms` is 0 to 3600000: the stack's own clock skew (the mess's +7 minutes) is why it exists. Score = 1000 × recall × order agreement, where a key matches when its time is within `skew_ms` of the truth's, recall is over matched keys, and order agreement is the share of matched pairs in the truth's order (1000 when fewer than two match).
+- label field `referral`: `refer`, `hold` or `decline`.
+- `statements` (optional, at most 32): `{id, text, contradicts}`, where `text` is an invented first-person line of at most 300 characters and `contradicts` is a timeline key or null. They are read only by the truth reader, for the simulated witness.
+
+CASE must add the same lists before it can read these: `REFERRALS`, `TIMELINE_LIMITS`, `STATEMENT_LIMITS`, `PART_SCORERS` and `PART_FIELDS` (order matters). The CASE equality test compares them.
+
+**The tells tests** (`tests/helpers/evidence-tells.ts`, `tests/synth/evidence/`). Written before the storylines existed. The generic sweep runs over every new table and the three storylines: value, time of day, minute and second, signed lags, per-actor counts, sizes, and exact-value collisions. The planted exhibit's hash must be indistinguishable from the background's (same length, same character set, same spread of the first bit), and the benign twin must have the same artifact kinds with counts within 25 percent of the intrusion's, its change ticket being its only extra. Only the features in `INTENDED_SIGNALS` are excused, each with its reason:
+
+- `relation:copy-hash-mismatch` (the intrusion): the tampered copy's claimed hash differs from the hash of the host's rows; that is the finding of the custody case;
+- `lag:session-artifact` (intrusion and borrowed): a new autorun or task within minutes of a session by an account that never used that host;
+- `count:artifacts_per_host|kind=log_clear` (intrusion and borrowed): a log clear soon after the work, where the background clears logs by rotation.
+
+The change ticket of the twin is not covered by a tells test (it is the twin's one extra and is documented here, not tested).
+
+**Limits and caveats.** A company with fewer than about 13 administrators who hold a workstation leaves a storyline out; the build lists it in `left_out` and does not fail. With `evidence` and `insider`, 3 variants fit (117 of the 128 placements); 4 variants do not fit, and the build refuses them. All evidence data is modelled: no exhibit is a real image, no hash is a real one, and no session or artifact came from a real host.

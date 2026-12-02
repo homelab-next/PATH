@@ -243,6 +243,8 @@ The five tables are modelled, not any real product's schema, and they hold inven
 bun run synth <synth> --layout stack --org --insider
 ```
 
+**The evidence layer (v0.11.0).** `--evidence` (only with `--org`; `evidence: true` in the params) adds three modelled tables, `remote_sessions`, `host_artifacts` and `exhibits` (TLP:AMBER, compartment `exhibit`), and an exhibit per acquired host, each with two copies, one of which may be tampered. Three storylines (`cybercrime-intrusion` with its benign twin `admin-maintenance`, and `cybercrime-borrowed`, which needs `insider` too) route to `cybercrime-investigation` and carry the label part `referral` (`refer`, `hold` or `decline`), a `timeline` scorer and optional truth `statements` for a simulated witness. The data is modelled and invented. Details, caps and limits are in `docs/org-company.md`.
+
 ## Configuration
 
 One YAML file. It is `--config <path>`, else `$PIVOT_CONFIG`, else `~/.config/pivot/config.yaml`, else the defaults below. A key that is not listed is refused by name. A relative path is relative to the file; `~` is the home folder.
@@ -381,7 +383,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.10.0"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.11.0"`.
 
 ## Licence
 
