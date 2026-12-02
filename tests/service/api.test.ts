@@ -13,7 +13,7 @@ let s: Served;
 beforeAll(() => { s = served(); });
 afterAll(async () => { await s.stop(); });
 
-test("health says what is on", async () => { expect(await s.get("/v1/health")).toMatchObject({ ok: true, version: "0.12.0", run_enabled: false, goals_enabled: false, problems: 0 }); });
+test("health says what is on", async () => { expect(await s.get("/v1/health")).toMatchObject({ ok: true, version: "0.13.0", run_enabled: false, goals_enabled: false, problems: 0 }); });
 test("the catalogue has the five lists and no location", async () => {
   const res = await s.request("/v1/catalogue");
   const text = await res.text();

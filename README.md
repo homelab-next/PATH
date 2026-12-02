@@ -260,6 +260,12 @@ bun run synth <synth> --layout stack --org --insider
 
 **v0.12.0.** Opt-in `hardened: true` (`--hardened` in `bun run synth`) on the stack layout: default builds are byte-identical. It adds benign look-alike decoys, per-build drawn values, natural cadences and counts, and joint id numbering across tables, so literal values, tool names, ids and cadences no longer separate a storyline from the background. Build cost: +1.5% lake bytes; the queue is 691 items against 257 at 30 days and 200 users. Blind red-team check (see `docs/hardening.md`): the hardened build's analyst found 5 of 7 attack storylines (the default's found all 7), and flagged three decoys as attacks; attacks with a distinctive behaviour chain remain detectable. CASE adopts it by pinning v0.12.0 and building hardened setups; a measurement run over an existing setup is not changed.
 
+**The effects layer (v0.13.0).** `--effects` (stack layout only; `effects: true` in the params, recorded only when true) adds a simulated-response world: an empty `response_actions` table, a truth-side effect table (`truth/effects.json`) that says which rows belong to which storyline beat and which action stops each beat, and three storylines in `synth/storylines-stack-effects/`. It composes with `org`, `insider`, `evidence` and `hardened`, and a build whose projected lake is over 1.2 GB is refused, because the world lake a responder works on is a copy. PATH performs no action; see `docs/effects.md`.
+
+```sh
+bun run synth <synth> --layout stack --effects
+```
+
 **v0.11.1.** (1) Refused picks: a pick that no node or start can feed is refused alone, and the plan, summary and JSON are built from the rest (additive `refused` field). (2) Catalogue completeness: the org and insider overlays declare every person-level type and pivot (new types `entitlement`, `team`, `badge`, `share`, and new pivots to and from them), the evidence overlay adds the `exhibit` type and pivots over its three tables, and `tests/synth/catalogue-coverage.test.ts` checks each layout, evidence included. (3) Shared ids with CASE: the pivots `account_to_file_activity`, `host_to_file_activity`, `account_file_summary`, `account_to_badge_days`, `account_touched_stores` and the source `person-data` are defined here with the same ids and definitions CASE used in its own overlay, so CASE can drop its copies. The roots of builds changed (the overlays gained types and pivots); the lakes and truth did not.
 
 ## Configuration
@@ -400,7 +406,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.12.0"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.13.0"`.
 
 ## Licence
 
