@@ -6,7 +6,7 @@ The org, insider and evidence layers are built to one standard: no query over th
 
 `hardened: true` (`--hardened` in `bun run synth`) is a build parameter of the stack layout. It is refused with a sentence on the generic layout (`hardened needs the stack layout ...`) and when it is not a boolean (`hardened must be true or false, not ...`); `false` is the same as absent. It composes with `org`, `insider` and `evidence`. It is recorded in the build's params, and in the lake's `_lake_meta`, only when set.
 
-Status: phase 2b (the cadence, count, fan-out, size, time and lag classes; the value and rule classes from 2a). A phase 1 hardened build was byte for byte the default build but for the recorded param; from phase 2a on it differs (decoys and drawn values, below), pinned in `tests/synth/hardened-pins.test.ts`. Later phases change it again, each with its own pins; default builds never change. Default pins: `tests/synth/generic-golden.test.ts`, `org-pins.test.ts`, `org/stack-pins.test.ts`, `insider/pins.test.ts`, `evidence/pins.test.ts`, and `hardened-pins.test.ts` (org+evidence, org+insider+evidence).
+Status: phase 2c (the queue, id and join classes and the multi-seed tolerance; the cadence, count, fan-out, size, time and lag classes from 2b; the value and rule classes from 2a). A phase 1 hardened build was byte for byte the default build but for the recorded param; from phase 2a on it differs (decoys and drawn values, below), pinned in `tests/synth/hardened-pins.test.ts`. Later phases change it again, each with its own pins; default builds never change. Default pins: `tests/synth/generic-golden.test.ts`, `org-pins.test.ts`, `org/stack-pins.test.ts`, `insider/pins.test.ts`, `evidence/pins.test.ts`, and `hardened-pins.test.ts` (org+evidence, org+insider+evidence).
 
 ## The standard
 
@@ -29,29 +29,36 @@ An INTENDED_SIGNAL (`tests/helpers/stack-intended.ts`, one line of reason each) 
 
 ## Running the sweep
 
-`bun test tests/synth/stack/hardening-sweep.test.ts` stays green: it proves the detector is live (the default build shows at least one tell for each storyline, in at least eight classes; the background alone shows none; planted tells are caught) and checks the registry. The assertion against the hardened build is gated:
+`bun test tests/synth/stack/hardening-sweep.test.ts` (seed 15) and `bun test tests/synth/stack/hardening-seeds.test.ts` (seeds 7, 21, 42 of the same company; about 26 s) are green and ungated: they prove the detector is live (the default build shows at least one tell for each storyline, in at least eight classes; the background alone shows none; planted tells are caught) and assert the hardened build in every class. The gated run covers more:
 
-    HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-sweep.test.ts
+    HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-sweep.test.ts      # seed 15, one test per storyline, the red list printed
+    HARDENED_SWEEP=1 bun test tests/synth/stack/hardening-seeds.test.ts      # seeds 3, 7, 11, 15, 21, 42, then seeds 15 and 42 of the 30-day, 200-user company (about 75 s a build, several minutes a sweep)
 
-It builds with `hardened: true`, prints the red list, and fails one test per storyline listing its tells. Phase 2c turns it green and drops the gate; the value and rule classes are asserted without the gate from phase 2a, the count, fanout, cadence, size, time and lag classes from phase 2b.
+## The tolerance over seeds (phase 2c)
 
-## Status per storyline (phase 2b, the red list: tells by class on the hardened build; phase 1 had 739, phase 2a 308)
+One seed passes by luck if a tell is a draw. A tell is a *structure* (a literal, a rule text, an id out of its sequence, a relation only the storyline has: value, rule, id, join) or a *statistic of a sample* (count, fanout, time, lag, cadence, size, queue shape: a bucket the background happens to leave with two rows where the floor wants three). `persistent` (`tests/helpers/stack-tells.ts`) counts a structural tell on any seed, and a statistical tell only when the same tell (storyline, class, key) is on at least two of the seeds. A generator that writes a shape the background does not shows it on most seeds; a draw that lands in a thin bucket on one seed does not land in the same one on the next (a tell that is chance with probability p on each seed repeats with p squared). Tested with planted lists in `hardening-seeds.test.ts`.
 
-| storyline | tells left (all phase 2c) |
-|---|---|
-| backup-job | id 1, queue 1 |
-| crypto-miner | queue 3 |
-| firewall-beacon | queue 2 |
-| insider-exfil | queue 2 |
-| it-admin | queue 1 |
-| password-spray | queue 2 |
-| phish-chain | queue 2 |
-| smart-tv | none |
-| ssh-key | id 1, queue 2 |
-| travel-ssh | queue 1 |
-| waf-burst | id 2 |
+The detector's loosenings, each with a planted tell in `hardening-seeds.test.ts` or `hardening-sweep.test.ts` that is still caught:
 
-20 tells: queue 16, id 4; value, rule, count, fanout, cadence, size, time, lag and join are 0 on the sweep company (phase 2c: queue, id, and whatever join shows on other seeds). The classes the sweep asserts without the gate: value and rule (2a), and count, fanout, cadence, size, time and lag (2b), in `hardening-sweep.test.ts` for every storyline of `HARDENED_STORYLINES`. Counts are the numbers on the 14-day sweep company; other seeds leave a handful of tells at a statistical floor (a bucket with two background rows where three are wanted): seed 7 showed 8 (time 4, lag 2, value 2), seed 21 showed 12 (count 7, lag 2, time 2, cadence 1); 2c should look at them again.
+| rule | why | planted tell still caught |
+|---|---|---|
+| a queue item's disposition, storyline and lines are not compared | they are the truth (the answer, the generator's provenance), never public; the answers stay the same (R4) and a storyline's item has no `lines` by construction. What an analyst can compute stays: alerts, span, rules, entity, hour, a covering change, items per entity | a span no background item is near |
+| a measure in log2 buckets (lag, size, queue span, ingest lag) is judged with the buckets either side | a gap of 60 s against background gaps of 70 s is a bucket's edge | a span four buckets from the background's |
+| an actor the storyline lifts over the largest background-only actor by at most a quarter (`TOP_SLACK` 1.25) is the background's own | the 100+ bucket's edge: a sensor with 100 findings and 101 with the storyline's | 98 rows made 158 |
+| a wazuh alert's id is ordered by the whole id (`secs.index`), not the index alone; contiguity is not judged for it | the index starts over every day, so ids of different days collided; an id that is its row's time sits beside its neighbours in time by construction | an id out of time order |
+| the background's own ids are judged like the storyline's, by the background rows around them (never itself) | SafeLine numbers a day's events by the order they were drawn, not by time: the background is out of time order within a day as much as a storyline | a block of storyline ids next to each other |
+
+## Status (phase 2c: the red list on the hardened build; phase 1 had 739 tells, 2a 308, 2b 20)
+
+Seed 15 (the sweep company) shows no tell. Other seeds leave a few statistical tells at a floor, none on two seeds (the tolerance below): seed 3 two, 7 three, 11 one, 21 one, 42 one (8 tells over the six seeds, mostly crypto-miner's time buckets of its Suricata alert; 0 counted). All eleven storylines are hardened and asserted in every class: `hardening-sweep.test.ts` (seed 15), `hardening-seeds.test.ts` (seeds 7, 21, 42 ungated; 3, 7, 11, 15, 21, 42 and the large company gated).
+
+## Phase 2c: queue, id, multi-seed
+
+**Queue.** The sweep's red list per seed before the fixes: seed 3 35 tells, 7 31, 11 38, 15 20, 21 33, 42 28 (queue and id on every seed; waf-burst id, sec0 and value on most; the 100+ detection-finding count on 4; others at a floor). A storyline's queue items had spans no decoy had: the decoys cut the chain into pairs of neighbours, so a decoy never held the two alerts a few seconds or minutes apart that a storyline's item holds (the file run and the Suricata alert seven seconds later; the sign-in and the upload five minutes later). Now the decoys' singles within six minutes of the one before stay together (up to four to a cluster), and a series that starts within six minutes of such a cluster stays with it half the time (a command, then the traffic it starts: the background has hosts that make a connection right after an alert); a hostile storyline has four covers (three before) at the hours the storyline is within one (three before), so a time bucket the storyline writes has background rows. Queue items 391 on the sweep company (seed 15; it was 427).
+
+**Ids.** A decoy's SafeLine attack events are the next numbers of the day's series (they were 20 and more above it, a hole a reader could see); the first cover of the scanner is the storyline's own scanner back on another night, so its address is the background's too; the burst starts a few seconds into the night's first minute (the scheduled shift cannot move a SafeLine event off the whole second when a request follows within seconds). The wazuh alert ids were numbered over background, storyline and decoys together by time already: the tell was the detector's (above).
+
+**Red lists after.** Per seed: 3: 2 tells, 7: 3, 11: 1, 15: 0, 21: 1, 42: 1, none on two seeds. On the 30-day, 200-user company (seeds 15 and 42; the gigabyte lake does not fit the whole sweep in memory, so its queue and id classes are judged, the other classes on the sweep company): no queue or id tell; queue 654 and 638 items (cap 1,000; 691 before this phase); the default lake is 1,030,582,272 bytes, the hardened lake 1,045,741,568 (1.5 per cent more), the build 75 s (the default 72 s). The gated multi-seed run takes about 210 s; the ungated seeds test about 26 s.
 
 ## Phase 2b: cadence, count, fan-out, size, time, lag
 

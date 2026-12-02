@@ -30,7 +30,8 @@ const VOLATILE = new Set(["id", "number", "ingested_at"]);
 const sig = (r: Row): string => JSON.stringify(Object.entries(r).filter(([k]) => !VOLATILE.has(k)).sort());
 
 /** Reads a built stack lake and labels each row with the storyline that placed it (null for the background). */
-export function labelLake(dir: string): Labeled {
+/** `only` names the tables to read (a lake too large for the whole sweep: the queue and id classes need a handful of them); every other table is left out of the labelled lake. */
+export function labelLake(dir: string, only?: readonly string[]): Labeled {
   const db = new Database(join(dir, "lake.sqlite"), { readonly: true });
   try {
     const params = JSON.parse((db.query("SELECT value FROM _lake_meta WHERE key = 'params'").get() as { value: string }).value) as SynthParams;
@@ -39,6 +40,7 @@ export function labelLake(dir: string): Labeled {
     const tables = new Map<string, Lab[]>();
     let want = 0, found = 0;
     for (const t of tablesOf("stack")) {
+      if (only !== undefined && !only.includes(t.name)) continue;
       const lake = db.query(`SELECT * FROM "${t.name}" ORDER BY rowid`).all() as Row[];
       const labs: Lab[] = lake.map((r) => ({ r, sid: null }));
       const bag = new Map<string, Lab[]>();
@@ -99,13 +101,17 @@ const isInternal = (ip: string): boolean => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|
  * peers is not conspicuous (a count cannot go below one): the one-sided test is the "the storyline's host has the most rows" an analyst sorts for. Fewer than three
  * peers: the bucket rule alone. The generator aims lower than this (between the median and the 95th percentile); the detector flags only the extreme.
  */
-interface Kinded { cls: Cls; story: Map<string, Set<string>>; bg: Map<string, number>; bgTotal: number; bgRaw: number[]; storyRaw: Map<string, Map<string, number>> }
+interface Kinded { cls: Cls; story: Map<string, Set<string>>; bg: Map<string, number>; bgTotal: number; bgRaw: number[]; loneRaw: number[]; storyRaw: Map<string, Map<string, number>> }
+/** An actor the storyline lifts over the largest background-only actor by at most this factor is not separated by it (a bucket's edge). */
+export const TOP_SLACK = 1.25;
 class Tally {
   readonly kinds = new Map<string, Kinded>();
   /** `raw` is the actor's unbucketed count or fan-out (count and fanout classes): a storyline's actor inside the peers' central range is no tell even where its bucket has no peer. */
-  add(cls: Cls, kind: string, value: string, sids: Iterable<string | null>, raw?: number): void {
+  add(cls: Cls, kind: string, value: string, sids: Iterable<string | null>, raw?: number, lone?: number): void {
     let k = this.kinds.get(kind);
-    if (k === undefined) { k = { cls, story: new Map(), bg: new Map(), bgTotal: 0, bgRaw: [], storyRaw: new Map() }; this.kinds.set(kind, k); }
+    if (k === undefined) { k = { cls, story: new Map(), bg: new Map(), bgTotal: 0, bgRaw: [], loneRaw: [], storyRaw: new Map() }; this.kinds.set(kind, k); }
+    // `lone` is the actor's count without the storyline's rows: every actor, the storyline's included, is one of the background's peers at that size
+    if (raw !== undefined) k.loneRaw.push(lone ?? raw);
     const ids = [...sids].filter((x): x is string => x !== null);
     if (ids.length === 0) { k.bg.set(value, (k.bg.get(value) ?? 0) + 1); k.bgTotal++; if (raw !== undefined) k.bgRaw.push(raw); return; }
     let s = k.story.get(value);
@@ -121,13 +127,18 @@ class Tally {
       const peers = [...k.bgRaw].sort((a, b) => a - b);
       const at = (q: number): number => peers[Math.floor(q * (peers.length - 1))]!;
       for (const [value, ids] of k.story) {
-        const n = k.bg.get(value) ?? 0;
+        // a measure in log2 buckets (a gap, a size, a span) is judged with the buckets either side of it: a gap of 60 s against background gaps of 70 s is a bucket's edge, not a separation
+        const m = /^2\^(\d+)$/.exec(value);
+        const n = m === null ? k.bg.get(value) ?? 0 : [-1, 0, 1].reduce((a, d) => a + (k.bg.get(`2^${Number(m[1]) + d}`) ?? 0), 0);
         if (floorOk(n, k.bgTotal)) continue;
         const key = `${kind}|${value}`;
         for (const id of ids) {
           if (INTENDED_SIGNALS.some((s) => s.storylines.includes(id) && key.startsWith(s.feature))) continue;
           const raw = k.storyRaw.get(value)?.get(id);
           if (raw !== undefined && peers.length >= 3 && raw <= peers[peers.length - 1]!) continue;
+          // an actor that is already the largest (or within a quarter of it) without the storyline is where it is for its own reasons: the storyline's rows lift it over the
+          // largest background-only actor by no more than a quarter, a bucket's edge (100 rows against 101) and not a separation
+          if (raw !== undefined && k.loneRaw.length >= 3 && raw <= TOP_SLACK * Math.max(...k.loneRaw)) continue;
           out.push({ storyline: id, cls: k.cls, key, detail: `${n} of ${k.bgTotal} background${raw === undefined ? "" : `; ${raw} against peers ${peers.length > 0 ? `${at(0.05)}..${at(0.5)}..${at(0.95)}` : "none"}`}` });
         }
       }
@@ -267,7 +278,7 @@ export function sweep(L: Labeled, opts: SweepOptions = {}): Tell[] {
       const population = groups.size > FLOOR_ROWS;
       // an actor the storyline does not move out of its bucket (a value the background writes by the hundred, a sudo target such as root, a gateway) is the background's own: it would be where it is without the storyline
       const lone = (g: Lab[]): Lab[] => g.filter((l) => l.sid === null);
-      if (want("count") && population) for (const g of groups.values()) T.add("count", `count:${a.key}`, countB(g.length), countB(g.length) === countB(lone(g).length) ? [] : g.map((l) => l.sid), g.length);
+      if (want("count") && population) for (const g of groups.values()) T.add("count", `count:${a.key}`, countB(g.length), countB(g.length) === countB(lone(g).length) ? [] : g.map((l) => l.sid), g.length, lone(g).length);
       if (want("fanout") && population) for (const b of ac) {
         if (b === a) continue;
         // judged among the actors that write the partner column at all (a column only one host's rows have is that host's, not an attribute of the population)
@@ -275,7 +286,7 @@ export function sweep(L: Labeled, opts: SweepOptions = {}): Tell[] {
         if (wrote.length <= FLOOR_ROWS) continue;
         for (const { g, partners } of wrote) {
           const without = new Set(lone(g).flatMap((l) => { const v = cellsOf(table, l).get(b.name); return v === undefined ? [] : [String(v)]; }));
-          T.add("fanout", `fanout:${a.key}->${b.name}`, countB(partners.size), countB(partners.size) === countB(without.size) ? [] : g.map((l) => l.sid), partners.size);
+          T.add("fanout", `fanout:${a.key}->${b.name}`, countB(partners.size), countB(partners.size) === countB(without.size) ? [] : g.map((l) => l.sid), partners.size, without.size);
         }
       }
       if (tcol === null || !(want("lag") || want("cadence"))) continue;
@@ -320,54 +331,66 @@ export function sweep(L: Labeled, opts: SweepOptions = {}): Tell[] {
 
   // ---- ids: numbered ids over background and storyline rows
   if (want("id")) {
-    const seqOf = (table: string, col: string, v: unknown): number | null => {
+    // an alert's id is its own second and its place in the day (`secs.index`): ordered by the whole id, not the index alone (the index starts over every day)
+    const seqOf = (table: string, v: unknown): number | null => {
       const s = String(v);
-      if (table === "wazuh_alerts") { const m = /\.(\d+)$/.exec(s); return m === null ? null : Number(m[1]); }
+      if (table === "wazuh_alerts") { const n = Number(s); return Number.isFinite(n) ? n : null; }
       const m = /(\d+)$/.exec(s);
       return m === null ? null : Number(m[1]);
     };
     const idCols: [string, string, string][] = [["wazuh_alerts", "id", "timestamp"], ["safeline_attack_events", "id", "event_time"], ["waf_requests", "event_id", "event_time"], ["itsm_change_request", "number", "opened_at"]];
     for (const [table, col, tcol] of idCols) {
-      const labs = (L.tables.get(table) ?? []).map((l) => ({ l, id: seqOf(table, col, l.r[col]), t: tsOf(l.r[tcol]) ?? 0 })).filter((x) => x.id !== null) as { l: Lab; id: number; t: number }[];
+      const labs = (L.tables.get(table) ?? []).map((l) => ({ l, id: seqOf(table, l.r[col]), t: tsOf(l.r[tcol]) ?? 0 })).filter((x) => x.id !== null) as { l: Lab; id: number; t: number }[];
       // waf rows share an event id: one id a request group, so judge the distinct ids
       const byId = new Map<number, { sids: Set<string | null>; t: number }>();
       for (const x of labs) { const e = byId.get(x.id) ?? { sids: new Set<string | null>(), t: x.t }; e.sids.add(x.l.sid); e.t = Math.min(e.t, x.t); byId.set(x.id, e); }
       const ids = [...byId].map(([id, e]) => ({ id, t: e.t, sid: [...e.sids].find((s) => s !== null) ?? null })).sort((a, b) => a.id - b.id);
-      // (1) contiguity: a storyline whose ids sit next to each other in the sequence
-      const per = new Map<string, { n: number; adj: number }>();
-      ids.forEach((x, i) => { if (x.sid === null) return; const p = per.get(x.sid) ?? { n: 0, adj: 0 }; p.n++; if (ids[i - 1]?.sid === x.sid || ids[i + 1]?.sid === x.sid) p.adj++; per.set(x.sid, p); });
-      for (const [sid, p] of per) if (p.n >= 3 && p.adj / p.n >= 0.8) extra.push({ storyline: sid, cls: "id", key: `id:contiguous-block|${table}.${col}`, detail: `${p.adj} of ${p.n} ids next to each other` });
-      // (2) time order: the background's ids run with time (up or down); a storyline id out of that order
+      // (1) contiguity: a storyline whose ids sit next to each other in the sequence. An id that is its row's time (an alert's) sits next to its neighbours in time by construction: not judged
+      if (table !== "wazuh_alerts") {
+        const per = new Map<string, { n: number; adj: number }>();
+        ids.forEach((x, i) => { if (x.sid === null) return; const p = per.get(x.sid) ?? { n: 0, adj: 0 }; p.n++; if (ids[i - 1]?.sid === x.sid || ids[i + 1]?.sid === x.sid) p.adj++; per.set(x.sid, p); });
+        for (const [sid, p] of per) if (p.n >= 3 && p.adj / p.n >= 0.8) extra.push({ storyline: sid, cls: "id", key: `id:contiguous-block|${table}.${col}`, detail: `${p.adj} of ${p.n} ids next to each other` });
+      }
+      // (2) time order: an id lies between the ids of the rows around it in time. Every row is judged the same way, the background's too, by the BACKGROUND rows before and after it
+      // (never itself): a numbering that is not in time order within a day (SafeLine's, by the order the day's events were drawn) is out of order for the background as well
       const bg = ids.filter((x) => x.sid === null).sort((a, b) => a.t - b.t);
       if (bg.length >= 10) {
-        let up = 0;
-        for (let i = 1; i < bg.length; i++) if (bg[i]!.id > bg[i - 1]!.id) up++;
-        const dir = up >= bg.length / 2 ? 1 : -1;
-        const between = (x: { id: number; t: number }): boolean => {
+        const between = (x: { id: number; t: number; sid: string | null }): boolean => {
           let lo = 0; while (lo < bg.length && bg[lo]!.t < x.t) lo++;
-          const a = bg[lo - 1], b = bg[lo];
+          let hi = lo;
+          if (x.sid === null) while (hi < bg.length && bg[hi]!.id === x.id) hi++;
+          const a = bg[lo - 1], b = bg[hi];
           if (a === undefined || b === undefined) return true;
-          const lowId = dir === 1 ? a.id : b.id, highId = dir === 1 ? b.id : a.id;
-          return x.id >= Math.min(lowId, highId) - 0 && x.id <= Math.max(lowId, highId) + 0;
+          return x.id >= Math.min(a.id, b.id) && x.id <= Math.max(a.id, b.id);
         };
         for (const x of ids) T.add("id", `id:in-time-order|${table}.${col}`, String(between(x)), [x.sid]);
       }
     }
   }
 
-  // ---- queue items: size and shape
-  if (want("queue")) for (const it of L.queue) {
-    const sid = it.storyline === null ? null : it.storyline;
-    const span = (Date.parse(it.last) - Date.parse(it.first)) / 1000;
-    T.add("queue", "queue:alerts", countB(it.alerts.length), [sid]);
-    T.add("queue", "queue:span", log2b(span), [sid]);
-    T.add("queue", "queue:rules", String(it.rules.length), [sid]);
-    T.add("queue", "queue:entity", it.entity.type, [sid]);
-    T.add("queue", "queue:disposition", it.disposition, [sid]);
-    for (const r of it.rules) T.add("queue", "queue:rule", r, [sid]);
-    T.add("queue", "queue:lines", String(it.lines.length), [sid]);
-    const d = new Date(it.first);
-    T.add("queue", "queue:tod3", String(Math.floor(d.getUTCHours() / 3)), [sid]);
+  // ---- queue items: what an analyst can compute from the lake (the alerts, the entity, the rules, the times, a covering change). An item's disposition, storyline and
+  // lines are the TRUTH's (the answer and the generator's provenance, never public): they are not features of the item and are not compared (a storyline's item is the
+  // one that escalates, by the answers staying the same, R4; its `lines` are empty by construction).
+  if (want("queue")) {
+    const windows = new Map<string, [number, number][]>();
+    for (const l of L.tables.get("itsm_change_request") ?? []) if (l.r.approval === "approved") { const k = String(l.r.cmdb_ci); const w = windows.get(k) ?? []; w.push([tsOf(l.r.start_date) ?? 0, tsOf(l.r.end_date) ?? 0]); windows.set(k, w); }
+    const items = new Map<string, number>();
+    for (const it of L.queue) items.set(`${it.entity.type}:${it.entity.value}`, (items.get(`${it.entity.type}:${it.entity.value}`) ?? 0) + 1);
+    for (const it of L.queue) {
+      const sid = it.storyline === null ? null : it.storyline;
+      const span = (Date.parse(it.last) - Date.parse(it.first)) / 1000;
+      T.add("queue", "queue:alerts", countB(it.alerts.length), [sid]);
+      T.add("queue", "queue:span", log2b(span), [sid]);
+      T.add("queue", "queue:rules", String(it.rules.length), [sid]);
+      T.add("queue", "queue:entity", it.entity.type, [sid]);
+      for (const r of it.rules) T.add("queue", "queue:rule", r, [sid]);
+      const d = new Date(it.first);
+      T.add("queue", "queue:tod3", String(Math.floor(d.getUTCHours() / 3)), [sid]);
+      const at = d.getTime();
+      T.add("queue", "queue:covered", String(it.entity.type === "host" && (windows.get(it.entity.value) ?? []).some(([a, b]) => at >= a && at <= b)), [sid]);
+      // an entity's items: a storyline's host with many more items than the others is a tell (its share is judged as a count)
+      T.add("queue", "queue:entity-items", countB(items.get(`${it.entity.type}:${it.entity.value}`)!), [sid]);
+    }
   }
 
   // ---- joins
@@ -431,6 +454,29 @@ function joinTells(L: Labeled, T: Tally): void {
   const fileIdx = new TimeIndex(); for (const l of rows("ocsf_file_activity")) fileIdx.add(String(l.r.agent_name), tsOf(l.r.time) ?? 0); fileIdx.seal();
   for (const l of vulnHosts) { const t = tsOf(l.r.time) ?? 0; add("vuln->file", l, fileIdx.has(String(l.r.resource_name), t, t + 2 * 86_400_000)); }
   for (const l of rows("ocsf_file_activity")) { const t = tsOf(l.r.time) ?? 0; add("file->exec", l, execByName.has(String(l.r.agent_name), t, t + 5 * MIN)); }
+}
+
+/**
+ * The classes that are statistics of a sample, not structure: a count, a fan-out, a time bucket, a lag, a cadence, a size, a queue item's shape. On any one seed a
+ * storyline's actor, hour or gap can land in a bucket the background happens to leave with two rows where the floor wants three (a draw, not a tell). A value, a
+ * rule, an id or a join is structure: a literal the background never writes, an id out of the sequence, a relation only the storyline has.
+ */
+export const STATISTICAL: readonly Cls[] = ["count", "fanout", "time", "lag", "cadence", "size", "queue"];
+
+/**
+ * The tolerance over several seeds. A structural tell (value, rule, id, join) counts on any seed. A statistical tell counts only when the same tell (storyline,
+ * class, key) is present on at least `minSeeds` of the seeds: a draw that lands in a thin bucket on one seed does not land in the same one on the next, while a
+ * generator that writes a shape the background does not shows it on most seeds. (`minSeeds` 2: with k seeds a chance tell must repeat; a tell that is chance on
+ * every seed with probability p has a chance p^2 of being counted.) Returns the counted tells, each with the seeds it was seen on.
+ */
+export function persistent(perSeed: readonly { seed: number; tells: readonly Tell[] }[], minSeeds = 2): (Tell & { seeds: number[] })[] {
+  const by = new Map<string, Tell & { seeds: number[] }>();
+  for (const { seed, tells } of perSeed) for (const t of tells) {
+    const k = `${t.storyline}|${t.cls}|${t.key}`;
+    const e = by.get(k);
+    if (e === undefined) by.set(k, { ...t, seeds: [seed] }); else if (!e.seeds.includes(seed)) e.seeds.push(seed);
+  }
+  return [...by.values()].filter((t) => !STATISTICAL.includes(t.cls) || t.seeds.length >= minSeeds).sort((a, b) => (a.storyline + a.cls + a.key < b.storyline + b.cls + b.key ? -1 : 1));
 }
 
 /** The sweep's tells grouped by storyline and class, as one line each: the red list. */

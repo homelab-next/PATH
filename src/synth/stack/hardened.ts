@@ -139,6 +139,8 @@ function reshape(s: Storyline, r: Rng): Shaped {
   const params = { ...s.params };
   // a scanner's bursts run one after another: a burst that runs longer than its manifest pushes the bursts after it back (the bursts never overlap)
   const pushes: { end: number; delta: number }[] = [];
+  // and the night's first event is not on a whole minute (the scheduled shift cannot move a SafeLine event off the whole second when the next request follows it within seconds): its burst starts a few seconds in
+  const secs = PUSH.has(s.id) ? r.int(1, 59) * S : 0;
   s.events.forEach((e0, i) => {
     const key = seriesKey(e0);
     let d: Draw | null = null;
@@ -154,7 +156,7 @@ function reshape(s: Storyline, r: Rng): Shaped {
         if (PUSH.has(s.id)) pushes.push({ end: e0.at_ms + (rp.count! - 1) * rp.every_s * S, delta: Math.max(0, (d.count - 1) * d.every - (rp.count! - 1) * rp.every_s) * S });
       }
     }
-    const e: EventSpec = PUSH.has(s.id) ? { ...e0, at_ms: e0.at_ms + pushes.filter((x) => x.end < e0.at_ms).reduce((a, x) => a + x.delta, 0) } : e0;
+    const e: EventSpec = PUSH.has(s.id) ? { ...e0, at_ms: e0.at_ms + pushes.filter((x) => x.end < e0.at_ms).reduce((a, x) => a + x.delta, 0) + (e0.at_ms >= DAY ? secs : 0) } : e0;
     const fields = isKind(e) ? e.fields : null;
     const base = fields === null ? [] : SIZE_FIELDS.flatMap((f) => { const v = numberOf(fields[f], s); return v === null ? [] : [[f, v] as const]; });
     if (base.length === 0) {
@@ -260,15 +262,22 @@ const PARAM_HOSTS: Readonly<Record<string, Readonly<Record<string, Record<string
 
 /**
  * The cast of one occurrence: members drawn fresh from the pools (hosts, users, devices), the literals the group shares (an outside address, a hash) from `shared`,
- * a fresh guid for each guid, a SafeLine attack event number of its own above the background's and the storyline's (on the day the event falls).
+ * a fresh guid for each guid, a SafeLine attack event number of its own: the next of the day's series after the background's, the storylines' and the earlier decoys' (on the day the event falls).
  */
-function occurrenceCast(s: Storyline, c: Record<string, Member[]>, r: Rng, company: Company, startMs: number, occ: number): Record<string, Member[]> {
+function occurrenceCast(s: Storyline, c: Record<string, Member[]>, r: Rng, company: Company, startMs: number, occ: number, taken: Set<string>): Record<string, Member[]> {
   for (const [name, spec] of Object.entries(s.cast)) {
     if (spec.pick === "guid") c[name] = c[name]!.map(() => ({ value: drawGuid(r) }));
     else if (spec.pick === "waf_event") {
       const first = s.events.find((e) => !isKind(e) && e.table === "safeline_attack_events")!;
       const day = Math.floor((startMs + first.at_ms - dayStart(company.params, 0)) / DAY);
-      c[name] = c[name]!.map((_, i) => ({ id: String(safelineEventId(day, safelineNoiseCount(company) + 20 + occ * 4 + i)) }));
+      // the next numbers of the day's series after the background's and every storyline's and decoy's before it: the series has no hole a reader could see
+      let next = safelineNoiseCount(company);
+      c[name] = c[name]!.map(() => {
+        while (next < 1000 && taken.has(`waf:${safelineEventId(day, next)}`)) next++;
+        const v = safelineEventId(day, next++);
+        taken.add(`waf:${v}`);
+        return { id: String(v) };
+      });
     }
   }
   return c;
@@ -326,7 +335,7 @@ export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs
   const storyPicks = hardenedPicks(s0.id, p.seed, sid);
   const leader = new Map<number, Record<string, Member[]>>();
   const hosts = candidates("host", company);
-  const covers = COVERS[s.id] ?? (cfg.mode === "replay" ? 2 : 3);
+  const covers = COVERS[s.id] ?? (cfg.mode === "replay" ? 2 : 4);
   const cover = (j: number): boolean => j < covers;
   for (let j = 0; j < covers + GROUP * (GROUPS_OF[s.id] ?? GROUPS); j++) {
     const g = cover(j) ? -1 : Math.floor((j - covers) / GROUP);
@@ -365,7 +374,8 @@ export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs
     const c = clone(got.cast);
     for (const [name, spec] of Object.entries(sj.cast)) {
       // a cover is the storyline's own cast (but another scanner, where the storyline names one); an alternative shares its group's outside addresses and hashes
-      if (cover(j)) { if (cfg.swap?.includes(name) !== true) c[name] = clone({ x: cast[name]! }).x!; continue; }
+      // (the first cover of a scanner is the storyline's own scanner back on another night: its address is the background's too)
+      if (cover(j)) { if (cfg.swap?.includes(name) !== true || j === 0) c[name] = clone({ x: cast[name]! }).x!; continue; }
       if (SHARED.has(spec.pick) && cfg.swap?.includes(name) !== true && leader.has(g)) c[name] = clone({ x: leader.get(g)![name]! }).x!;
     }
     if (!cover(j) && !leader.has(g)) leader.set(g, c);
@@ -383,7 +393,7 @@ export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs
       if (days.length === 0) continue;
       const d = r.pick(days);
       const start = dayStart(p, d) + ((s.start.hour + r.int(-3, 4) + 24) % 24) * H + r.int(0, 29) * MIN;
-      const cc = occurrenceCast(sj, c, r, company, start, j);
+      const cc = occurrenceCast(sj, c, r, company, start, j, dd.used);
       const shift = stackShift(sj, start, cc, stream(p.seed, `stack:hardened:shape:${sid}:${j}`));
       const o = cover(j) ? original() : leaf;
       const byTable = new Map<string, { row: Row; ms: number }[]>();
@@ -400,20 +410,32 @@ export function hardenedDecoys(s0: Storyline, s: Storyline, sid: string, startMs
       const byTag = new Map<string, number[]>();
       for (const i of order) { const t = tags[i] ?? null; if (t === null) clusters.push([i]); else { const a = byTag.get(t) ?? []; a.push(i); byTag.set(t, a); } }
       clusters.push(...byTag.values());
-      for (let n = 0; n + 1 < clusters.length; n++) {
-        const a = clusters[n]!, b = clusters[n + 1]!;
-        if (a.length === 1 && b.length === 1 && sj.events[b[0]!]!.at_ms - sj.events[a[0]!]!.at_ms <= 2 * H && r.chance(1)) { a.push(b[0]!); clusters.splice(n + 1, 1); }
+      // neighbours of the chain stay together: events within six minutes of the one before (a file written and run, a lookup and its alert, a sign-in and the command after it), up to four to a cluster, so a decoy's queue items have the spans a storyline's have (a series stays a cluster of its own)
+      const singles = clusters.filter((c) => c.length === 1 && tags[c[0]!] === null).map((c) => c[0]!).sort((x, y) => sj.events[x]!.at_ms - sj.events[y]!.at_ms);
+      const rest = clusters.filter((c) => !(c.length === 1 && tags[c[0]!] === null));
+      const runs: number[][] = [];
+      for (const i of singles) {
+        const cur = runs[runs.length - 1];
+        if (cur !== undefined && cur.length < 4 && sj.events[i]!.at_ms - sj.events[cur[cur.length - 1]!]!.at_ms <= 6 * MIN) cur.push(i); else runs.push([i]);
       }
+      // a series that starts within six minutes of a run's last event (a command, then the traffic it starts) now and then stays with it: the background has hosts that make a connection right after an alert
+      const at = (i: number): number => sj.events[i]!.at_ms;
+      for (const cl of rest.filter((c) => c.every((i) => tags[i] !== null))) {
+        const t0 = Math.min(...cl.map(at));
+        const run = [...runs].reverse().find((x) => at(x[x.length - 1]!) <= t0 && t0 - at(x[x.length - 1]!) <= 6 * MIN);
+        if (run !== undefined && r.chance(0.5)) { run.push(...cl); rest.splice(rest.indexOf(cl), 1); }
+      }
+      clusters.splice(0, clusters.length, ...runs, ...rest);
       const days = r.shuffle(free(1, cover(j)));
       if (days.length === 0) continue;
-      const cc = occurrenceCast(sj, c, r, company, startMs, j);
+      const cc = occurrenceCast(sj, c, r, company, startMs, j, dd.used);
       clusters.forEach((cl, n) => {
         const first = Math.min(...cl.map((i) => sj.events[i]!.at_ms));
         const scan = cl.some((i) => { const e = sj.events[i]!; return !isKind(e) && e.table === "ocsf_vulnerability_finding"; });
         const weekdays = scan ? days.filter((x) => { const d = new Date(dayStart(p, x)).getUTCDay(); return d !== 0 && d !== 6; }) : days;
         const d = (weekdays.length > 0 ? weekdays : days)[n % (weekdays.length > 0 ? weekdays : days).length]!;
-        // a cover is seen at the hours the storyline is (within three), an alternative at any hour
-        const hour = cover(j) ? (Math.floor((((startMs + first) % DAY) + DAY) % DAY / H) + r.int(-3, 3) + 24) % 24 : r.int(0, 23);
+        // a cover is seen at the hours the storyline is (within one), an alternative at any hour
+        const hour = cover(j) ? (Math.floor((((startMs + first) % DAY) + DAY) % DAY / H) + r.int(-1, 1) + 24) % 24 : r.int(0, 23);
         // on the minute the storyline's own offsets are (a time on a whole minute or second moves off it by the stack's shift, as the storyline's do)
         const at = dayStart(p, d) + hour * H + r.int(0, 59) * MIN + (((first % MIN) + MIN) % MIN);
         // the storyline's whole schedule bounds each shift (a time never passes the next scheduled one), as it does for the storyline's own times

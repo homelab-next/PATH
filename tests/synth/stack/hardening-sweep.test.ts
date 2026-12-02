@@ -167,8 +167,20 @@ describe("the hardened build: counts, fan-out, cadence, sizes, times and lags ar
   });
 });
 
-// ---- the gated suite: the sweep against a hardened build. RED by design in phase 1.
-describe.skipIf(!HARD)("the hardened build shows no tell (HARDENED_SWEEP=1; red until phase 2)", () => {
+// ---- phase 2c: the queue, id and join classes of the hardened build (seed 15; hardening-seeds.test.ts holds the other seeds)
+const PHASE_2C: Cls[] = ["queue", "id", "join"];
+describe("the hardened build: the queue, the ids and the joins are the background's (phase 2c)", () => {
+  for (const id of HARDENED_STORYLINES) {
+    test(`${id}: no queue item, id or cross-table relation separates it from the background`, () => {
+      const mine = labelled.get("hardened")!.tells.filter((t) => t.storyline === id && PHASE_2C.includes(t.cls));
+      expect(mine.map((t) => `${t.cls} ${t.key} (${t.detail})`).slice(0, 40), id).toEqual([]);
+    });
+  }
+  test("the queue stays under its cap", () => { expect(labelled.get("hardened")!.L.queue.length).toBeLessThan(1000); });
+});
+
+// ---- the gated suite: the sweep against a hardened build (every class, seed 15; zero tells since phase 2c).
+describe.skipIf(!HARD)("the hardened build shows no tell (HARDENED_SWEEP=1)", () => {
   beforeAll(() => {
     const h = labelled.get("hardened")!;
     console.log(`HARDENED SWEEP RED LIST (${h.tells.length} tells)\n${redList(h.tells)}`);

@@ -180,9 +180,9 @@ describe("the decoys", () => {
     const host = String(cm.cast.srv![0]!.name);
     const flowsOn = (rows: Record<string, unknown>[]) => rows.filter((r) => r.decoder_name === "zeek-conn" && r.agent_name !== undefined).length;
     expect(flowsOn(cm.rows.get("wazuh_events")!)).toBeGreaterThanOrEqual(15);
-    // the storyline's own sensor sees the covers' flows (three of each of three covers at most), not its beacon again
+    // the storyline's own sensor sees the covers' flows (three of each of four covers at most), not its beacon again
     const ownSide = (cm.decoy!.rows.get("wazuh_events") ?? []).filter((r) => r.decoder_name === "zeek-conn" && String(r.data_json).includes(String(cm.cast.srv![0]!.ip)));
-    expect(ownSide.length, host).toBeLessThanOrEqual(9);
+    expect(ownSide.length, host).toBeLessThanOrEqual(12); // four covers (phase 2c) of three flows each
     // the chain is never whole in one decoy day: the file written, the pool looked up and the series' flows are not all on one host's day
     const days = new Map<string, Set<string>>();
     for (const r of cm.decoy!.rows.get("wazuh_events") ?? []) {
@@ -202,7 +202,12 @@ describe("the decoys", () => {
     expect(ids.size).toBe(events.length);
     const own = String(pl.rows.get("safeline_attack_events")![0]!.id);
     expect(ids.has(own)).toBe(false);
-    for (const e of events) expect(String(e.ip)).not.toBe(String(pl.rows.get("safeline_attack_events")![0]!.ip));
+    // the first cover is the storyline's own scanner back on another night (its address is the background's too), every other burst another scanner's
+    const mine = String(pl.rows.get("safeline_attack_events")![0]!.ip);
+    expect(events.filter((e) => String(e.ip) === mine).length).toBeGreaterThanOrEqual(1);
+    expect(events.filter((e) => String(e.ip) !== mine).length).toBeGreaterThanOrEqual(3);
+    // numbered as the day's series goes on (no hole): the decoys' numbers sit within a few of the storyline's day's
+    for (const e of events) expect(Number(e.id) % 1000).toBeLessThan(40);
     for (const r of pl.decoy!.rows.get("waf_requests")!) expect(ids.has(String(r.event_id))).toBe(true);
     for (const e of events) expect(Number(e.end_at)).toBeGreaterThan(Number(e.start_at));
   });
