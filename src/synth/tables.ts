@@ -3,6 +3,7 @@
 // the columns a query looks a row up by, and how many background rows a day each holds.
 import type { Company } from "./company";
 import { layoutOf, type Layout, type SynthParams } from "./params";
+import { RESPONSE_ACTIONS } from "./effects/tables";
 import { EVIDENCE_TABLES, evidenceProjectedBytes } from "./evidence/tables";
 import { INSIDER_TABLES, insiderProjectedBytes } from "./insider/tables";
 import { ORG_TABLES, orgProjectedBytes } from "./org/tables";
@@ -109,8 +110,17 @@ const STACK_ORG_INSIDER_TABLES: readonly TableSpec[] = Object.freeze([...STACK_T
 const STACK_ORG_EVIDENCE_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES, ...EVIDENCE_TABLES].sort(BY_NAME_ORDER));
 const STACK_ORG_INSIDER_EVIDENCE_TABLES: readonly TableSpec[] = Object.freeze([...STACK_TABLES, ...ORG_TABLES, ...INSIDER_TABLES, ...EVIDENCE_TABLES].sort(BY_NAME_ORDER));
 
-/** The tables of a layout, in name order: TABLES for the generic layout, STACK_TABLES (src/synth/stack/tables.ts) for the stack, with `org` (stack only) the org tables too (src/synth/org/tables.ts), with `insider` (org only) the four insider tables (src/synth/insider/tables.ts), and with `evidence` (org only) the three evidence tables (src/synth/evidence/tables.ts). */
-export function tablesOf(layout: Layout, org = false, insider = false, evidence = false): readonly TableSpec[] {
+/** The tables of a layout, in name order: TABLES for the generic layout, STACK_TABLES (src/synth/stack/tables.ts) for the stack, with `org` (stack only) the org tables too (src/synth/org/tables.ts), with `insider` (org only) the four insider tables (src/synth/insider/tables.ts), and with `evidence` (org only) the three evidence tables (src/synth/evidence/tables.ts); with `effects` (stack only) the empty response_actions table (src/synth/effects/tables.ts). */
+export function tablesOf(layout: Layout, org = false, insider = false, evidence = false, effects = false): readonly TableSpec[] {
+  const base = baseTablesOf(layout, org, insider, evidence);
+  if (!effects || layout === "generic") return base;
+  let withEffects = EFFECTS_CACHE.get(base);
+  if (withEffects === undefined) { withEffects = Object.freeze([...base, RESPONSE_ACTIONS].sort(BY_NAME_ORDER)); EFFECTS_CACHE.set(base, withEffects); }
+  return withEffects;
+}
+const EFFECTS_CACHE = new Map<readonly TableSpec[], readonly TableSpec[]>();
+
+function baseTablesOf(layout: Layout, org: boolean, insider: boolean, evidence: boolean): readonly TableSpec[] {
   if (layout === "generic") return TABLES;
   if (!org) return STACK_TABLES;
   if (evidence) return insider ? STACK_ORG_INSIDER_EVIDENCE_TABLES : STACK_ORG_EVIDENCE_TABLES;

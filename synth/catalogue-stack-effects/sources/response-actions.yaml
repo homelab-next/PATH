@@ -1,0 +1,26 @@
+kind: source
+id: response-actions
+title: Response actions (what the simulator was told to do)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled register of response actions executed in a simulated setup: one row for each isolation of a host or disabling of an account a person ordered, with the action, its exact target, who ordered it and the ticket. Modelled: the owner's stack has no such table. A fresh lake holds no row; the workbench writes one when a person executes an action."
+answers:
+  - "was this host isolated or this account disabled, and when"
+  - "who ordered the action, and under which ticket"
+quality: "Modelled, not read from the owner's stack. Empty until an action is executed; one row for each executed action, written by the workbench, never by the generator. A row says that the simulated connector accepted the command and nothing about its effect: whether the activity of a host or an account stopped afterwards is read from the other sources, in the time after the action."
+tables:
+  - name: response_actions
+    about: "One row per executed response action; modelled on a response platform's action log."
+    time_column: null
+    columns:
+      - { name: ts, meaning: "When the action was executed, in the setup's simulated time, in UTC.", reveals: "Rows of other tables after this time may be changed by the action; rows before it are not." }
+      - { name: action, meaning: "isolate_host or disable_account.", reveals: "What was done." }
+      - { name: target, meaning: "The exact name of the host or account the action was taken on.", reveals: "The same name as in the other sources." }
+      - { name: actor, type: account, meaning: "The account of the person who ordered the action.", reveals: "An invented account." }
+      - { name: ticket, meaning: "The ticket the action belongs to.", reveals: "Free text of the case; may be empty." }
+      - { name: result, meaning: "The connector's answer: accepted.", reveals: "That the command was taken; not that it worked." }

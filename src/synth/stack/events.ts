@@ -25,7 +25,7 @@ const EPOCH_COLUMNS = new Set(["start_at", "end_at", "updated_at"]);
 const USE_A_KIND = "use kind: with on: and fields:, and its rows are rendered as the background's are";
 
 /** A stack storyline's event named by kind: `on` and `fields` hold templates until the storyline is placed. */
-export interface KindEventSpec { kind: string; at: string; at_ms: number; repeat: RepeatSpec | null; on: string; fields: Record<string, string | number>; lag?: { after_ms: number; until_ms: number } }
+export interface KindEventSpec { kind: string; at: string; at_ms: number; repeat: RepeatSpec | null; on: string; fields: Record<string, string | number>; lag?: { after_ms: number; until_ms: number }; beat?: string }
 
 interface Fail { fail(what: string): never }
 type Check = (text: string, path: string) => void;

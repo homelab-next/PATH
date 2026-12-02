@@ -1,0 +1,1 @@
+The storylines an effects build (`effects: true`, stack layout) places beside the stack's. Each is a stack storyline manifest with an `effects:` block (beats, their stops and what reveals a response beat) and a `beat:` key on the events that belong to a beat. They are added with the storylines of slice 25, task 2; a build with `effects` off reads nothing from this folder.

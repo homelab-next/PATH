@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { Registry } from "../catalogue/registry";
 import { makeCompany } from "./company";
 import { sourceHealthTruths } from "./health";
-import { buildLake } from "./lake";
+import { writeEffectTable, type EffectBeat, type EffectTable } from "./effects/table";
+import { effectsRefusal } from "./effects/limits";
+import { buildLake, EffectTagError } from "./lake";
 import { makeMess, type DropRule, type MessNote } from "./mess";
 import { checkParams, layoutOf, MAX_LAKE_BYTES, type Layout, type SynthParams } from "./params";
 import { evidenceRefusal } from "./evidence/limits";
@@ -14,11 +16,12 @@ import { insiderRefusal } from "./insider/limits";
 import { orgRefusal } from "./org/limits";
 import { populationItems, routingItems, variantItems } from "./org/routing";
 import { readOrgTruth, type OrgTruth } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_EFFECTS, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK_EFFECTS, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
 import { clearPatching, originMap, triageQueue } from "./stack/triage";
+import { EFFECTS_LIMITS } from "./effects/limits";
 import { projectedBytes } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
 
@@ -89,7 +92,7 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
  * triage truths (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened" | "effects">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean; effects?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const orgRefused = orgRefusal(p);
@@ -100,6 +103,9 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   if (evidenceRefused !== null) throw new SynthRefused(evidenceRefused);
   const projected = projectedBytes(p);
   if (projected > MAX_LAKE_BYTES) throw new SynthRefused(`the lake is projected at ${projected} bytes, over the limit of ${MAX_LAKE_BYTES}; take fewer days, hosts, users or less volume`);
+  const effectsRefused = effectsRefusal(p, projected);
+  if (effectsRefused !== null) throw new SynthRefused(effectsRefused);
+  const effects = p.effects === true;
   const existed = existsSync(dir);
   if (existed) {
     if (!lstatSync(dir).isDirectory()) throw new SynthRefused(`${dir} is not a folder`);
@@ -115,11 +121,20 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   if (p.insider === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG_INSIDER)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG_INSIDER);
   // an evidence build (org only) also copies the three modelled exhibit sources
   if (p.evidence === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG_EVIDENCE)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE);
+  // an effects build (stack only) also copies the modelled response-actions source and its pivot
+  if (effects) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_EFFECTS)) from.set(rel, SYNTH_CATALOGUE_STACK_EFFECTS);
   const copies = [...from.keys()].sort(byString);
   let stories: Storyline[];
   try {
-    stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout);
+    stories = loadStorylines(opts.storylines ?? FOLDERS[layout].storylines, layout, false, false, false, effects);
     // an org build also places the org folder's storylines (their ids are checked against the stack's: two with one id is refused)
+    // an effects build also places the effects folder's storylines (their ids are checked against the others')
+    if (effects && opts.storylines === undefined) {
+      const more = loadStorylines(SYNTH_STORYLINES_STACK_EFFECTS, layout, false, false, false, true);
+      const have = new Set(stories.map((x) => x.id));
+      for (const x of more) if (have.has(x.id)) throw new StorylineError(`storyline ${x.id}: two storylines have this id`);
+      stories = [...stories, ...more];
+    }
     if (p.org === true && opts.storylines === undefined) {
       const more = loadStorylines(SYNTH_STORYLINES_STACK_ORG, layout, true);
       const have = new Set(stories.map((x) => x.id));
@@ -181,7 +196,11 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     // no night's patching covers an alert the queue calls false or true (the covering-change rule), then the change numbers run over the period, the storylines' changes and the background's alike
     const clear = origins === null ? [] : [clearPatching(company, placed.placed, origins)];
     const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet, ...clear])] : [];
-    const built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms] });
+    let built: ReturnType<typeof buildLake>;
+    try { built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms], ...(effects ? { tags: placed.tags } : {}) }); } catch (e) {
+      if (e instanceof EffectTagError) throw new SynthRefused(e.message);
+      throw e;
+    }
     const triage = origins === null ? null : triageQueue(lake, company, placed.placed, origins);
     if (typeof triage === "string") throw new SynthRefused(triage);
 
@@ -232,6 +251,25 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
         writeFileSync(join(dir, `${t.storyline}.json`), bytes);
       }
       writeFileSync(join(dir, "queue.json"), `${JSON.stringify(triage.index, null, 2)}\n`);
+    }
+
+    if (effects) {
+      // the effect table, truth-side: which rows belong to which beat, what stops it; beats numbered b1.. in the placements' label order, then the manifest's
+      const beats: EffectBeat[] = [];
+      const ids = new Map<string, string>();
+      const label = [...placed.placed].filter((x) => x.beats !== undefined).sort((a, b) => byString(a.id, b.id));
+      for (const pl of label) for (const b of pl.beats!) ids.set(`${pl.id}/${b.name}`, `b${ids.size + 1}`);
+      for (const pl of label) {
+        for (const b of pl.beats!) {
+          const rows = built.tagged.filter((x) => x.tag === `${pl.id}/${b.name}`).sort((x, y) => byString(x.table, y.table) || x.rowid - y.rowid).map((x) => ({ table: x.table, rowid: x.rowid, ts: x.ts }));
+          if (rows.length > EFFECTS_LIMITS.rows_per_beat) throw new SynthRefused(`storyline ${pl.id}: beat ${b.name} holds ${rows.length} rows, more than ${EFFECTS_LIMITS.rows_per_beat}`);
+          beats.push({ id: ids.get(`${pl.id}/${b.name}`)!, storyline: pl.id, role: b.role, stops: b.stops, revealed_by: b.revealed_by === null ? null : ids.get(`${pl.id}/${b.revealed_by}`)!, rows });
+        }
+      }
+      const table: EffectTable = { format: 1, lake_digest: built.digest, beats };
+      let bytes: Uint8Array;
+      try { bytes = writeEffectTable(table); } catch (e) { throw new SynthRefused(`the effect table is refused: ${(e as Error).message}`); }
+      writeFileSync(join(truth, "effects.json"), bytes);
     }
 
     if (p.org === true) {

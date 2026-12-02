@@ -24,3 +24,7 @@ export const SYNTH_CATALOGUE_STACK_ORG_EVIDENCE: string = join(import.meta.dir, 
 export const SYNTH_STORYLINES_STACK_ORG_EVIDENCE: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-evidence");
 /** <package>/synth/storylines-stack-org-evidence-insider: the evidence storylines that need the insider tables (a badge), placed only when the build has insider too. */
 export const SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-org-evidence-insider");
+/** <package>/synth/catalogue-stack-effects: the modelled response-actions source and its pivot an effects build copies over the stack catalogue's. */
+export const SYNTH_CATALOGUE_STACK_EFFECTS: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-effects");
+/** <package>/synth/storylines-stack-effects: the storylines an effects build places beside the stack's, one YAML manifest each. */
+export const SYNTH_STORYLINES_STACK_EFFECTS: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-effects");

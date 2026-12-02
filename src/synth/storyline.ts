@@ -24,6 +24,8 @@ import { evidenceNoise, examinedHosts, remoteSessionSources, SESSION_LAGS, sessi
 import { EXHIBITS_PER_HOST_MAX, EXHIBITS_PER_STORYLINE_MAX } from "./evidence/limits";
 import { EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES } from "./evidence/tables";
 import { hardenedDay, hardenedDecoys, hardenedShape, hardenedValues, type DecoyRows } from "./stack/hardened";
+import { EFFECT_ACTIONS, EFFECT_ROLES, type EffectAction } from "./effects/table";
+import { EFFECTS_LIMITS } from "./effects/limits";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
 import { safelineEventId, safelineNoiseCount, worldOf } from "./stack/noise";
 import { isWindowsHost } from "./stack/world";
@@ -97,7 +99,7 @@ const NAME_FIELD = /^\s*([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s*$/;
 type Literal = string | number | boolean | null;
 export interface CastSpec { pick: Pool; where: Record<string, string | boolean>; count: number | null; distinct_from: string[] }
 export interface RepeatSpec { over: string | null; count: number | null; every_s: number; jitter_s: number }
-export interface TableEventSpec { table: string; at: string; at_ms: number; repeat: RepeatSpec | null; row: Record<string, Literal> }
+export interface TableEventSpec { table: string; at: string; at_ms: number; repeat: RepeatSpec | null; row: Record<string, Literal>; beat?: string }
 export type { KindEventSpec };
 /** An event: a row of a table (both layouts), or, in a stack storyline, an event of a kind rendered on an agent. */
 export type EventSpec = TableEventSpec | KindEventSpec;
@@ -117,6 +119,12 @@ export interface TruthSpec {
   /** An evidence storyline's statements (what a simulated witness may say): checked against the timeline part's keys. */
   statements?: TruthStatement[];
 }
+/** One stop of an effects beat: the kind of action, the target (a template until placement) and the offset from the storyline's start after which the action no longer stops the beat. */
+export interface EffectStopSpec { action: EffectAction; target: { type: "host" | "account"; value: string }; until_ms: number }
+export interface EffectBeatSpec { name: string; role: (typeof EFFECT_ROLES)[number]; stops: EffectStopSpec[]; revealed_by: string | null }
+export interface EffectsSpec { beats: EffectBeatSpec[] }
+/** A beat of a placed storyline: the stops with their targets rendered and their instants absolute. */
+export interface PlacedBeat { name: string; role: (typeof EFFECT_ROLES)[number]; stops: { action: EffectAction; target: { type: "host" | "account"; value: string }; until: string }[]; revealed_by: string | null }
 export interface Storyline {
   id: string; title: string; malicious: boolean; case_type: string; span_days: number;
   start: { earliest: number; latest: number; hour: number };
@@ -137,6 +145,8 @@ export interface Storyline {
   insider?: true;
   /** Set for a storyline of the evidence folders: it is an org storyline that may also write the three evidence tables. */
   evidence?: true;
+  /** Set for a storyline of an effects build that declares beats (the `effects:` block); its events may name a beat. */
+  effects?: EffectsSpec;
 }
 /** The weak links an evidence storyline's `exhibit` param may plant: none, an acquisition after the host was re-imaged, or a copy whose claimed hash does not match. */
 export const EXHIBIT_PARAMS = ["clean", "late", "tampered"] as const;
@@ -252,6 +262,8 @@ const orgLike = (name: string): boolean => ORG_TABLE_SET.has(name) || INSIDER_TA
 /** The columns of an exhibit's row the build sets itself (the acquisition is the event's time; the hash, the sizes, the copy and the id are computed or numbered). */
 const EXHIBIT_BUILT = ["exhibit_id", "acquired_at", "copy_no", "claimed_hash", "bytes", "row_count", "custodian_account"] as const;
 const EXHIBIT_GIVEN = ["host", "method", "condition"] as const;
+/** A beat's name in a manifest: its events name it, its stops and its revealing beat are found by it. */
+const BEAT_NAME = /^[a-z][a-z0-9_]{0,23}$/;
 const SIGNED = /^([+-])(?:(\d+)d )?(\d{2}):(\d{2}):(\d{2})$/;
 /** An org offset column's value in ms from the storyline's start: `+HH:MM:SS`, `-Nd HH:MM:SS`, ... */
 const signedMs = (x: string): number | null => {
@@ -269,17 +281,18 @@ function parseOffset(c: Checker, x: unknown, path: string): number {
 }
 
 /** Parses and checks one manifest against the tables of a layout (generic by default); throws StorylineError naming the file's id and what is wrong. */
-export function parseStoryline(text: string, layout: Layout = "generic", org = false, insider = false, evidence = false): Storyline {
+export function parseStoryline(text: string, layout: Layout = "generic", org = false, insider = false, evidence = false, effects = false): Storyline {
+  if (effects && layout !== "stack") throw new StorylineError("storyline (no id): an effects storyline needs the stack layout");
   if (org && layout !== "stack") throw new StorylineError("storyline (no id): an org storyline needs the stack layout");
   if (insider && !org) throw new StorylineError("storyline (no id): an insider storyline is an org storyline");
   if (evidence && !org) throw new StorylineError("storyline (no id): an evidence storyline is an org storyline");
-  const lakeTables = tablesOf(layout, org, insider, evidence);
+  const lakeTables = tablesOf(layout, org, insider, evidence, effects);
   let raw: unknown;
   try { raw = Bun.YAML.parse(text); } catch (e) { throw new StorylineError(`storyline (no id): the manifest is not YAML: ${(e as Error).message}`); }
   const rawId = isPlainObject(raw) && typeof raw.id === "string" && ID.test(raw.id) ? raw.id : null;
   const c: Checker = new Checker(rawId ?? "(no id)");
   const o = c.obj(raw, "the manifest");
-  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth", ...(org ? ["org"] : [])]);
+  c.keys(o, "the manifest", ["kind", "id", "title", "malicious", "case_type", "span_days", "start", "params", "mess", "quiet", "cast", "events", "task", "truth", ...(org ? ["org"] : []), ...(effects ? ["effects"] : [])]);
   if (o.kind !== "storyline") c.fail("the manifest's kind must be storyline");
   if (rawId === null) c.fail("id must match ^[a-z][a-z0-9-]{1,40}$");
   // the build writes the source-health truths as source-health-<k>.json, beside the storylines' own
@@ -358,7 +371,9 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     const e = c.obj(x, path);
     const byKind = Object.hasOwn(e, "kind");
     if (byKind && !stack) c.fail(`${path} names an event kind, which only a stack storyline may; a ${layout} storyline writes rows with table: and row:`);
-    c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields", ...(evidence ? ["lag"] : [])] : ["table", "at", "repeat", "row"]);
+    c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields", ...(evidence ? ["lag"] : []), ...(effects ? ["beat"] : [])] : ["table", "at", "repeat", "row", ...(effects ? ["beat"] : [])]);
+    if (e.beat !== undefined && (typeof e.beat !== "string" || !BEAT_NAME.test(e.beat))) c.fail(`${path}.beat must be a beat name (${BEAT_NAME.source})`);
+    const beat = e.beat as string | undefined;
     const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
     if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
     if (stack && table !== undefined && !(org && (ORG_PLAIN_TABLES.includes(table.name) || (evidence && EVIDENCE_TABLE_NAMES.has(table.name))))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
@@ -404,7 +419,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
         lag = { after_ms: parseOffset(c, l.after, `${path}.lag.after`), until_ms: parseOffset(c, l.until, `${path}.lag.until`) };
         if (lag.until_ms - lag.after_ms - (repeat === null ? 0 : (n - 1) * repeat.every_s * S + repeat.jitter_s * S) < SESSION_LAGS[0]![0] * S) c.fail(`${path}.lag leaves no room for a lag of a minute or more`);
       }
-      return { kind: k.kind, at: e.at as string, at_ms, repeat, on: k.on, fields: k.fields, ...(lag === undefined ? {} : { lag }) };
+      return { kind: k.kind, at: e.at as string, at_ms, repeat, on: k.on, fields: k.fields, ...(lag === undefined ? {} : { lag }), ...(beat === undefined ? {} : { beat }) };
     }
     if (table === undefined) return c.fail(`${path} names no table`);
     const row: Record<string, Literal> = {};
@@ -423,12 +438,14 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
       } else if (typeof v === "string") t.check(v, `${path}.row.${col}`, scope);
       row[col] = v as Literal;
     }
-    return { table: table.name, at: e.at as string, at_ms, repeat, row };
+    if (beat !== undefined && !table.partitioned) c.fail(`${path}.beat: a beat's rows need a time, and table ${table.name} has none`);
+    return { table: table.name, at: e.at as string, at_ms, repeat, row, ...(beat === undefined ? {} : { beat }) };
   });
 
   const exhibitEvents = events.filter((e) => !isKind(e) && e.table === "exhibits").length;
   if (exhibitEvents > EXHIBITS_PER_STORYLINE_MAX) c.fail(`events write ${exhibitEvents} exhibits, more than the ${EXHIBITS_PER_STORYLINE_MAX} a storyline may`);
   const none: TemplateScope = { each: null, event: false };
+  const fx = effects ? parseEffects(c, t, o.effects, events, none) : undefined;
   // a SafeLine attack event id is numbered on the day of the storyline's first SafeLine event, so one must be written
   for (const [name, spec] of Object.entries(cast)) {
     if (spec.pick === "waf_event" && !events.some((e) => !isKind(e) && e.table === "safeline_attack_events")) c.fail(`cast ${name} picks waf_event, which is numbered on the day of the storyline's first safeline_attack_events event, and it writes none`);
@@ -517,7 +534,60 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
   if (evidence && params.exhibit !== undefined && !(EXHIBIT_PARAMS as readonly unknown[]).includes(params.exhibit)) c.fail(`params.exhibit must be one of ${EXHIBIT_PARAMS.join(", ")}`);
 
   const directives = org ? parseDirectives(c, t, o.org) : [];
-  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight, ...(statements === undefined || statements.length === 0 ? {} : { statements }) }, ...(org ? { org: true as const, directives } : {}), ...(insider ? { insider: true as const } : {}), ...(evidence ? { evidence: true as const } : {}) };
+  return { id, title, malicious: o.malicious, case_type: o.case_type, span_days, start, params, mess, quiet, cast, events, task, truth: { summary, entities, findings, parts, claims_weight, ...(statements === undefined || statements.length === 0 ? {} : { statements }) }, ...(org ? { org: true as const, directives } : {}), ...(insider ? { insider: true as const } : {}), ...(evidence ? { evidence: true as const } : {}), ...(fx === undefined ? {} : { effects: fx }) };
+}
+
+/** The `effects:` block of an effects storyline: one to eight beats (a harm or collateral beat has one to four stops, a response beat none and the harm beat that reveals it), and every event's `beat` names one of them. */
+function parseEffects(c: Checker, t: Templates, raw: unknown, events: EventSpec[], none: TemplateScope): EffectsSpec | undefined {
+  const named = events.flatMap((e, i) => (e.beat === undefined ? [] : [{ i, beat: e.beat }]));
+  if (raw === undefined) {
+    for (const x of named) c.fail(`events[${x.i}].beat names ${x.beat}, which is not a beat of effects (the storyline has no effects block)`);
+    return undefined;
+  }
+  const e = c.obj(raw, "effects");
+  c.keys(e, "effects", ["beats"]);
+  if (!Array.isArray(e.beats) || e.beats.length === 0) c.fail("effects.beats must be a list of one or more beats");
+  if (e.beats.length > EFFECTS_LIMITS.beats_per_storyline) c.fail(`effects has ${e.beats.length} beats, more than ${EFFECTS_LIMITS.beats_per_storyline}`);
+  const beats: EffectBeatSpec[] = [];
+  e.beats.forEach((x, i) => {
+    const path = `effects.beats[${i}]`;
+    const b = c.obj(x, path);
+    c.keys(b, path, ["name", "role", "stops", "revealed_by"]);
+    if (typeof b.name !== "string" || !BEAT_NAME.test(b.name)) c.fail(`${path}.name must be a beat name (${BEAT_NAME.source})`);
+    if (beats.some((y) => y.name === b.name)) c.fail(`two beats have the name ${b.name}`);
+    if (!(EFFECT_ROLES as readonly unknown[]).includes(b.role)) c.fail(`beat ${b.name}: role must be harm, collateral or response`);
+    const role = b.role as (typeof EFFECT_ROLES)[number];
+    const stops: EffectStopSpec[] = [];
+    if (role === "response") {
+      if (b.stops !== undefined) c.fail(`beat ${b.name} is a response beat and has no stops`);
+      if (typeof b.revealed_by !== "string") c.fail(`beat ${b.name} is a response beat and names the harm beat that reveals it (revealed_by)`);
+    } else {
+      if (b.revealed_by !== undefined) c.fail(`beat ${b.name}: only a response beat has revealed_by`);
+      if (!Array.isArray(b.stops) || b.stops.length === 0) c.fail(`beat ${b.name} needs one or more stops`);
+      if (b.stops.length > EFFECTS_LIMITS.stops_per_beat) c.fail(`beat ${b.name} has ${b.stops.length} stops, more than ${EFFECTS_LIMITS.stops_per_beat}`);
+      b.stops.forEach((y: unknown, j: number) => {
+        const at = `beat ${String(b.name)} stops[${j}]`;
+        const s = c.obj(y, at);
+        c.keys(s, at, ["action", "target", "until"]);
+        if (!(EFFECT_ACTIONS as readonly unknown[]).includes(s.action)) c.fail(`${at}.action must be ${EFFECT_ACTIONS.join(" or ")}`);
+        const tg = c.obj(s.target, `${at}.target`);
+        c.keys(tg, `${at}.target`, ["type", "value"]);
+        if (tg.type !== "host" && tg.type !== "account") c.fail(`${at}.target.type must be host or account`);
+        if (s.action === "isolate_host" && tg.type !== "host") c.fail(`${at}: isolate_host takes a host target`);
+        if (s.action === "disable_account" && tg.type !== "account") c.fail(`${at}: disable_account takes an account target`);
+        const value = c.text(tg.value, `${at}.target.value`);
+        t.check(value, `${at}.target.value`, none);
+        stops.push({ action: s.action as EffectAction, target: { type: tg.type, value }, until_ms: parseOffset(c, s.until, `${at}.until`) });
+      });
+    }
+    beats.push({ name: b.name, role, stops, revealed_by: role === "response" ? (b.revealed_by as string) : null });
+  });
+  for (const x of named) if (!beats.some((b) => b.name === x.beat)) c.fail(`events[${x.i}].beat names ${x.beat}, which is not a beat of effects`);
+  for (const b of beats) {
+    if (b.revealed_by !== null && beats.find((y) => y.name === b.revealed_by)?.role !== "harm") c.fail(`beat ${b.name} is revealed_by ${b.revealed_by}, which is not a harm beat`);
+    if (!events.some((ev) => ev.beat === b.name)) c.fail(`beat ${b.name} has no event`);
+  }
+  return { beats };
 }
 
 /** `truth.statements` of an evidence storyline: at most 32 { id, text, contradicts }, each contradicting a key of its timeline part or nothing. */
@@ -646,12 +716,12 @@ function parseParts(c: Checker, t: Templates, tr: Record<string, unknown>, malic
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Every *.yaml of the folder, by id with `<`, checked against the tables of the layout (generic by default); two with one id is an error. */
-export function loadStorylines(dir: string, layout: Layout = "generic", org = false, insider = false, evidence = false): Storyline[] {
+export function loadStorylines(dir: string, layout: Layout = "generic", org = false, insider = false, evidence = false, effects = false): Storyline[] {
   const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort(byString);
   const seen = new Map<string, string>();
   const out: Storyline[] = [];
   for (const f of files) {
-    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org, insider, evidence);
+    const s = parseStoryline(readFileSync(join(dir, f), "utf8"), layout, org, insider, evidence, effects);
     const before = seen.get(s.id);
     if (before !== undefined) throw new StorylineError(`storyline ${s.id}: two storylines have this id (${before}, ${f})`);
     seen.set(s.id, f);
@@ -664,7 +734,7 @@ export function loadStorylines(dir: string, layout: Layout = "generic", org = fa
 
 export type Member = Record<string, string>;
 /** `id` is the placement's name: the storyline's id, or `<id>.v<k>` for its kth variant (the truth file's stem); `variant` is k, 1 for the first. */
-export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]>; id: string; variant: number; decoy?: DecoyRows }
+export interface Placed { storyline: Storyline; truth: GroundTruth; rows: Map<string, Row[]>; start: string; cast: Record<string, Member[]>; id: string; variant: number; decoy?: DecoyRows; beats?: PlacedBeat[] }
 
 /** The last two octets of a MAC, lower-case and colon-joined: what the WiFi controller writes of a device. */
 const macTail = (mac: string): string => mac.slice(-5).toLowerCase();
@@ -935,7 +1005,7 @@ export const NO_SHIFT: Shift = (ms) => ms;
 
 export function eventRows(s: Storyline, i: number, e: EventSpec, startMs: number, cast: Record<string, Member[]>, r: Rng, company: Company, shift: Shift = NO_SHIFT, fresh: Rng | null = null): { table: string; row: Row; ms: number }[] {
   const stack = layoutOf(company.params) === "stack";
-  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true, company.params.insider === true, company.params.evidence === true).find((t) => t.name === e.table)!;
+  const table: TableSpec | null = isKind(e) ? null : tablesOf(layoutOf(company.params), company.params.org === true, company.params.insider === true, company.params.evidence === true, company.params.effects === true).find((t) => t.name === e.table)!;
   const over = e.repeat?.over ? cast[e.repeat.over]! : null;
   const n = e.repeat === null ? 1 : over !== null ? over.length : e.repeat.count!;
   const texts = isKind(e) ? [e.on, ...Object.values(e.fields)] : Object.values(e.row);
@@ -1131,7 +1201,7 @@ function completeExhibits(placed: Placed[], company: Company): void {
 /** The most placements (storylines times variants) a build makes. */
 export const PLACEMENTS_MAX = 128;
 
-export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform; held: Map<DropRule, Row[]>; org: DayTransform[] } {
+export function placeStorylines(list: Storyline[], company: Company): { placed: Placed[]; left_out: { id: string; why: string }[]; source: RowSource; keep: KeepRow; hosts: Set<string>; quiet: DayTransform; held: Map<DropRule, Row[]>; org: DayTransform[]; tags: Map<Row, string> } {
   const p = company.params;
   const sorted = [...list].sort((a, b) => byString(a.id, b.id));
   for (let i = 1; i < sorted.length; i++) {
@@ -1148,6 +1218,9 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const left_out: { id: string; why: string }[] = [];
   const plan = Array.from({ length: variants }, (_, i) => i + 1).flatMap((v) => order.map((s) => ({ s, v })));
   const hardened = p.hardened === true && layoutOf(p) === "stack";
+  // an effects build: the row objects of each beat's events, by identity, tagged `<placement>/<beat>` (the lake reads the tag of the copy the source hands it)
+  const beatOf = new Map<Row, string>();
+  const tags = new Map<Row, string>();
   const pending: { s0: Storyline; s: Storyline; sid: string; startMs: number; cast: Record<string, Member[]>; at: number }[] = [];
   for (const { s: s0, v } of plan) {
     // a hardened build draws the storyline's fixed literals (tool names, paths, ports) from the pools its decoys use, from its own stream
@@ -1177,6 +1250,7 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     const byTable = new Map<string, { row: Row; ms: number }[]>();
     placedEvents.forEach((e, i) => {
       for (const x of eventRows(s, i, e, startMs, cast, r, company, shift)) {
+        if (e.beat !== undefined) beatOf.set(x.row, `${stem}/${e.beat}`);
         const list = byTable.get(x.table) ?? [];
         list.push({ row: x.row, ms: x.ms });
         byTable.set(x.table, list);
@@ -1227,7 +1301,11 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     };
     // a hardened build's decoys are made once every storyline's cast is drawn (a decoy never sits on a host or user any storyline holds)
     if (hardened) pending.push({ s0, s, sid, startMs, cast, at: placed.length });
-    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v });
+    const beats: PlacedBeat[] | undefined = s.effects === undefined ? undefined : s.effects.beats.map((b) => ({
+      name: b.name, role: b.role, revealed_by: b.revealed_by,
+      stops: b.stops.map((x) => ({ action: x.action, target: { type: x.target.type, value: none(x.target.value) }, until: iso(startMs + x.until_ms) })),
+    }));
+    placed.push({ storyline: s, truth, rows, start: iso(startMs), cast, id: stem, variant: v, ...(beats === undefined ? {} : { beats }) });
   }
 
   // no decoy sits on a host or user any storyline holds (a user's workstation and a host's name included)
@@ -1245,10 +1323,15 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     rows(table: TableSpec, day: number): Row[] {
       const dt = dtOf(dayStart(p, day));
       const time = timeOf(table);
-      return placed.flatMap((pl) => [...(pl.rows.get(table.name) ?? []), ...(pl.decoy?.rows.get(table.name) ?? [])].filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => ({ ...row })));
+      return placed.flatMap((pl) => [...(pl.rows.get(table.name) ?? []), ...(pl.decoy?.rows.get(table.name) ?? [])].filter((row) => !table.partitioned || (row[time] as string).slice(0, 10) === dt).map((row) => {
+        const copy = { ...row };
+        const tag = beatOf.get(row);
+        if (tag !== undefined) tags.set(copy, tag);
+        return copy;
+      }));
     },
   };
-  const lakeTables = tablesOf(layoutOf(p), p.org === true, p.insider === true, p.evidence === true);
+  const lakeTables = tablesOf(layoutOf(p), p.org === true, p.insider === true, p.evidence === true, p.effects === true);
   const kept = new Map<DropRule, Map<string, Set<string>>>(DROP_RULES.map((r) => [r, new Map()]));
   for (const pl of placed) {
     for (const [table, xs] of pl.rows) {
@@ -1324,5 +1407,5 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     if (p.insider === true) orgTransforms.push(insiderNumbering());
     if (p.evidence === true) orgTransforms.push(evidenceNumbering());
   }
-  return { placed, left_out, source, keep, hosts, quiet, held, org: orgTransforms };
+  return { placed, left_out, source, keep, hosts, quiet, held, org: orgTransforms, tags };
 }

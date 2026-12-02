@@ -1,0 +1,13 @@
+kind: pivots
+# Synthetic, the effects layout (v0.13.0): one lookup over the modelled response_actions table, free (weight 0). The table is MODELLED and empty until a person executes an action.
+pivots:
+  - id: host_to_response_actions
+    title: "Response actions on the host"
+    answers: "was this host isolated, when, by whom and under which ticket"
+    from: host
+    to: account
+    source: response-actions
+    query: "select ts, action, target, actor, ticket, result from response_actions where target = {value} order by ts, action limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { actor: account }
