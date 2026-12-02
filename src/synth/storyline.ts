@@ -20,7 +20,7 @@ import { orgNumbering, tellOrg } from "./org/noise";
 import { quietQueue } from "./stack/queue-noise";
 import { drawSize, remoteSources } from "./insider/noise";
 import { exhibitHash, exhibitIds, exhibitKey, exhibitRows, renumberExhibits } from "./evidence/exhibit";
-import { evidenceNoise, examinedHosts, remoteSessionSources } from "./evidence/noise";
+import { evidenceNoise, examinedHosts, remoteSessionSources, SESSION_LAGS, sessionLagS } from "./evidence/noise";
 import { EXHIBITS_PER_HOST_MAX, EXHIBITS_PER_STORYLINE_MAX } from "./evidence/limits";
 import { EVIDENCE_TABLE_NAMES, EVIDENCE_TABLES } from "./evidence/tables";
 import { drawGuid, drawZeekUid, derivedReach, fillStackRow, kindEventRows, parseKindEvent, plainTableProblem, quietTableProblem, renderedColumnProblem, stackLeaves, stackMentions, stackNetworkOf, stackSiteOf, usesEventField, type KindEventSpec } from "./stack/events";
@@ -357,7 +357,7 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     const e = c.obj(x, path);
     const byKind = Object.hasOwn(e, "kind");
     if (byKind && !stack) c.fail(`${path} names an event kind, which only a stack storyline may; a ${layout} storyline writes rows with table: and row:`);
-    c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields"] : ["table", "at", "repeat", "row"]);
+    c.keys(e, path, byKind ? ["kind", "at", "repeat", "on", "fields", ...(evidence ? ["lag"] : [])] : ["table", "at", "repeat", "row"]);
     const table = byKind ? undefined : lakeTables.find((tb) => tb.name === e.table);
     if (!byKind && table === undefined) c.fail(`${path} names table ${String(e.table)}, which is not a table of the lake`);
     if (stack && table !== undefined && !(org && (ORG_PLAIN_TABLES.includes(table.name) || (evidence && EVIDENCE_TABLE_NAMES.has(table.name))))) { const problem = plainTableProblem(table, path); if (problem !== null) c.fail(problem); }
@@ -395,7 +395,15 @@ export function parseStoryline(text: string, layout: Layout = "generic", org = f
     const scope: TemplateScope = { each: repeat?.over ? cast[repeat.over]! : null, event: true };
     if (byKind) {
       const k = parseKindEvent(c, (text, where) => { t.check(text, where, scope); }, e, path);
-      return { kind: k.kind, at: e.at as string, at_ms, repeat, on: k.on, fields: k.fields };
+      // an evidence storyline's event that follows a logon: `lag: { after, until }` replaces `at` at placement by `after` plus a lag from the background's own distribution, all its repeats ending by `until`
+      let lag: { after_ms: number; until_ms: number } | undefined;
+      if (e.lag !== undefined) {
+        const l = c.obj(e.lag, `${path}.lag`);
+        c.keys(l, `${path}.lag`, ["after", "until"]);
+        lag = { after_ms: parseOffset(c, l.after, `${path}.lag.after`), until_ms: parseOffset(c, l.until, `${path}.lag.until`) };
+        if (lag.until_ms - lag.after_ms - (repeat === null ? 0 : (n - 1) * repeat.every_s * S + repeat.jitter_s * S) < SESSION_LAGS[0]![0] * S) c.fail(`${path}.lag leaves no room for a lag of a minute or more`);
+      }
+      return { kind: k.kind, at: e.at as string, at_ms, repeat, on: k.on, fields: k.fields, ...(lag === undefined ? {} : { lag }) };
     }
     if (table === undefined) return c.fail(`${path} names no table`);
     const row: Record<string, Literal> = {};
@@ -901,6 +909,25 @@ function networkOf(row: Row, company: Company): string {
   return "";
 }
 
+/** The artifacts' times of the storyline on the host an event names (compared as written: a template), in offset milliseconds. */
+const ARTIFACT_CLEAR_MS = 180 * S;
+/** `e` with `at` drawn: its logon's offset plus a lag from the background's distribution, every repeat inside its bound and clear of the storyline's artifacts on its host. */
+function laggedEvent(s: Storyline, e: KindEventSpec, r: Rng): KindEventSpec {
+  const lag = e.lag!;
+  const n = e.repeat === null ? 1 : e.repeat.count ?? 1;
+  const span = e.repeat === null ? 0 : Math.round((n - 1) * e.repeat.every_s * S + e.repeat.jitter_s * S);
+  const artifacts = s.events.flatMap((x) => (!isKind(x) && x.table === "host_artifacts" && x.row.host === e.on ? [x.at_ms] : []));
+  const room = Math.floor((lag.until_ms - lag.after_ms - span) / S);
+  for (let tries = 0; tries < 200; tries++) {
+    const l = sessionLagS(r, room);
+    if (l === null) break;
+    const at = lag.after_ms + l * S;
+    const times = Array.from({ length: n }, (_, k) => at + (e.repeat === null ? 0 : Math.round(k * e.repeat.every_s * S)));
+    if (times.every((t) => artifacts.every((a) => Math.abs(a - t) >= ARTIFACT_CLEAR_MS))) return { ...e, at_ms: at };
+  }
+  throw new StorylineError(`storyline ${s.id}: no lag of the background's distribution fits between ${e.lag!.after_ms} and ${e.lag!.until_ms} clear of the storyline's artifacts`);
+}
+
 /** A stack row's time moved off its scheduled whole second or minute (identity in the generic layout, which draws nothing). */
 type Shift = (ms: number, table: string, col?: string) => number;
 const NO_SHIFT: Shift = (ms) => ms;
@@ -1134,9 +1161,12 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     const r = stream(p.seed, `story:${sid}:events`);
     const stackHere = layoutOf(p) === "stack";
     const shape = stackHere ? stream(p.seed, `story:${sid}:shape`) : null;
-    const shift = shape === null ? NO_SHIFT : stackShift(s, startMs, cast, shape);
+    // an event that follows a logon is placed after it by a lag from the background's distribution (a stream of its own), clear of the storyline's artifacts on its host
+    const lagRng = stream(p.seed, `stack:evidence:lag:${sid}`);
+    const placedEvents = s.events.map((e) => (isKind(e) && e.lag !== undefined ? laggedEvent(s, e, lagRng) : e));
+    const shift = shape === null ? NO_SHIFT : stackShift({ ...s, events: placedEvents }, startMs, cast, shape);
     const byTable = new Map<string, { row: Row; ms: number }[]>();
-    s.events.forEach((e, i) => {
+    placedEvents.forEach((e, i) => {
       for (const x of eventRows(s, i, e, startMs, cast, r, company, shift)) {
         const list = byTable.get(x.table) ?? [];
         list.push({ row: x.row, ms: x.ms });

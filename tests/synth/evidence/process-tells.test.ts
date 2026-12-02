@@ -15,9 +15,10 @@ import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_ST
 import { loadStorylines, placeStorylines } from "../../../src/synth/storyline";
 import type { Row } from "../../../src/synth/tables";
 import { FLOOR_ROWS, FLOOR_SHARE } from "../../helpers/evidence-tells";
+import { floorOk, scriptRuns, storyRunKeys, uncovered, type Run } from "../../helpers/scriptruns";
 
 const IDS = ["admin-maintenance", "cybercrime-borrowed", "cybercrime-intrusion"];
-const PT: SynthParams = { ...TINY_PARAMS, days: 30, users: 120, hosts: 90, sites: 3, volume: 0.25, layout: "stack", org: true, insider: true, evidence: true };
+const PT: SynthParams = { ...TINY_PARAMS, days: 30, users: 200, hosts: 150, sites: 3, volume: 0.25, layout: "stack", org: true, insider: true, evidence: true };
 
 let base = "";
 let build: SynthBuild;
@@ -77,6 +78,51 @@ test("every process value an evidence storyline plants occurs in the background'
     const bg = Math.max(0, (count.get(f) ?? 0) - (allCount.get(f) ?? 0));
     if (bg >= FLOOR_ROWS || bg >= FLOOR_SHARE * total) continue;
     tells.push(`${f} (${bg} of ${total} background; ${[...who.get(f)!].sort().join(", ")})`);
+  }
+  expect(tells).toEqual([]);
+});
+
+// the script runs' own distributions: where, by whom, when and in what bursts (the aggregate value floors above cannot see a host or a day)
+const HOUR = 3_600_000;
+const kindOf = (c: Company, user: string): string => (/SYSTEM$/i.test(user) ? "system" : c.users.find((u) => u.account === user)?.role ?? "other");
+/** A burst: the runs of one host less than two hours apart, in time order (the queue's item of the encoded-command rule). */
+const bursts = (runs: Run[]): Run[][] => {
+  const out: Run[][] = [];
+  for (const r of [...runs].sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : a.ts - b.ts))) {
+    const last = out[out.length - 1];
+    if (last !== undefined && last[0]!.host === r.host && r.ts - last[last.length - 1]!.ts < 2 * HOUR) last.push(r);
+    else out.push([r]);
+  }
+  return out;
+};
+
+test("the script runs of the storylines match the background's on host, account kind, hour, weekday and queue item", () => {
+  const runs = scriptRuns(build, storyRunKeys(makeCompany(PT)));
+  const story = runs.filter((x) => x.story), back = runs.filter((x) => !x.story);
+  expect(story.length).toBe(9);
+  expect(back.length).toBeGreaterThanOrEqual(30);
+  const tells: string[] = [];
+  const add = (what: string, s: string[], b: string[]): void => { for (const t of uncovered(s, b)) tells.push(`${what}=${t}`); };
+  add("kind", story.map((x) => kindOf(company, x.user)), back.map((x) => kindOf(company, x.user)));
+  add("hour", story.map((x) => String(Math.floor(new Date(x.ts).getUTCHours() / 6))), back.map((x) => String(Math.floor(new Date(x.ts).getUTCHours() / 6))));
+  add("weekday", story.map((x) => String(new Date(x.ts).getUTCDay() === 0 || new Date(x.ts).getUTCDay() === 6)), back.map((x) => String(new Date(x.ts).getUTCDay() === 0 || new Date(x.ts).getUTCDay() === 6)));
+  add("day", story.map((x) => String(new Date(x.ts).getUTCDay())), back.map((x) => String(new Date(x.ts).getUTCDay())));
+  // per host: a storyline host holds no more runs than the background's busiest host, and the background's hosts are not all single-run hosts
+  const perHost = (xs: Run[]): Map<string, number> => { const m = new Map<string, number>(); for (const x of xs) m.set(x.host, (m.get(x.host) ?? 0) + 1); return m; };
+  const bh = perHost(back), sh = perHost(runs);
+  const top = Math.max(...bh.values());
+  for (const h of perHost(story).keys()) if ((sh.get(h) ?? 0) > top) tells.push(`host ${h} holds ${sh.get(h)} runs, the background's busiest host ${top}`);
+  // the queue's items (bursts): the storylines' sizes and the accounts they run as occur in the background's items too
+  const bb = bursts(back), sb = bursts(story);
+  const sizes = (xs: Run[][]): string[] => xs.map((x) => String(x.length));
+  add("item size", sizes(sb), sizes(bb));
+  const perEntity = (xs: Run[][], key: (x: Run) => string): Map<string, number> => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x[0]!), (m.get(key(x[0]!)) ?? 0) + 1); return m; };
+  const byAccount = perEntity(bb, (x) => x.user), byHost = perEntity(bb, (x) => x.host);
+  const accounts = [...byAccount.values()], hosts = [...byHost.values()];
+  expect(Math.max(...accounts)).toBeGreaterThanOrEqual(2);
+  for (const x of sb) {
+    if (!floorOk(byAccount.get(x[0]!.user) ?? 0, bb.length) && (byAccount.get(x[0]!.user) ?? 0) + 1 > Math.max(...accounts)) tells.push(`items of account ${x[0]!.user} exceed the background's range`);
+    if ((byHost.get(x[0]!.host) ?? 0) + 1 > Math.max(...hosts) + 1) tells.push(`items of host ${x[0]!.host} exceed the background's range`);
   }
   expect(tells).toEqual([]);
 });

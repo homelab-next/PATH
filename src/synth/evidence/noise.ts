@@ -46,6 +46,22 @@ export function remoteSessionSources(c: Company): string[] { return planOf(c).so
 /** The hosts the background has examined (the hosts of its exhibits), in name order; a storyline's own exhibit is made of a host not among them. */
 export function examinedHosts(c: Company): string[] { return planOf(c).examined; }
 
+// ---- the lag from a session to a script run
+/**
+ * The lag (seconds) from a successful remote desktop logon to a script run that follows it, as ONE distribution the background's runs and the storylines' runs are both
+ * drawn from: [from, to, weight] bands from a minute to six hours, so no lag is a storyline's alone.
+ */
+export const SESSION_LAGS: readonly (readonly [number, number, number])[] = Object.freeze([[60, 299, 0.15], [300, 899, 0.2], [900, 1799, 0.2], [1800, 3599, 0.2], [3600, 21600, 0.25]] as const);
+/** A lag from SESSION_LAGS no longer than `maxS` seconds, or null when even the shortest does not fit. */
+export function sessionLagS(r: Rng, maxS: number = Number.POSITIVE_INFINITY): number | null {
+  const bands = SESSION_LAGS.filter((b) => b[0] <= maxS);
+  if (bands.length === 0) return null;
+  let x = r.next() * bands.reduce((s, b) => s + b[2], 0);
+  for (const b of bands) { x -= b[2]; if (x < 0) return r.int(b[0], Math.min(b[1], Math.floor(maxS))); }
+  const b = bands[bands.length - 1]!;
+  return r.int(b[0], Math.min(b[1], Math.floor(maxS)));
+}
+
 // ---- sizes
 const SIZE_POOLS = new Map<string, number[]>();
 /** The byte sizes of an exhibit by method: a finite menu (two values for each exponent from 2^31 to 2^36, drawn once per seed), so a storyline's size is a value the background holds too. */

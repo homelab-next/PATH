@@ -20,6 +20,7 @@ import { TINY_PARAMS, type SynthParams } from "../../../src/synth/params";
 import { SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "../../../src/synth/paths";
 import { loadStorylines, placeStorylines } from "../../../src/synth/storyline";
 import type { Row } from "../../../src/synth/tables";
+import { lagBucket, LAG_BUCKETS, scriptRuns, storyRunKeys, successfulRdpLogons, uncovered } from "../../helpers/scriptruns";
 
 const IDS = ["admin-maintenance", "cybercrime-borrowed", "cybercrime-intrusion"];
 const PT: SynthParams = { ...TINY_PARAMS, days: 30, users: 200, hosts: 150, sites: 3, volume: 0.25, layout: "stack", org: true, insider: true, evidence: true };
@@ -109,4 +110,17 @@ test("(2) an artifact of a storyline has no process create beside it beyond the 
   expect(runs.length).toBeGreaterThanOrEqual(6);
   const rate = (xs: typeof pcs): number => xs.filter((p) => near(p.host, p.ts)).length / Math.max(1, xs.length);
   expect(rate(runs)).toBeLessThanOrEqual(rate(others) + 0.04);
+});
+
+test("(4) the lag from the latest successful remote desktop logon (same host and account) to a script run: every bucket a storyline's runs occupy the background's runs occupy at the floor", () => {
+  const runs = scriptRuns(withEv, storyRunKeys(makeCompany(PT)));
+  const story = runs.filter((x) => x.story), back = runs.filter((x) => !x.story);
+  expect(story.length).toBe(9);
+  expect(back.length).toBeGreaterThanOrEqual(30);
+  const logons = successfulRdpLogons(withEv);
+  const of = (xs: typeof runs): string[] => xs.map((x) => lagBucket(x, logons));
+  expect(uncovered(of(story), of(back))).toEqual([]);
+  // the background runs after a logon in more than one bucket (a distribution, not a constant)
+  expect(new Set(of(back).filter((b) => b !== "none")).size).toBeGreaterThanOrEqual(4);
+  expect(LAG_BUCKETS.length).toBe(7);
 });

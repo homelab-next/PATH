@@ -17,6 +17,7 @@ export const FLOOR_SHARE = 0.01;
 export const INTENDED_SIGNALS: { storylines: string[]; feature: string; reason: string }[] = [
   { storylines: ["cybercrime-intrusion"], feature: "relation:copy-hash-mismatch", reason: "the tampered copy is the one whose claimed hash differs from the hash of the host's rows: the finding of the custody case" },
   { storylines: ["cybercrime-intrusion", "cybercrime-borrowed"], feature: "lag:session-artifact", reason: "a new autorun or task within minutes of a remote session by an account that never used that host is the intrusion's signature" },
+  { storylines: ["cybercrime-intrusion", "cybercrime-borrowed"], feature: "relation:encoded-command-without-change", reason: "an encoded deployment command with no covering change request is the finding; the background's runs are always covered, and the benign twin has its change" },
   { storylines: ["cybercrime-intrusion", "cybercrime-borrowed"], feature: "count:artifacts_per_host|kind=log_clear", reason: "a log clear soon after the work is part of the intrusion; the background clears logs by rotation, this one follows a session" },
 ];
 export const VALUE_COLUMNS: Record<string, string[]> = {

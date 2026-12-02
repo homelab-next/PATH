@@ -197,8 +197,8 @@ test("adding evidence moves nothing else (a company too small to place a storyli
       const bare = (t: string): unknown => JSON.parse(t, (k, v) => (k === "alerts" ? undefined : typeof v === "string" && /^\d{10}\.\d{6}$/.test(v) ? "<alert id>" : v));
       expect(bare(y), f).toEqual(bare(x));
     } else if (f === "org/routing.json") {
-      // the queue's items are numbered by time, and the deployment runs of q.encoded sit at other times in an evidence build: the same routes, the item ids may swap
-      const bare = (t: string): string[] => ((JSON.parse(t) as { items: Record<string, unknown>[] }).items).map(({ item: _i, ...r }) => JSON.stringify(r)).sort();
+      // the queue's items are numbered by time, and the deployment runs of q.encoded sit at other times in an evidence build: the same routes (the build has more items of q.encoded, so only the distinct routes are compared), the item ids may swap
+      const bare = (t: string): string[] => [...new Set(((JSON.parse(t) as { items: Record<string, unknown>[] }).items).map(({ item: _i, ...r }) => JSON.stringify(r)))].sort();
       expect(bare(y), f).toEqual(bare(x));
     } else expect(y, f).toBe(x);
   }

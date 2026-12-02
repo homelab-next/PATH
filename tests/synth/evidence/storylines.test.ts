@@ -119,7 +119,7 @@ test("(a) the same sweep holds for every variant of a build with two variants (a
 }, 120_000);
 
 test("every INTENDED_SIGNALS entry names storylines that exist and gives one line of reason", () => {
-  expect(INTENDED_SIGNALS.length).toBe(3);
+  expect(INTENDED_SIGNALS.length).toBe(4);
   for (const s of INTENDED_SIGNALS) { expect(s.reason.length).toBeGreaterThan(20); expect(s.reason).not.toContain("\n"); for (const id of s.storylines) expect(IDS).toContain(id); }
 });
 

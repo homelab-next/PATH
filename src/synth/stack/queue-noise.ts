@@ -12,6 +12,7 @@
 // Every value is invented: /tmp/build-<4 hex>/install.sh, C:\Programs\ExampleDeploy\deployagent.exe, deploy.corp.example.
 import type { Company, External, Host } from "../company";
 import { dayStart } from "../params";
+import { backgroundSessions, sessionLagS } from "../evidence/noise";
 import { stream, type Rng } from "../rng";
 import type { Row } from "../tables";
 import { renderKind, type Fields, type KindContext } from "./kinds";
@@ -93,8 +94,13 @@ const memberCount = (c: Company, l: QueueLine): number => (l.members === "once" 
 /** A line's events in the company's period: max(QUEUE_MIN_PER_RULE, round(rate × members × volume × days)), none when it has no member. */
 export function queueQuota(c: Company, l: QueueLine): number {
   const m = memberCount(c, l);
-  return m === 0 ? 0 : Math.max(QUEUE_MIN_PER_RULE, Math.round(l.rate * m * c.params.volume * c.params.days));
+  const rate = c.params.evidence === true && l.name === "q.encoded" ? l.rate * EVIDENCE_ENCODED_FACTOR : l.rate;
+  return m === 0 ? 0 : Math.max(QUEUE_MIN_PER_RULE, Math.round(rate * m * c.params.volume * c.params.days));
 }
+/** An evidence build runs the deployment tooling (script runs, the line q.encoded) this many times as often as the plain build's rate, so its background has runs enough that no storyline run is the only one of its host, hour or lag. */
+export const EVIDENCE_ENCODED_FACTOR = 5;
+/** The share of an evidence build's script-run events that follow a remote desktop logon of an administrator on the host (a storyline's runs always do). */
+export const LINKED_RUN_SHARE = 0.6;
 
 const daysStream = (c: Company, line: string): Rng => stream(c.params.seed, `stack:noise:queue:${line}:days`);
 const dayStream = (c: Company, line: string, day: number): Rng => stream(c.params.seed, `stack:noise:queue:${line}:${day}`);
@@ -146,6 +152,13 @@ const REPORT_COMMAND = btoa("report --format csv --out C:\\Temp\\report.csv");
 /** The account a package build and a deployment run as, and the one a monitoring job signs in with. */
 const BUILD_ACCOUNT = "s.deploy";
 const MONITOR_ACCOUNT = "s.scanner";
+
+/** The day's background sessions a script run may follow: an administrator's successful remote desktop session on a Windows workstation (its logon event is in the archive). */
+function daySessionsToLink(c: Company, day: number, workstations: Host[]): Row[] {
+  const win = new Set(workstations.filter(isWindowsHost).map((h) => h.name));
+  const admins = new Set(c.users.filter((u) => u.role === "admin").map((u) => u.account));
+  return backgroundSessions(c, day).filter((s) => s.protocol === "rdp" && s.auth_result === "success" && win.has(String(s.dst_host)) && admins.has(String(s.src_account)));
+}
 
 function lineRows(c: Company, l: QueueLine, day: number, events: number): Row[] {
   if (events === 0) return [];
@@ -211,9 +224,19 @@ function lineRows(c: Company, l: QueueLine, day: number, events: number): Row[] 
           const e = stream(c.params.seed, `stack:evidence:deploy-runs:${day}`);
           const who = [...admins, ...c.users.filter((u) => u.role === "service")];
           const user = e.pick(who.length > 0 ? who : people).account;
-          const first = e.chance(0.6) ? workHours(e, base) : base + e.int(0, DAY - BURST_SPAN - 1);
+          let first = e.chance(0.6) ? workHours(e, base) : base + e.int(0, DAY - BURST_SPAN - 1);
+          let host = h.name, runAs = user;
+          // some events follow the logon of an administrator on a Windows workstation (as a storyline's do), after a lag from the storylines' own distribution (own stream)
+          const link = stream(c.params.seed, `stack:evidence:deploy-links:${day}:${i}`);
+          const logons = daySessionsToLink(c, day, workstations);
+          if (logons.length > 0 && link.chance(LINKED_RUN_SHARE)) {
+            const s0 = link.pick(logons);
+            const start = Date.parse(String(s0.start));
+            const lag = sessionLagS(link, Math.floor((base + DAY - BURST_SPAN - 1 - start) / 1000));
+            if (lag !== null) { first = start + lag * 1000 + link.int(0, 999); host = String(s0.dst_host); runAs = String(s0.src_account); }
+          }
           for (const at of burst(first, n)) {
-            emit("sysmon.process_create", at, h.name, { image: SCRIPT_RUN, command_line: SCRIPT_RUN_COMMAND, parent_image: SCRIPT_RUN_PARENT, user });
+            emit("sysmon.process_create", at, host, { image: SCRIPT_RUN, command_line: SCRIPT_RUN_COMMAND, parent_image: SCRIPT_RUN_PARENT, user: runAs });
           }
           break;
         }
