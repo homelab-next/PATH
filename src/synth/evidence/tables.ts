@@ -18,7 +18,7 @@ const ALL: TableSpec[] = [
   { source: "host-artifacts", name: "host_artifacts", partitioned: true, dt: false,
     columns: [T("ts", 24), T("host", 12), T("kind", 14), T("name", 24), T("location_class", 12), T("account", 16), T("detail", 10)],
     keys: ["host", "account"], per_day: (p) => Math.ceil(evidenceCounts(p).host_artifacts / p.days) },
-  { source: "exhibit-register", name: "exhibits", partitioned: false, dt: false,
+  { sequenced: true, source: "exhibit-register", name: "exhibits", partitioned: false, dt: false,
     columns: [T("exhibit_id", 7), T("host", 12), T("acquired_at", 24), T("method", 16), T("condition", 11), I("copy_no", 1), T("claimed_hash", 64), I("bytes", 8), I("row_count", 4), T("custodian_account", 16)],
     keys: ["exhibit_id", "host"], per_day: (p) => evidenceCounts(p).exhibits },
 ];

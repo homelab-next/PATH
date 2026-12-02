@@ -21,3 +21,8 @@ export const INTENDED_SIGNALS: Intended[] = [
   { storylines: ["did-not-take"], feature: "relation:account-logons-from-another-workstation", reason: "an account's network logons to a third host from a workstation that is not its own, at a steady period, is the finding; which host to cut off is the analyst's call" },
   { storylines: ["contain-collateral"], feature: "relation:backup-host-also-has-outside-sessions", reason: "a host with an approved nightly backup that also takes sessions from an outside address is the finding; the covering change tells the backup from the intruder" },
 ];
+
+/** Signals of the effects feature itself, at catalogue level, not of any storyline: the sweep reads lake rows, so it does not report these; they are listed so the standard is explicit. */
+export const FEATURE_SIGNALS: { feature: string; reason: string }[] = [
+  { feature: "catalogue:response-actions-source-and-pivot", reason: "an effects build's empty response_actions table shows that response actions exist, not which rows they mask: a feature-level signal, not a storyline tell" },
+];

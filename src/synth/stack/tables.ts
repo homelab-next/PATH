@@ -97,6 +97,8 @@ const perDay = (name: string) => (p: SynthParams): number => stackRowsADay(p)[na
 
 const table = (source: string, name: string, time: string, columns: ColumnSpec[], keys: string[], derive?: TableSpec["derive"]): TableSpec =>
   ({ source, name, partitioned: true, time, dt: false, columns, keys, per_day: perDay(name), ...(derive === undefined ? {} : { derive }) });
+/** A table whose rows are numbered per day (an id by the day and the rank): an effects storyline may not tag a row of it. */
+const seq = (t: TableSpec): TableSpec => ({ ...t, sequenced: true });
 const fromArchive = (name: string): TableSpec["derive"] => ({ from: "wazuh_events", map: (row) => deriveOcsf(name, row) });
 
 const ALL: TableSpec[] = [
@@ -104,11 +106,11 @@ const ALL: TableSpec[] = [
     [T("event_timestamp", 24), T("agent_id", 4), T("agent_name", 14), T("agent_ip", 15), T("rule_id", 6), I("rule_level", 2), T("rule_description", 64), T("decoder_name", 24),
       T("location", 48), T("full_log", 600), T("data_json", 700), T("ingested_at", 24), T("rule_mitre_ids", 32), T("rule_mitre_tactics", 48)],
     ["agent_name", "agent_ip", "decoder_name", "rule_id"]),
-  table("wazuh-alerts", "wazuh_alerts", "timestamp",
+  seq(table("wazuh-alerts", "wazuh_alerts", "timestamp",
     [T("timestamp", 24), T("id", 24), T("rule_id", 6), I("rule_level", 2), T("rule_description", 64), T("rule_groups", 48), T("rule_mitre_id", 32), T("rule_mitre_tactic", 48),
       T("agent_id", 4), T("agent_name", 14), T("agent_ip", 15), T("manager_name", 10), T("decoder_name", 24), T("location", 48), T("full_log", 600), T("data_json", 700)],
     ["agent_name", "rule_id"],
-    { from: "wazuh_events", map: (row, _c, index) => { const a = deriveAlert(row, index ?? 0); return a === null ? [] : [a]; } }),
+    { from: "wazuh_events", map: (row, _c, index) => { const a = deriveAlert(row, index ?? 0); return a === null ? [] : [a]; } })),
   table("ocsf", "ocsf_authentication", "time",
     [...HEAD, T("user_name", 16), T("src_endpoint_ip", 15), I("src_endpoint_port", 5), T("status", 8), T("auth_protocol", 12), T("source_decoder", 8), T("metadata_product_name", 16),
       T("metadata_log_provider", 16), T("agent_name", 14), T("agent_ip", 15), T("ocsf_json", 400), T("ingested_at", 24)],
@@ -147,18 +149,18 @@ const ALL: TableSpec[] = [
       I("http_status", 3), T("http_user_agent", 60), T("dns_query", 40), T("raw", 200), T("http_content_type", 24), T("payload", 32), I("payload_len", 5), T("cred_username", 16),
       T("cred_password", 16)],
     ["src_ip", "peer_ip"]),
-  table("safeline", "safeline_attack_events", "event_time",
+  seq(table("safeline", "safeline_attack_events", "event_time",
     [T("event_time", 24), I("id", 8), T("ip", 15), I("protocol", 2), T("host", 32), I("dst_port", 5), I("updated_at", 10), I("start_at", 10), I("end_at", 10), I("deny_count", 6),
       I("pass_count", 6), I("finished", 1), T("country", 12), T("province", 12), T("city", 12)],
-    ["ip", "host"]),
+    ["ip", "host"])),
   table("safeline", "waf_requests", "event_time",
     [T("event_time", 24), T("request_id", 32), I("event_id", 8), T("client_ip", 15), T("host", 32), I("dst_port", 5), T("method", 6), T("uri", 120), T("rule_id", 12),
       T("attack_type", 20), T("risk_level", 8), T("action", 6), T("payload", 32), T("user_agent", 60)],
     ["client_ip", "event_id"]),
-  table("itsm", "itsm_change_request", "opened_at",
+  seq(table("itsm", "itsm_change_request", "opened_at",
     [T("opened_at", 24), T("number", 10), T("type", 9), T("state", 12), T("approval", 12), T("short_description", 80), T("requested_by", 16), T("assigned_to", 16),
       T("cmdb_ci", 14), T("start_date", 24), T("end_date", 24), T("closed_at", 24)],
-    ["number", "cmdb_ci", "requested_by"]),
+    ["number", "cmdb_ci", "requested_by"])),
   {
     source: "itsm", name: "itsm_cmdb_ci", partitioned: false, dt: false,
     columns: [T("name", 14), T("ip_address", 15), T("mac_address", 17), T("sys_class_name", 24), T("business_criticality", 20), T("used_for", 12), T("support_group", 24),

@@ -22,7 +22,7 @@ const ALL: TableSpec[] = [
   { source: "data-inventory", name: "data_inventory", partitioned: false, dt: false,
     columns: [T("store", 12), T("share", 18), T("data_class", 12), T("pii_categories", 48), I("record_count", 8), T("owner_team", 14)],
     keys: ["store", "share"], per_day: () => INVENTORY_ROWS },
-  { source: "exercise-register", name: "exercise_registry", partitioned: false, dt: false,
+  { sequenced: true, source: "exercise-register", name: "exercise_registry", partitioned: false, dt: false,
     columns: [T("exercise_id", 10), T("window_from", 24), T("window_to", 24), T("hosts", 48), T("accounts", 48), T("source_ranges", 40), T("kind", 8)],
     keys: ["exercise_id", "kind"], per_day: (p) => BACKGROUND_EXERCISES(p.days) + STORY_EXERCISES },
 ];

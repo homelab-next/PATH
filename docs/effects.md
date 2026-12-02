@@ -46,7 +46,14 @@ effects:
 A tagged row is found by its object identity while the lake is built, and then by a canonical key, so a later transform that rewrites values still finds it. Rules:
 
 - A mess transform that changes a tagged row is refused (`EffectTagError`, a sentence naming the storyline, beat and table).
-- Tagged rows are held to tables with no per-day sequence (`carryTags` in `src/synth/lake.ts`), so a mask cannot leave a hole in a numbering the analyst can see.
+- Tagged rows are held to tables with no per-day sequence, so a mask cannot leave a hole in a numbering the analyst can see. The rule is enforced, not only tested: a table that numbers its rows per day carries `sequenced: true` in its `TableSpec` (`src/synth/tables.ts`), and a tagged row that would land in one is refused at build with a sentence: `storyline X: beat Y writes table T, which has a per-day id sequence; an effects storyline may not tag rows there`. The sequenced tables are `wazuh_alerts` (id = seconds and the row's place in its day), `safeline_attack_events` (ids by day and rank), `itsm_change_request` (change numbers over the period), `exercise_registry` (EXR numbers) and `exhibits` (EX numbers).
+- Derived rows follow the same rule, found by the derivation itself and not by a list of names: when a tagged event's derivation (`TableSpec.derive`) produces a row in a sequenced table, the build refuses it the same way. In practice a tagged beat must use event kinds that raise no alert (level under 3: the sensor kinds, for example); an `sshd`, `sudo` or `auditd.execve` event always raises one and cannot carry a beat. Derived rows in the other tables (the OCSF classes, which have no id sequence) inherit their base row's beat.
+## Notes
+
+- After `isolate_host` the host keeps its local execution rows (for example the nightly backup's `auditd.execve`) while its network rows (sensor dns and connection) vanish. This is by design: an isolation cuts the network, not the process.
+- The pristine effects build exposes the feature at catalogue level: the `response-actions` source and its pivot (an empty table) reveal that response actions exist, not which rows they mask. It is a feature-level signal, not a storyline tell (`FEATURE_SIGNALS` in `tests/helpers/stack-intended.ts`).
+- The per-day-sequence rule above is the reason a beat cannot sit on an alert-raising event: masking its alert would leave a numbering hole an analyst could see.
+
 ## truth/effects.json
 
 The effect table is `<synth>/truth/effects.json`, format 1, written only by an effects build. Beats are numbered `b1`, `b2` and so on in placement order. Each beat records its storyline, role, stops, `revealed_by` and rows (table, rowid, ts), with `lake_digest` tying it to the lake. The reader is strict: exact key sets, canonical spellings, no duplicate key, and every cap. The file is at most 256 KiB.

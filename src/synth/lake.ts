@@ -20,8 +20,10 @@ export interface TaggedRow { tag: string; table: string; rowid: number; ts: stri
 export interface LakeBuild { file: string; digest: string; tables: { name: string; rows: number; bytes: number }[]; tagged: TaggedRow[] }
 /** A mess transform changed a row an effects storyline tagged (the tag would be unreachable): the storyline, its beat and the table the storyline may not write. */
 export class EffectTagError extends Error {
-  constructor(readonly storyline: string, readonly beat: string, readonly table: string) {
-    super(`storyline ${storyline}: a mess transform changed a row of beat ${beat}; an effects storyline may not write table ${table}`);
+  /** `sequenced`: the beat's row (or its derivation) lands in a table with a per-day id sequence, which a mask would leave a hole in. */
+  constructor(readonly storyline: string, readonly beat: string, readonly table: string, readonly why: "changed" | "sequenced" = "changed") {
+    super(why === "changed" ? `storyline ${storyline}: a mess transform changed a row of beat ${beat}; an effects storyline may not write table ${table}`
+      : `storyline ${storyline}: beat ${beat} writes table ${table}, which has a per-day id sequence; an effects storyline may not tag rows there`);
     this.name = "EffectTagError";
   }
 }
@@ -80,6 +82,7 @@ function dayRows(t: TableSpec, day: number, company: Company, noise: Noise, sour
     const next = x.apply(t, day, asRows, company).map((row) => prepare(t, row, `transform ${x.name}`)).sort(order);
     rows = rows.some((p) => p.tag !== undefined) ? carryTags(t, rows, next) : next;
   }
+  if (t.sequenced === true) refuseTagged(t, rows);
   return rows;
 }
 
@@ -112,10 +115,17 @@ function carryTags(t: TableSpec, before: Prepared[], after: Prepared[]): Prepare
   return after;
 }
 
+/** A tag on a row of a table with a per-day id sequence: refused, naming the storyline, the beat and the table. */
+function refuseTagged(t: TableSpec, rows: Prepared[]): void {
+  for (const p of rows) if (p.tag !== undefined) { const at = p.tag.lastIndexOf("/"); throw new EffectTagError(p.tag.slice(0, at), p.tag.slice(at + 1), t.name, "sequenced"); }
+}
+
 /** A derived table's rows of a day: its map of each of the base's final rows of that day, checked and sorted as any table's. Never given noise, a source's rows or a transform. */
 function derivedRows(d: TableSpec, base: TableSpec, rows: Prepared[], company: Company): Prepared[] {
   const out: Prepared[] = [];
   rows.forEach((p, index) => { for (const row of d.derive!.map(asRow(base, p), company, index)) { const q = prepare(d, row, `the derivation from ${base.name}`); if (p.tag !== undefined) q.tag = p.tag; out.push(q); } });
+  // a tagged base row whose derivation is a row of a table with a per-day id sequence (an alert numbered by its place in the day) is refused: the derived row is never tagged
+  if (d.sequenced === true) refuseTagged(d, out);
   return out.sort(order);
 }
 

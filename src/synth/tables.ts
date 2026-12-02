@@ -19,6 +19,8 @@ export interface TableSpec {
   dt?: boolean;
   /** A derived table: its rows of a day are `map` of each of the base table's final rows of that day (after the sources and the transforms); `index` is the row's place in its day. */
   derive?: { from: string; map: (row: Row, company: Company, index?: number) => Row[] };
+  /** The table numbers its rows per day (an id by the day and the rank): a row left out of it would leave a hole an analyst can see, so an effects storyline may not tag a row of it. */
+  sequenced?: true;
 }
 
 /** The time column of a table. */
