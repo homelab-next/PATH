@@ -92,3 +92,15 @@ Code: `src/synth/stack/hardened.ts` (called from `placeStorylines` only when `ha
 **Detector.** The sweep (`tests/helpers/stack-tells.ts`) now reads a Suricata-style timestamp (`...+0000`) as a time, and a number whose background values are nearly all distinct (at least eight rows) as a measure (the size class), however few rows the background has; both were reading unique values of a sparse column as enumerated values.
 
 Phase 2a covers all eleven storylines (the value and rule classes are zero on the sweep company). The value and rule classes are asserted in `hardening-sweep.test.ts` for every storyline in `HARDENED_STORYLINES`; the cadence, count, fanout, lag, time and size classes are asserted from phase 2b; the queue, id and join classes are phase 2c.
+
+## Blind red-team check (2026-12-03)
+
+Two blind Codex analysts were given only the lake file of the same company (seed 15, 14 days, 100 users, 60 hosts, stack layout), one on the default build and one on the hardened build, and asked to find the hidden scenarios using queries alone. Their findings were scored against the answer key by distinctive entities.
+
+Default: all 7 attack storylines and 3 of 4 benign storylines found, every attack at 88–99 confidence.
+
+Hardened: 5 of 7 attack storylines found. 3 were called attacks (crypto-miner, phish-chain, waf-burst, behaviours that are inherently suspicious). 2 were found but judged benign (insider-exfil, ssh-key). 2 were not found (firewall-beacon, password-spray). The analyst also flagged decoys as attacks (three C2-looking hosts).
+
+Reading: hardening removes detection by literal values, tool names, ids and cadences; attacks with a distinctive behaviour chain remain detectable, as they should.
+
+Limits: one seed, one run each, verdict parsing approximate. The multi-seed sweep (seeds 3, 7, 11, 15, 21, 42) is the repeatable check.
