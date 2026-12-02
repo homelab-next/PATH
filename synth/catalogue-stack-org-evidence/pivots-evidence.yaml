@@ -1,0 +1,91 @@
+kind: pivots
+# Synthetic, the evidence layout (v0.11.1): lookups over the three modelled evidence tables (remote sessions, host artifacts, exhibits), all free (weight 0), AMBER with the exhibit compartment. The tables are MODELLED:
+# the owner's stack has no remote-session audit, host-artifact inventory or exhibit register.
+pivots:
+  - id: host_to_exhibits
+    title: "Exhibits of the host"
+    answers: "was this host imaged, when, by whom and by what method, and what is each image's standing"
+    from: host
+    to: exhibit
+    source: exhibit-register
+    query: "select exhibit_id, acquired_at, method, condition, copy_no, claimed_hash, bytes, row_count, custodian_account from exhibits where host = {value} order by acquired_at, exhibit_id, copy_no limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { exhibit_id: exhibit, custodian_account: account }
+    columns:
+      condition:
+        means: "original, re-imaged or superseded."
+        reveals: "Whether this is the host's first image, a later one, or an older one a later image replaced."
+      claimed_hash:
+        means: "The hash the copy is claimed to have."
+        reveals: "To be checked against the host's rows, not trusted."
+  - id: exhibit_to_copies
+    title: "The copies of an exhibit"
+    answers: "which host does this exhibit image, who holds it, and do its two copies agree"
+    from: exhibit
+    to: host
+    source: exhibit-register
+    query: "select host, acquired_at, method, condition, copy_no, claimed_hash, bytes, row_count, custodian_account from exhibits where exhibit_id = {value} order by copy_no limit 10"
+    weight: 0
+    empty_means: not-seen
+    yields: { host: host, custodian_account: account }
+  - id: host_to_remote_sessions
+    title: "Remote sessions to the host"
+    answers: "which accounts opened sessions on this host in the window, from where, and was the sign-in accepted"
+    from: host
+    to: account
+    source: remote-sessions
+    query: "select src_account, src_address, src_class, protocol, auth_result, min(start) as first_seen, max(start) as last_seen, count(*) as sessions from remote_sessions where start >= {window.from} and start < {window.to} and dst_host = {value} group by src_account, src_address, src_class, protocol, auth_result order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_account: account, src_address: address }
+    times: { first: first_seen, last: last_seen, count: sessions }
+  - id: account_to_remote_sessions
+    title: "Remote sessions opened by the account"
+    answers: "which hosts did this account open sessions on in the window, from which addresses"
+    from: account
+    to: host
+    source: remote-sessions
+    query: "select dst_host, src_address, src_class, protocol, auth_result, min(start) as first_seen, max(start) as last_seen, count(*) as sessions from remote_sessions where start >= {window.from} and start < {window.to} and src_account = {value} group by dst_host, src_address, src_class, protocol, auth_result order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { dst_host: host, src_address: address }
+    times: { first: first_seen, last: last_seen, count: sessions }
+  - id: address_to_remote_sessions
+    title: "Remote sessions from the address"
+    answers: "which accounts opened sessions from this address in the window, and on which hosts"
+    from: address
+    to: host
+    source: remote-sessions
+    query: "select src_account, dst_host, src_class, protocol, auth_result, min(start) as first_seen, max(start) as last_seen, count(*) as sessions from remote_sessions where start >= {window.from} and start < {window.to} and src_address = {value} group by src_account, dst_host, src_class, protocol, auth_result order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { src_account: account, dst_host: host }
+    times: { first: first_seen, last: last_seen, count: sessions }
+  - id: host_to_artifacts
+    title: "Artifacts added to or cleared from the host"
+    answers: "what was added to or cleared from this host in the window, and by which account"
+    from: host
+    to: account
+    source: host-artifacts
+    query: "select kind, name, location_class, account, detail, min(ts) as first_seen, max(ts) as last_seen, count(*) as artifacts from host_artifacts where ts >= {window.from} and ts < {window.to} and host = {value} group by kind, name, location_class, account, detail order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { account: account }
+    times: { first: first_seen, last: last_seen, count: artifacts }
+  - id: account_to_artifacts
+    title: "Artifacts added or cleared by the account"
+    answers: "on which hosts did this account add or clear something in the window"
+    from: account
+    to: host
+    source: host-artifacts
+    query: "select host, kind, name, location_class, detail, min(ts) as first_seen, max(ts) as last_seen, count(*) as artifacts from host_artifacts where ts >= {window.from} and ts < {window.to} and account = {value} group by host, kind, name, location_class, detail order by first_seen limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { host: host }
+    times: { first: first_seen, last: last_seen, count: artifacts }

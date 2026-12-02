@@ -79,7 +79,7 @@ Starts `ip`, `email` and `file_hash`; goals `domain`, `url`, `aws_account`, `act
 {
   "format": "path-plan",
   "version": 1,
-  "path_version": "0.11.0",
+  "path_version": "0.11.1",
   "starts": [
     {
       "key": "type:ip",

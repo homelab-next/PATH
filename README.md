@@ -158,6 +158,8 @@ roots:
   - { path: synth/catalogue-stack-org-insider, trusted: true }
 ```
 
+Add `- { path: synth/catalogue-stack-org-evidence, trusted: true }` as a fourth root to explore the evidence tables too (`remote_sessions`, `host_artifacts`, `exhibits`, with the `exhibit` type). The page then shows the person-level, badge, share, exhibit and session fields, and the routes through them.
+
 then `pivot serve`. `/v1/graph` then carries the person-level types (`unit`, `team`, `ticket`, `entitlement`, `badge`, `share`) and their pivots, and the explorer routes an `address` to an entitlement or a unit and an `account` to its file activity, shares and badges. (Pointing the page at `<synth>/root` of a built company does the same over one folder, and runs lookups too.) `tests/synth/explore-full-catalogue.test.ts` pins this; `tests/synth/catalogue-coverage.test.ts` checks, for each layout, that every table and column in the lake is declared, every type has a pivot in and out, and the person-level types lie in one component with `account`, `host` and `address`.
 
 **Suggest paths** turns a few words ("an ip and an email, find the customer") into starts and goals from the catalogue's own words, offline; with a model configured it asks that model and checks its answer against the catalogue.
@@ -255,6 +257,8 @@ bun run synth <synth> --layout stack --org --insider
 ```
 
 **The evidence layer (v0.11.0).** `--evidence` (only with `--org`; `evidence: true` in the params) adds three modelled tables, `remote_sessions`, `host_artifacts` and `exhibits` (TLP:AMBER, compartment `exhibit`), and an exhibit per acquired host, each with two copies, one of which may be tampered. Three storylines (`cybercrime-intrusion` with its benign twin `admin-maintenance`, and `cybercrime-borrowed`, which needs `insider` too) route to `cybercrime-investigation` and carry the label part `referral` (`refer`, `hold` or `decline`), a `timeline` scorer and optional truth `statements` for a simulated witness. The data is modelled and invented. Details, caps and limits are in `docs/org-company.md`. Known limit: the older stack layout's storylines (slices 15 to 18) do not meet the stricter tells standard that the org, insider and evidence storylines meet; for one, `scriptrun.exe` appears only in storyline rows of a plain stack build (see `docs/org-company.md`, Known tells).
+
+**v0.11.1.** (1) Refused picks: a pick that no node or start can feed is refused alone, and the plan, summary and JSON are built from the rest (additive `refused` field). (2) Catalogue completeness: the org and insider overlays declare every person-level type and pivot (new types `entitlement`, `team`, `badge`, `share`, and new pivots to and from them), the evidence overlay adds the `exhibit` type and pivots over its three tables, and `tests/synth/catalogue-coverage.test.ts` checks each layout, evidence included. (3) Shared ids with CASE: the types and pivot ids the plan names are the ones CASE reads. The roots of builds changed (the overlays gained types and pivots); the lakes and truth did not.
 
 ## Configuration
 
@@ -394,7 +398,7 @@ const found = extractObservables(["message"], [["ws-17.example.net 3f:9a connect
 // [{ type: "asset", value: "ws-17.example.net", column: "message", rule: "device", row: 0 }, { type: "host", value: "ap-9", ... }]
 ```
 
-Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.11.0"`.
+Planning (`planRoutes` and `explore`) and rendering are pure: they contact nothing and write nothing. `followRoutes` takes an executor, so whoever calls decides custody; pivot's own is `runLogged` with `RunLog`. `pivot/web` is the browser-safe part (layout, DOM and SVG builders). Deep paths such as `pivot/guard/sqlguard` resolve too. A project can depend on a tag by git, for example `"pivot": "github:<owner>/PATH#v0.11.1"`.
 
 ## Licence
 

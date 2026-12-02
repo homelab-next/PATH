@@ -1,0 +1,4 @@
+kind: types
+# The type the evidence overlay adds (v0.11.1): an exhibit's id, so the explorer can route from a host to its images and from an image to the host and the account that holds it. Everything it matches is invented.
+types:
+  - { id: exhibit, title: Exhibit, pattern: 'EX-\d{4}', normalise: 'upper-case EX, a dash and four digits', stix: [], tags: [forensic, exhibit] }

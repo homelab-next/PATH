@@ -63,10 +63,10 @@ test("2. the plan from the first route of each goal: its tree, its summary, its 
   expect(validate(pivot.PLAN_JSON_SCHEMA, json)).toEqual([]);
   expect(json.format).toBe("path-plan");
   expect(json.version).toBe(1);
-  expect(json.path_version).toBe("0.11.0");
+  expect(json.path_version).toBe("0.11.1");
   expect(json.summary).toEqual({ goals_committed: 5, lookups: 4, weakest_evidence: "weak", highest_cost: "M", gated_hops: 2 });
   expect(json.hops.map((h: { pivot: string }) => h.pivot)).toEqual(["ip_to_aws_account", "aws_account_to_domain", "email_to_actor", "email_to_customer"]);
-  expect(text).toBe(pivot.planJson(pivot.assemblePlan(d), "0.11.0"));
+  expect(text).toBe(pivot.planJson(pivot.assemblePlan(d), "0.11.1"));
 });
 
 test("3. the owner's mixed case on the stack: a type start and a column start, a type goal and a column goal, both planned", () => {
@@ -85,10 +85,10 @@ test("3. the owner's mixed case on the stack: a type start and a column start, a
   expect(validate(pivot.PLAN_JSON_SCHEMA, JSON.parse(pivot.planJson(plan, pivot.VERSION)))).toEqual([]);
 });
 
-test("4. the version is 0.11.0 everywhere, and the library exports the v2 names", async () => {
-  expect(pivot.VERSION).toBe("0.11.0");
-  expect(JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version).toBe("0.11.0");
-  expect((await s.get("/v1/health")).version).toBe("0.11.0");
+test("4. the version is 0.11.1 everywhere, and the library exports the v2 names", async () => {
+  expect(pivot.VERSION).toBe("0.11.1");
+  expect(JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version).toBe("0.11.1");
+  expect((await s.get("/v1/health")).version).toBe("0.11.1");
   for (const name of ["explorerGraph", "gradeOf", "costClassOf", "gateOf", "columnsOf", "pivotColumns", "parseColumnKey", "layersOf", "suggestOffline", "assemblePlan", "planJson", "summaryLine", "treeLines", "addRoute", "addWaypoint"]) {
     expect([name, typeof (pivot as Record<string, unknown>)[name]]).toEqual([name, "function"]);
   }

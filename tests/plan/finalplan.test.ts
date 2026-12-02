@@ -41,13 +41,13 @@ test("R18's five picks give exactly R18's tree and summary", () => {
   expect(summaryLine(p)).toBe("5 goal(s) committed · 4 distinct lookup(s) to run · weakest evidence weak · highest cost M · 2 gated hop(s)");
 });
 test("the JSON: ids in preorder, goals per hop in plan goal order, reached_by, key order, and the schema holds", () => {
-  const text = planJson(assemblePlan(five()), "0.11.0");
+  const text = planJson(assemblePlan(five()), "0.11.1");
   expect(text.endsWith("}\n")).toBe(true);
   const j = JSON.parse(text);
   expect(Object.keys(j)).toEqual(["format", "version", "path_version", "starts", "goals", "hops", "summary"]);
   expect(j.format).toBe("path-plan");
   expect(j.version).toBe(1);
-  expect(j.path_version).toBe("0.11.0");
+  expect(j.path_version).toBe("0.11.1");
   expect(j.hops.map((h: { id: string; pivot: string; parent: string | null }) => [h.id, h.pivot, h.parent])).toEqual([
     ["h1", "ip_to_aws_account", null], ["h2", "aws_account_to_domain", "h1"], ["h3", "email_to_actor", null], ["h4", "email_to_customer", null],
   ]);
@@ -151,7 +151,7 @@ test("finalplan.ts and plan-schema.ts import only types and ./explorer-types", (
 });
 test("docs/plan-json.md holds the example JSON this test generates, byte for byte", () => {
   const doc = readFileSync(join(import.meta.dir, "..", "..", "docs", "plan-json.md"), "utf8");
-  const example = planJson(assemblePlan(five()), "0.11.0");
+  const example = planJson(assemblePlan(five()), "0.11.1");
   expect(doc).toContain("```json\n" + example + "```");
 });
 const DOM_X = hop("domain_to_whois", "domain", ["whois_record"], "dnsdb.whois.domain", ["dnsdb.whois.registrant"]);

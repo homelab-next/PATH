@@ -20,7 +20,7 @@ tables:
     about: "One row per copy of an exhibit; modelled on an exhibit register."
     time_column: null
     columns:
-      - { name: exhibit_id, meaning: "The exhibit's id, EX- and four digits.", reveals: "Invented; both copies of an exhibit share it." }
+      - { name: exhibit_id, type: exhibit, meaning: "The exhibit's id, EX- and four digits.", reveals: "Invented; both copies of an exhibit share it." }
       - { name: host, type: host, meaning: "The host that was imaged.", reveals: "The same host as in the other tables." }
       - { name: acquired_at, meaning: "When the image was acquired, in UTC.", reveals: "The host's rows up to this time are what the hash is over." }
       - { name: method, meaning: "dd-image, logical-copy or memory-snapshot.", reveals: "How the image was taken." }
