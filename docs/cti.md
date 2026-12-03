@@ -2,7 +2,7 @@
 
 An opt-in build parameter, `cti: true` (`--cti` in `bun run synth`), on the stack layout. It adds the material for one kind of work: rolling up open-source reporting about an operator, a vulnerability, a nation or a time window, judging the claims in it, and saying how likely the judgments are. Everything in it is invented: operators, nations, vendors, vulnerability ids (`CVE-2099-…`), families, addresses (documentation ranges) and domains (example domains). Builds without the option are byte-identical to v0.13.0.
 
-A rollup is made of public material and enrichment only. Neither table holds an internal host, account or address, nothing from the honeypot is in them, and no known answer names an internal value.
+A rollup is made of public material and enrichment only. No table of the option holds an internal host, account or address, nothing from the honeypot is in them, and no known answer names an internal value.
 
 ## The option
 
