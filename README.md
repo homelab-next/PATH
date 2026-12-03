@@ -266,6 +266,12 @@ bun run synth <synth> --layout stack --org --insider
 bun run synth <synth> --layout stack --effects
 ```
 
+**The CTI option (v0.14.0).** `--cti` (stack layout only; `cti: true` in the params, recorded only when true) adds invented open-source reporting: the tables `intel_reports` and `ioc_feed`, one outside host shared by three of the storylines, and four rollup tasks (by operator, vulnerability, nation and time window). It adds the part fields `claims` and `judgments` and the scorer `calibration`. Builds without it are unchanged; see `docs/cti.md`.
+
+```sh
+bun run synth <synth> --layout stack --cti
+```
+
 **v0.11.1.** (1) Refused picks: a pick that no node or start can feed is refused alone, and the plan, summary and JSON are built from the rest (additive `refused` field). (2) Catalogue completeness: the org and insider overlays declare every person-level type and pivot (new types `entitlement`, `team`, `badge`, `share`, and new pivots to and from them), the evidence overlay adds the `exhibit` type and pivots over its three tables, and `tests/synth/catalogue-coverage.test.ts` checks each layout, evidence included. (3) Shared ids with CASE: the pivots `account_to_file_activity`, `host_to_file_activity`, `account_file_summary`, `account_to_badge_days`, `account_touched_stores` and the source `person-data` are defined here with the same ids and definitions CASE used in its own overlay, so CASE can drop its copies. The roots of builds changed (the overlays gained types and pivots); the lakes and truth did not.
 
 ## Configuration
