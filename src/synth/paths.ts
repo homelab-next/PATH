@@ -28,3 +28,5 @@ export const SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER: string = join(import.m
 export const SYNTH_CATALOGUE_STACK_EFFECTS: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-effects");
 /** <package>/synth/storylines-stack-effects: the storylines an effects build places beside the stack's, one YAML manifest each. */
 export const SYNTH_STORYLINES_STACK_EFFECTS: string = join(import.meta.dir, "..", "..", "synth", "storylines-stack-effects");
+/** <package>/synth/catalogue-stack-cti: the two modelled open-source sources, their types and pivots a cti build copies over the stack catalogue's. */
+export const SYNTH_CATALOGUE_STACK_CTI: string = join(import.meta.dir, "..", "..", "synth", "catalogue-stack-cti");

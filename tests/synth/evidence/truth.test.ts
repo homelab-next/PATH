@@ -16,8 +16,8 @@ const timeline = { id: "timeline", scorer: "timeline", field: "timeline", weight
 
 test("the lists and limits are fixed (CASE holds the same ones)", () => {
   expect([...REFERRALS]).toEqual(["refer", "hold", "decline"]);
-  expect([...PART_SCORERS]).toEqual(["label", "set", "interval", "metric", "forbid", "cost", "timeline"]);
-  expect([...PART_FIELDS]).toEqual(["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline"]);
+  expect([...PART_SCORERS]).toEqual(["label", "set", "interval", "metric", "forbid", "cost", "timeline", "calibration"]);
+  expect([...PART_FIELDS]).toEqual(["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline", "claims", "judgments"]);
   expect({ ...TIMELINE_LIMITS }).toEqual({ items: 64, skew_ms: 3_600_000 });
   expect({ ...STATEMENT_LIMITS }).toEqual({ items: 32, text: 300, id: 32 });
 });
@@ -72,7 +72,7 @@ test("timeline: keys are unique (also by case and spacing, which are refused as 
   expect(partProblem({ ...timeline, truth: many(64) }, 0)).toBeNull();
   expect(partProblem({ ...timeline, truth: many(65) }, 0)).toBe("parts[0]'s truth must be a list of at most 64 items");
   expect(partProblem({ ...timeline, field: "items" }, 0)).toBe("parts[0]: the timeline scorer does not read items (it reads timeline)");
-  expect(partProblem({ id: "l", scorer: "label", field: "timeline", weight: 1, truth: "refer" }, 0)).toBe("parts[0]: the label scorer does not read timeline (it reads verdict, route, category, inquiry, deconfliction, notify, referral)");
+  expect(partProblem({ id: "l", scorer: "label", field: "timeline", weight: 1, truth: "refer" }, 0)).toBe("parts[0]: the label scorer does not read timeline (it reads verdict, route, category, inquiry, deconfliction, notify, referral, claims)");
   expect(partProblem({ id: "f", scorer: "forbid", field: "timeline", values: ["a"] }, 0)).toMatch(/does not read/);
   expect(partsProblem([timeline, { ...timeline }])).toBe("parts[1]'s id timeline is used twice");
   expect(partsProblem([timeline, { ...timeline, id: "t2" }])).toBeNull();

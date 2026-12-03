@@ -1,0 +1,134 @@
+kind: pivots
+# Synthetic, the open-source overlay (v0.14.0): lookups over the modelled reporting and indicator feed, all free (weight 0). Both tables are MODELLED and invented.
+pivots:
+  - id: actor_to_reports
+    title: "Reporting about the operator"
+    answers: "what has been published about this operator"
+    from: actor
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where actor = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: cve_to_reports
+    title: "Reporting about the vulnerability"
+    answers: "who is said to exploit this vulnerability, and when was it first said"
+    from: cve
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where cve = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: nation_to_reports
+    title: "Reporting that names the nation"
+    answers: "which operators are tied to this nation, and on what"
+    from: nation
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where nation = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: address_to_reports
+    title: "Reporting that names the address"
+    answers: "what is published about this address"
+    from: address
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where indicator = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: domain_to_reports
+    title: "Reporting that names the domain"
+    answers: "what is published about this domain"
+    from: domain
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where indicator = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: hash_to_reports
+    title: "Reporting that names the file"
+    answers: "what is published about this file"
+    from: hash
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where indicator = lower({value}) order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: report_to_claims
+    title: "The claims of the report"
+    answers: "what does this report claim"
+    from: intel_report
+    to: claim
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where report_id = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: report_to_citing
+    title: "Reports that rest on the report"
+    answers: "which reports repeat or rest on this one"
+    from: intel_report
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where based_on = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: report_to_period
+    title: "Other reporting published in the window"
+    answers: "what else was published in the window"
+    from: intel_report
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where published >= {window.from} and published < {window.to} and report_id <> {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    needs_window: true
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: claim_to_report
+    title: "The report that makes the claim"
+    answers: "which report makes this claim"
+    from: claim
+    to: intel_report
+    source: intel-reports
+    query: "select published, report_id, vendor, claim_id, actor, relation, nation, cve, case when indicator_type = 'address' then indicator end as address, case when indicator_type = 'domain' then indicator end as domain, case when indicator_type = 'hash' then indicator end as hash, likelihood, based_on, statement from intel_reports where claim_id = {value} order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { report_id: intel_report, claim_id: claim, actor: actor, nation: nation, cve: cve, based_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: address_to_feed
+    title: "Indicator feed entries of the address"
+    answers: "when was this address first and last seen, and how is it tagged"
+    from: address
+    to: address
+    source: ioc-feed
+    query: "select indicator as address, type, first_seen, last_seen, confidence, reliability, source, family, tag from ioc_feed where indicator = {value} order by first_seen, source limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { address: address }
+  - id: domain_to_feed
+    title: "Indicator feed entries of the domain"
+    answers: "when was this domain first and last seen, and how is it tagged"
+    from: domain
+    to: domain
+    source: ioc-feed
+    query: "select indicator as domain, type, first_seen, last_seen, confidence, reliability, source, family, tag from ioc_feed where indicator = {value} order by first_seen, source limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { domain: domain }
+  - id: hash_to_feed
+    title: "Indicator feed entries of the hash"
+    answers: "when was this hash first and last seen, and how is it tagged"
+    from: hash
+    to: hash
+    source: ioc-feed
+    query: "select indicator as hash, type, first_seen, last_seen, confidence, reliability, source, family, tag from ioc_feed where indicator = lower({value}) order by first_seen, source limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { hash: hash }

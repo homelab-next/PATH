@@ -1,0 +1,7 @@
+kind: types
+# The types the open-source overlay adds (v0.14.0). Everything they match is invented. None is recognised in free text: a name or an id is given, not guessed.
+types:
+  - { id: actor, title: Reported operator, pattern: '[A-Z][a-z]+ [A-Z][a-z]+', recognise: false, normalise: 'as the report writes it', stix: [intrusion-set], tags: [reporting] }
+  - { id: nation, title: Reported nation, pattern: '[A-Z][a-z]{3,20}', recognise: false, normalise: 'as the report writes it', stix: [location], tags: [reporting] }
+  - { id: intel_report, title: Report id, pattern: 'IR-\d{5}', recognise: false, normalise: 'upper-case IR, a dash and five digits', stix: [report], tags: [reporting] }
+  - { id: claim, title: Claim id, pattern: 'CL-[0-9a-f]{6}', recognise: false, normalise: 'upper-case CL, a dash and six lower-case hex digits', stix: [], tags: [reporting] }

@@ -1,0 +1,29 @@
+kind: source
+id: ioc-feed
+title: Indicator feed (addresses, domains and hashes)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled feed of indicators from invented providers: when each was first and last seen, with what confidence, how reliable the source is, and any family or tag the provider gives it."
+answers:
+  - "when was this address, domain or hash first and last seen"
+  - "is it tagged as shared hosting, and how much is the entry worth"
+quality: "Modelled and invented. first_seen is when the provider first saw the value, not when an operator began to use it, and an entry may be added after the period a report speaks of. A shared hosting address serves many unrelated tenants."
+tables:
+  - name: ioc_feed
+    about: "One row per indicator entry."
+    time_column: null
+    columns:
+      - { name: indicator, meaning: "The address, domain or hash.", reveals: "The same value as in reports and telemetry." }
+      - { name: type, meaning: "address, domain or hash.", reveals: "What the value is." }
+      - { name: first_seen, meaning: "When the provider first saw it, in UTC.", reveals: "A value first seen after a period says nothing of that period." }
+      - { name: last_seen, meaning: "When the provider last saw it, in UTC.", reveals: "How long it was seen." }
+      - { name: confidence, meaning: "low, moderate or high.", reveals: "The provider's confidence in the entry." }
+      - { name: reliability, meaning: "The source's reliability, A (best) to D.", reveals: "How much weight the provider is due." }
+      - { name: source, meaning: "The invented provider.", reveals: "Two entries of one provider are not two witnesses." }
+      - { name: family, meaning: "The tool family the provider names, or empty.", reveals: "A label, not proof of a link." }
+      - { name: tag, meaning: "A provider's tag, such as shared-hosting, or empty.", reveals: "A shared hosting address ties nothing to one operator." }

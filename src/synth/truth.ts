@@ -14,10 +14,14 @@ export const CONFIDENCES = ["low", "moderate", "high"] as const;
 
 /** The scored parts of a truth: the same JSON as the workbench's AnswerPart. */
 export const PART_LIMITS = { parts: 8, set: 64, key: 200, forbid: 16, weight: 100 } as const;
-export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost", "timeline"] as const;
-export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline"] as const;
+export const PART_SCORERS = ["label", "set", "interval", "metric", "forbid", "cost", "timeline", "calibration"] as const;
+export const PART_FIELDS = ["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline", "claims", "judgments"] as const;
 /** Whether a matter is referred on (the `referral` label field): refer, hold the file, or decline. CASE must add the field and the list too. */
 export const REFERRALS = ["refer", "hold", "decline"] as const;
+/** What a product says of a claim of a report (the `claims` field). CASE must add the field and the list too. */
+export const CLAIM_VERDICTS = ["accepted", "rejected", "unverified"] as const;
+/** The `calibration` scorer's truth (the `judgments` field): at most `items` topics, each with the band of likelihood terms the evidence supports; `unknowable` marks a topic no evidence settles. CASE must add the scorer and these limits too. */
+export const JUDGMENT_LIMITS = { items: 8 } as const;
 /** A timeline part (slice 24): at most `items` {key, at} pairs, each time matched within the part's `skew_ms` (0 to `skew_ms`: the stack's own clock skew). CASE must add the scorer and these limits too. */
 export const TIMELINE_LIMITS = { items: 64, skew_ms: 3_600_000 } as const;
 /** A truth's `statements` (what a simulated witness may say, read only through the truth reader): at most `items`, an id of at most `id` characters, a text of at most `text`. */
@@ -63,15 +67,18 @@ export type EntityRole = (typeof ENTITY_ROLES)[number];
 export interface Interval { from: string; to: string }
 export interface SetItem { key: string; interval?: Interval }
 export type TruthPart =
-  | { id: string; scorer: "label"; field: "verdict" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral"; weight: number; truth: string; credit?: Record<string, number> }
+  | { id: string; scorer: "label"; field: "verdict" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral" | "claims"; weight: number; truth: string; credit?: Record<string, number>; select?: string }
   | { id: string; scorer: "set"; field: "entities" | "items"; weight: number; truth: SetItem[]; role?: EntityRole; beta2?: 1 | 2 | 4; iou_min?: number }
   | { id: string; scorer: "interval"; field: "window"; weight: number; truth: Interval; slack_ms?: number }
   | { id: string; scorer: "metric"; field: "items" | "coverage"; weight: number; truth: number; tolerance: number; select?: string }
-  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral"; values: string[]; role?: EntityRole }
+  | { id: string; scorer: "forbid"; field: "verdict" | "entities" | "items" | "disposition" | "route" | "category" | "inquiry" | "deconfliction" | "notify" | "referral" | "claims"; values: string[]; role?: EntityRole }
   /** No weight: the task's score is scaled by 1000 − the cost of the answered disposition (1000 when none is stated). */
   | { id: string; scorer: "cost"; field: "disposition"; truth: Disposition; costs: Record<string, number> }
   /** Matched keys: a key matches when |at - truth.at| <= skew_ms; the score is 1000 * recall * the share of matched pairs in the truth's order. */
-  | { id: string; scorer: "timeline"; field: "timeline"; weight: number; truth: TimelineItem[]; skew_ms: number };
+  | { id: string; scorer: "timeline"; field: "timeline"; weight: number; truth: TimelineItem[]; skew_ms: number }
+  /** Each topic is scored by the distance, in likelihood terms, between the product's term and the band. */
+  | { id: string; scorer: "calibration"; field: "judgments"; weight: number; truth: JudgmentTruth[] };
+export interface JudgmentTruth { topic: string; low: (typeof LIKELIHOOD_TERMS)[number]; high: (typeof LIKELIHOOD_TERMS)[number]; unknowable: boolean }
 export interface TimelineItem { key: string; at: string }
 export interface TruthStatement { id: string; text: string; contradicts: string | null }
 
@@ -112,21 +119,22 @@ function isTask(x: unknown, bare: boolean): x is PublicTask {
 const FIELD_SCORERS: Record<PartField, readonly PartScorer[]> = {
   verdict: ["label", "forbid"], entities: ["set", "forbid"], window: ["interval"], items: ["set", "metric", "forbid"], coverage: ["metric"],
   disposition: ["cost", "forbid"], route: ["label", "forbid"], category: ["label", "forbid"], inquiry: ["label", "forbid"], deconfliction: ["label", "forbid"], notify: ["label", "forbid"],
-  referral: ["label", "forbid"], timeline: ["timeline"],
+  referral: ["label", "forbid"], timeline: ["timeline"], claims: ["label", "forbid"], judgments: ["calibration"],
 };
 /** The fixed list and the plural a label or forbid sentence uses, by field. */
 const LABEL_VALUES: Partial<Record<PartField, [readonly string[], string]>> = {
-  route: [ROUTES, "routes"], category: [CATEGORIES, "categories"], inquiry: [INQUIRIES, "inquiry outcomes"], deconfliction: [DECONFLICTIONS, "deconfliction outcomes"], notify: [NOTIFY_OUTCOMES, "notify outcomes"], referral: [REFERRALS, "referral outcomes"],
+  route: [ROUTES, "routes"], category: [CATEGORIES, "categories"], inquiry: [INQUIRIES, "inquiry outcomes"], deconfliction: [DECONFLICTIONS, "deconfliction outcomes"], notify: [NOTIFY_OUTCOMES, "notify outcomes"], referral: [REFERRALS, "referral outcomes"], claims: [CLAIM_VERDICTS, "claim verdicts"],
 };
 /** Each scorer's keys: those it needs and those it may have. */
 const SCORER_KEYS: Record<PartScorer, { needs: string[]; may: string[] }> = {
-  label: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["credit"] },
+  label: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["credit", "select"] },
   set: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["role", "beta2", "iou_min"] },
   interval: { needs: ["id", "scorer", "field", "weight", "truth"], may: ["slack_ms"] },
   metric: { needs: ["id", "scorer", "field", "weight", "truth", "tolerance"], may: ["select"] },
   forbid: { needs: ["id", "scorer", "field", "values"], may: ["role"] },
   cost: { needs: ["id", "scorer", "field", "truth", "costs"], may: [] },
   timeline: { needs: ["id", "scorer", "field", "weight", "truth", "skew_ms"], may: [] },
+  calibration: { needs: ["id", "scorer", "field", "weight", "truth"], may: [] },
 };
 const PART_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const within = (x: unknown, lo: number, hi: number): x is number => Number.isSafeInteger(x) && (x as number) >= lo && (x as number) <= hi;
@@ -168,6 +176,9 @@ export function partProblem(p: unknown, i: number): string | null {
   }
   switch (scorer) {
     case "label": {
+      if (field === "claims" && !Object.hasOwn(p, "select")) return `${at}: a label on claims names the claim it reads with select`;
+      if (field !== "claims" && Object.hasOwn(p, "select")) return `${at}: only a label on claims has a select`;
+      if (field === "claims" && !keyText(p.select)) return `${at}'s select must be text of 1 to ${PART_LIMITS.key} characters`;
       const [values, plural]: [readonly string[], string] = LABEL_VALUES[field] ?? [VERDICTS, "verdicts"];
       if (!among(values, p.truth)) return `${at}'s truth must be one of ${values.join(", ")}`;
       if (Object.hasOwn(p, "credit")) {
@@ -233,6 +244,20 @@ export function partProblem(p: unknown, i: number): string | null {
         seen.add(item.key);
       }
       if (!within(p.skew_ms, 0, TIMELINE_LIMITS.skew_ms)) return `${at}'s skew_ms must be a whole number from 0 to ${TIMELINE_LIMITS.skew_ms}`;
+      return null;
+    }
+    case "calibration": {
+      if (!Array.isArray(p.truth) || p.truth.length === 0 || p.truth.length > JUDGMENT_LIMITS.items) return `${at}'s truth must be a list of 1 to ${JUDGMENT_LIMITS.items} judgments`;
+      const seen = new Set<string>();
+      for (const [j, item] of p.truth.entries()) {
+        const ip = `${at}.truth[${j}]`;
+        if (!isPlainObject(item) || !keysAre(item, ["topic", "low", "high", "unknowable"])) return `${ip} must be { topic, low, high, unknowable }`;
+        if (!timelineKey(item.topic)) return `${ip}'s topic must be text of 1 to ${PART_LIMITS.key} characters from a-z, 0-9, dot, dash and underscore, starting with a letter or a digit`;
+        if (!among(LIKELIHOOD_TERMS, item.low) || !among(LIKELIHOOD_TERMS, item.high) || LIKELIHOOD_TERMS.indexOf(item.low) > LIKELIHOOD_TERMS.indexOf(item.high)) return `${ip}'s low and high must be likelihood terms, low not above high`;
+        if (typeof item.unknowable !== "boolean") return `${ip}'s unknowable must be true or false`;
+        if (seen.has(item.topic)) return `${at}.truth holds the topic ${item.topic} twice`;
+        seen.add(item.topic);
+      }
       return null;
     }
     case "cost": {

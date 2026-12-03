@@ -145,12 +145,12 @@ test("each malformed part is refused with its sentence, and a truth holding one 
   const cases: [unknown, string][] = [
     ["verdict", "parts[3] is not a mapping"],
     [{ ...label, id: "Verdict" }, "parts[3]'s id must match ^[a-z][a-z0-9-]{0,31}$"],
-    [{ ...label, scorer: "ranking" }, "parts[3]'s scorer ranking is not one of label, set, interval, metric, forbid, cost, timeline"],
-    [{ ...label, field: "colour" }, "parts[3]'s field colour is not one of verdict, entities, window, items, coverage, disposition, route, category, inquiry, deconfliction, notify, referral, timeline"],
-    [{ ...label, field: "disposition" }, "parts[3]: the label scorer does not read disposition (it reads verdict, route, category, inquiry, deconfliction, notify, referral)"],
+    [{ ...label, scorer: "ranking" }, "parts[3]'s scorer ranking is not one of label, set, interval, metric, forbid, cost, timeline, calibration"],
+    [{ ...label, field: "colour" }, "parts[3]'s field colour is not one of verdict, entities, window, items, coverage, disposition, route, category, inquiry, deconfliction, notify, referral, timeline, claims, judgments"],
+    [{ ...label, field: "disposition" }, "parts[3]: the label scorer does not read disposition (it reads verdict, route, category, inquiry, deconfliction, notify, referral, claims)"],
     [{ ...label, field: "route" }, "parts[3]'s truth must be one of close, detection-engineering, investigation, incident-response, insider-inquiry, merge, hold"],
     [{ ...interval, field: "verdict" }, "parts[3]: the interval scorer does not read verdict (it reads window)"],
-    [{ ...label, field: "items" }, "parts[3]: the label scorer does not read items (it reads verdict, route, category, inquiry, deconfliction, notify, referral)"],
+    [{ ...label, field: "items" }, "parts[3]: the label scorer does not read items (it reads verdict, route, category, inquiry, deconfliction, notify, referral, claims)"],
     [{ ...label, colour: 1 }, "parts[3] has an unknown key colour"],
     [{ ...forbid, weight: 10 }, "parts[3] has an unknown key weight"],
     [(({ weight: _w, ...x }) => x)(label as any), "parts[3] has no weight"],
@@ -212,8 +212,8 @@ test("only a source-health truth may start from nothing and have no seed route",
 test("the triage vocabulary is exactly the global constraints' values", () => {
   expect(TRUTH_KINDS).toEqual(["storyline", "source-health", "triage"]);
   expect(GROUND_TRUTH_FORMAT).toBe(2);
-  expect(PART_SCORERS).toEqual(["label", "set", "interval", "metric", "forbid", "cost", "timeline"]);
-  expect(PART_FIELDS).toEqual(["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline"]);
+  expect(PART_SCORERS).toEqual(["label", "set", "interval", "metric", "forbid", "cost", "timeline", "calibration"]);
+  expect(PART_FIELDS).toEqual(["verdict", "entities", "window", "items", "coverage", "disposition", "route", "category", "inquiry", "deconfliction", "notify", "referral", "timeline", "claims", "judgments"]);
   expect(RESERVED_PART_FIELDS).toEqual([]);
   expect(DISPOSITIONS).toEqual(["fp", "benign-tp", "tp-escalate", "duplicate", "needs-info"]);
   expect(ROUTES).toEqual(["close", "detection-engineering", "investigation", "incident-response", "insider-inquiry", "merge", "hold"]);

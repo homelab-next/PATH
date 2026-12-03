@@ -11,6 +11,7 @@ import type { DayTransform, RowSource } from "./lake";
 import { DROP_RULES, type DropRule, type KeepRow } from "./mess";
 import { dayStart, dtOf, iso, layoutOf, type Layout } from "./params";
 import { stream, type Rng } from "./rng";
+import { CTI_LINKS } from "./cti/link";
 import { tablesOf, timeOf, type Row, type TableSpec } from "./tables";
 import { ORG_TABLE_NAMES as ORG_TABLE_SET } from "./org/tables";
 import { badgeNumbers, insiderNumbering } from "./insider/noise";
@@ -822,7 +823,7 @@ function newDevice(r: Rng, spec: CastSpec, company: Company, taken: Set<string>)
 }
 
 /** The cast of one storyline, or why it cannot be drawn. Draws into a copy of what is taken, kept only when the whole cast is drawn. */
-export function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, startMs: number): { cast: Record<string, Member[]>; keys: Set<string> } | string {
+export function drawCast(s: Storyline, sid: string, company: Company, drawn: Drawn, startMs: number, given: Readonly<Record<string, Member>> = {}): { cast: Record<string, Member[]>; keys: Set<string> } | string {
   const taken = new Set(drawn.used);
   const keyOf = new Map<Member, string | null>();
   const cast: Record<string, Member[]> = {};
@@ -832,7 +833,10 @@ export function drawCast(s: Storyline, sid: string, company: Company, drawn: Dra
     const r = stream(company.params.seed, `story:${sid}:${name}`);
     const n = spec.count ?? 1;
     const members: Member[] = [];
-    if (spec.pick === "new_device") {
+    if (given[name] !== undefined) {
+      // a cast member another storyline drew (a cti build's shared outside host): taken once, by the one that drew it
+      members.push(given[name]!);
+    } else if (spec.pick === "new_device") {
       for (let i = 0; i < n; i++) {
         const d = newDevice(r, spec, company, taken);
         if (typeof d === "string") return `cast ${name}: ${d}`;
@@ -921,6 +925,7 @@ function renderParts(s: Storyline, entities: GroundTruth["entities"], none: (tex
         return p.select === undefined ? { ...p } : { ...p, select: none(p.select) };
       case "label":
       case "cost":
+      case "calibration":
         return { ...p };
       case "timeline":
         return { ...p, truth: p.truth.map((x) => ({ key: x.key, at: iso(startMs + Date.parse(x.at)) })) };
@@ -1222,6 +1227,8 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
   const beatOf = new Map<Row, string>();
   const tags = new Map<Row, string>();
   const pending: { s0: Storyline; s: Storyline; sid: string; startMs: number; cast: Record<string, Member[]>; at: number }[] = [];
+  // a cti build: the one outside host its linked storylines share (the first variant's), drawn by the first of them
+  let shared: Member | null = null;
   for (const { s: s0, v } of plan) {
     // a hardened build draws the storyline's fixed literals (tool names, paths, ports) from the pools its decoys use, from its own stream
     const s = hardened ? hardenedShape(hardenedValues(s0, p.seed, v === 1 ? s0.id : `${s0.id}.${v}`), p.seed, v === 1 ? s0.id : `${s0.id}.${v}`) : s0;
@@ -1235,8 +1242,10 @@ export function placeStorylines(list: Storyline[], company: Company): { placed: 
     // a hardened build starts its storylines off the whole hour (the background's change windows and scans do not begin on one), and keeps a scheduled scan's finding to a weekday
     const day = hardened ? hardenedDay(s, p, day0, lo, hi) : day0;
     const startMs = dayStart(p, day) + s.start.hour * H + (hardened ? stream(p.seed, `stack:hardened:start:${sid}`).int(1, 14) * 60_000 : 0);
-    const got = drawCast(s, sid, company, drawn, startMs);
+    const link = p.cti === true && v === 1 ? CTI_LINKS[s.id] : undefined;
+    const got = drawCast(s, sid, company, drawn, startMs, link === undefined || shared === null ? {} : { [link]: shared });
     if (typeof got === "string") { left_out.push({ id: stem, why: got }); continue; }
+    if (link !== undefined) shared ??= got.cast[link]![0]!;
     for (const k of got.keys) drawn.used.add(k);
     const { cast } = got;
 

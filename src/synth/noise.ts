@@ -9,6 +9,7 @@ import { stream, type Rng } from "./rng";
 import { orgNoise } from "./org/noise";
 import { ORG_TABLE_NAMES } from "./org/tables";
 import { EFFECTS_TABLE_NAMES } from "./effects/tables";
+import { CTI_TABLE_NAMES } from "./cti/tables";
 import { evidenceNoise } from "./evidence/noise";
 import { EVIDENCE_TABLE_NAMES } from "./evidence/tables";
 import { insiderNoise } from "./insider/noise";
@@ -214,8 +215,8 @@ const MAKERS: Record<string, Maker> = {
 
 /** The background rows of one table for one day, in time order. A pure function of its arguments. */
 export function noiseRows(table: TableSpec, day: number, company: Company): Row[] {
-  // an effects build's response_actions is built empty: the workbench writes it
-  if (layoutOf(company.params) === "stack") return EFFECTS_TABLE_NAMES.has(table.name) ? [] : EVIDENCE_TABLE_NAMES.has(table.name) ? evidenceNoise(table, day, company) : INSIDER_TABLE_NAMES.has(table.name) ? insiderNoise(table, day, company) : ORG_TABLE_NAMES.has(table.name) ? orgNoise(table, day, company) : stackNoise(table, day, company);
+  // an effects build's response_actions is built empty (the workbench writes it); a cti build's two tables are all the open-source source's rows
+  if (layoutOf(company.params) === "stack") return EFFECTS_TABLE_NAMES.has(table.name) || CTI_TABLE_NAMES.has(table.name) ? [] : EVIDENCE_TABLE_NAMES.has(table.name) ? evidenceNoise(table, day, company) : INSIDER_TABLE_NAMES.has(table.name) ? insiderNoise(table, day, company) : ORG_TABLE_NAMES.has(table.name) ? orgNoise(table, day, company) : stackNoise(table, day, company);
   const make = MAKERS[table.name];
   if (make === undefined) throw new Error(`no noise is made for table ${table.name}`);
   const p = company.params;

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { Registry } from "../catalogue/registry";
 import { makeCompany } from "./company";
 import { sourceHealthTruths } from "./health";
+import { buildCti, type CtiData } from "./cti/intel";
+import { CTI_MEMBERS } from "./cti/link";
 import { writeEffectTable, type EffectBeat, type EffectTable } from "./effects/table";
 import { effectsRefusal } from "./effects/limits";
 import { buildLake, EffectTagError } from "./lake";
@@ -16,13 +18,13 @@ import { insiderRefusal } from "./insider/limits";
 import { orgRefusal } from "./org/limits";
 import { populationItems, routingItems, variantItems } from "./org/routing";
 import { readOrgTruth, type OrgTruth } from "./org/truth";
-import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_EFFECTS, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK_EFFECTS, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
+import { SYNTH_CATALOGUE, SYNTH_CATALOGUE_STACK, SYNTH_CATALOGUE_STACK_ORG, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE, SYNTH_CATALOGUE_STACK_CTI, SYNTH_CATALOGUE_STACK_EFFECTS, SYNTH_CATALOGUE_STACK_ORG_INSIDER, SYNTH_STORYLINES, SYNTH_STORYLINES_STACK_EFFECTS, SYNTH_STORYLINES_STACK, SYNTH_STORYLINES_STACK_ORG, SYNTH_STORYLINES_STACK_ORG_EVIDENCE, SYNTH_STORYLINES_STACK_ORG_EVIDENCE_INSIDER, SYNTH_STORYLINES_STACK_ORG_INSIDER } from "./paths";
 import { loadStorylines, placeStorylines, StorylineError, type Storyline } from "./storyline";
 import { changeNumbering } from "./stack/itsm";
 import { leaveOutQueue } from "./stack/queue-noise";
 import { clearPatching, originMap, triageQueue } from "./stack/triage";
 import { EFFECTS_LIMITS } from "./effects/limits";
-import { projectedBytes } from "./tables";
+import { projectedBytes, type Row, type TableSpec } from "./tables";
 import { readGroundTruth, type PublicTask } from "./truth";
 
 export interface SynthBuild {
@@ -92,7 +94,7 @@ function appendNotes(file: string, rel: string, notes: MessNote[]): void {
  * `queue: false` is a test seam only: a stack lake built without the queue's background lines, top-up, covering changes and
  * triage truths (as v0.6.2 built it).
  */
-export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened" | "effects">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean; effects?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
+export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layout" | "org" | "variants" | "insider" | "evidence" | "hardened" | "effects" | "cti">> & { layout?: Layout; org?: boolean; variants?: number; insider?: boolean; evidence?: boolean; hardened?: boolean; effects?: boolean; cti?: boolean } = {}, opts: { storylines?: string; catalogue?: string; only?: string[]; queue?: false } = {}): SynthBuild {
   const p = checkParams(params);
   if (typeof p === "string") throw new SynthRefused(p);
   const orgRefused = orgRefusal(p);
@@ -123,6 +125,8 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
   if (p.evidence === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_ORG_EVIDENCE)) from.set(rel, SYNTH_CATALOGUE_STACK_ORG_EVIDENCE);
   // an effects build (stack only) also copies the modelled response-actions source and its pivot
   if (effects) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_EFFECTS)) from.set(rel, SYNTH_CATALOGUE_STACK_EFFECTS);
+  // a cti build (stack only) also copies the two open-source sources, their types and pivots
+  if (p.cti === true) for (const rel of catalogueFiles(SYNTH_CATALOGUE_STACK_CTI)) from.set(rel, SYNTH_CATALOGUE_STACK_CTI);
   const copies = [...from.keys()].sort(byString);
   let stories: Storyline[];
   try {
@@ -184,6 +188,13 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
       if (e instanceof StorylineError) throw new SynthRefused(e.message);
       throw e;
     }
+    // a cti build: the open-source reporting is made from the placement, and needs all three linked storylines in it
+    let cti: CtiData | null = null;
+    if (p.cti === true) {
+      const missing = CTI_MEMBERS.filter((id) => !placed.placed.some((x) => x.id === id));
+      if (missing.length > 0) throw new SynthRefused(`a cti build links the storylines ${CTI_MEMBERS.join(", ")}, and ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not placed; take more days, or drop the choice of storylines`);
+      cti = buildCti(company, placed.placed);
+    }
     let mess: ReturnType<typeof makeMess>;
     try { mess = makeMess(company, { keep: placed.keep, hosts: placed.hosts, held: placed.held }); } catch (e) {
       // the placements (storylines times variants) leave the mess no room: a refusal with advice, nothing written
@@ -197,7 +208,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     const clear = origins === null ? [] : [clearPatching(company, placed.placed, origins)];
     const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet, ...clear])] : [];
     let built: ReturnType<typeof buildLake>;
-    try { built = buildLake(lake, company, { sources: [placed.source], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms], ...(effects ? { tags: placed.tags } : {}) }); } catch (e) {
+    try { built = buildLake(lake, company, { sources: [placed.source, ...(cti === null ? [] : [{ name: "open-source", rows: (table: TableSpec, day: number): Row[] => (day === 0 && (table.name === "intel_reports" || table.name === "ioc_feed") ? cti!.rows[table.name].map((row) => ({ ...row })) : []) }])], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms], ...(effects ? { tags: placed.tags } : {}) }); } catch (e) {
       if (e instanceof EffectTagError) throw new SynthRefused(e.message);
       throw e;
     }
@@ -238,6 +249,11 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     for (const t of health) {
       const bytes = new TextEncoder().encode(`${JSON.stringify(t, null, 2)}\n`);
       if (readGroundTruth(bytes) === null) throw new Error(`the source-health truth ${t.storyline} does not read back`);
+      writeFileSync(join(truth, `${t.storyline}.json`), bytes);
+    }
+    for (const t of cti?.truths ?? []) {
+      const bytes = new TextEncoder().encode(`${JSON.stringify(t, null, 2)}\n`);
+      if (readGroundTruth(bytes) === null) throw new Error(`the rollup truth ${t.storyline} does not read back`);
       writeFileSync(join(truth, `${t.storyline}.json`), bytes);
     }
     writeFileSync(join(truth, "mess.json"), `${JSON.stringify({ notes: mess.notes.map(asRecorded), record: mess.record }, null, 2)}\n`);
@@ -293,7 +309,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
       storylines: placed.placed.map((x) => ({ id: x.id, title: x.storyline.title, malicious: x.storyline.malicious, case_type: x.storyline.case_type })),
       left_out: placed.left_out,
       tables: built.tables,
-      tasks: [...placed.placed.map((x) => x.truth.task), ...health.map((t) => t.task)],
+      tasks: [...placed.placed.map((x) => x.truth.task), ...health.map((t) => t.task), ...(cti?.truths ?? []).map((t) => t.task)],
     };
   } catch (e) {
     if (existed) for (const n of readdirSync(dir)) rmSync(join(dir, n), { recursive: true, force: true });
