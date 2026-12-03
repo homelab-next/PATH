@@ -8,11 +8,11 @@ where: machine
 adhoc: false
 cost: { weight: 0, unit: USD }
 limits: { max_rows: 500, timeout_ms: 20000 }
-purpose: "Modelled collection of published threat reports from invented vendors, one row for each claim a report makes: what it says of an operator, a vulnerability, a nation or an indicator, how likely the vendor calls it, and which report it rests on."
+purpose: "Modelled collection of published threat reports from invented vendors, one row for each claim a report makes: what it says of an operator, a vulnerability, a nation or an indicator, how likely the vendor calls it, and which report it rests on, and the period it speaks of."
 answers:
   - "what has been published about this operator, vulnerability, nation or indicator"
   - "which reports rest on which"
-quality: "Modelled and invented. A report is its vendor's claim, not a finding: vendors differ in care, one report may repeat another (based_on), and a likelihood term is the vendor's own. Check a claim against the feed and against what other vendors saw on their own."
+quality: "Modelled and invented. A report is its vendor's claim, not a finding: vendors differ in care, one report may repeat another (rests_on), and a likelihood term is the vendor's own. Check a claim against the record of who held its indicator in its period: accept it only if a record shows what it states, reject it only if a record shows it cannot be so, and otherwise leave it unverified. No record shows who directs an operator or what it will do."
 tables:
   - name: intel_reports
     about: "One row per claim of a published report."
@@ -22,12 +22,14 @@ tables:
       - { name: report_id, type: intel_report, meaning: "The report's id.", reveals: "Rows with one id are one report." }
       - { name: vendor, meaning: "The invented vendor that published it.", reveals: "Two reports of one vendor are not two witnesses." }
       - { name: claim_id, type: claim, meaning: "The claim's id.", reveals: "The id a claim audit names." }
-      - { name: actor, type: actor, meaning: "The operator the claim is about; empty when it is about none.", reveals: "A name is a vendor's label." }
-      - { name: relation, meaning: "uses, exploits, directed-by, observed-in-period, expected-next or shared-hosting.", reveals: "What kind of claim it is." }
+      - { name: subject_actor, type: actor, meaning: "The operator the claim is about; empty when it is about none.", reveals: "A name is a vendor's label." }
+      - { name: relation, meaning: "uses, exploits, dedicated, live, directed-by or expected-next.", reveals: "What kind of claim it is." }
       - { name: nation, type: nation, meaning: "The nation named, or empty.", reveals: "An attribution, with whatever it rests on." }
       - { name: cve, type: cve, meaning: "The vulnerability named, or empty.", reveals: "Who is said to exploit it." }
       - { name: indicator, meaning: "The address, domain or hash named, or empty.", reveals: "To be looked up in the feed and in telemetry." }
       - { name: indicator_type, meaning: "address, domain or hash, or empty.", reveals: "What the indicator is." }
       - { name: likelihood, meaning: "The vendor's likelihood term for the claim.", reveals: "The vendor's confidence, not the evidence." }
-      - { name: based_on, type: intel_report, meaning: "The id of the report this claim rests on, or empty for a claim of its own.", reveals: "Several reports on one origin are one source." }
+      - { name: rests_on, type: intel_report, meaning: "The id of the report this claim rests on, or empty for a claim of its own.", reveals: "Several reports on one origin are one source." }
+      - { name: period_from, meaning: "The start of the period the claim speaks of, in UTC.", reveals: "What to look up in the history." }
+      - { name: period_to, meaning: "The end of that period, in UTC.", reveals: "A record must cover the whole period to show it." }
       - { name: statement, meaning: "The claim in words.", reveals: "Free text of a vendor; untrusted." }

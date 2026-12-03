@@ -8,6 +8,7 @@ import { makeCompany } from "./company";
 import { sourceHealthTruths } from "./health";
 import { buildCti, type CtiData } from "./cti/intel";
 import { CTI_MEMBERS } from "./cti/link";
+import { CTI_TABLE_NAMES } from "./cti/tables";
 import { writeEffectTable, type EffectBeat, type EffectTable } from "./effects/table";
 import { effectsRefusal } from "./effects/limits";
 import { buildLake, EffectTagError } from "./lake";
@@ -208,7 +209,7 @@ export function buildSynth(dir: string, params: Partial<Omit<SynthParams, "layou
     const clear = origins === null ? [] : [clearPatching(company, placed.placed, origins)];
     const numbers = layout === "stack" ? [changeNumbering(company, [placed.source], [placed.quiet, ...clear])] : [];
     let built: ReturnType<typeof buildLake>;
-    try { built = buildLake(lake, company, { sources: [placed.source, ...(cti === null ? [] : [{ name: "open-source", rows: (table: TableSpec, day: number): Row[] => (day === 0 && (table.name === "intel_reports" || table.name === "ioc_feed") ? cti!.rows[table.name].map((row) => ({ ...row })) : []) }])], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms], ...(effects ? { tags: placed.tags } : {}) }); } catch (e) {
+    try { built = buildLake(lake, company, { sources: [placed.source, ...(cti === null ? [] : [{ name: "open-source", rows: (table: TableSpec, day: number): Row[] => (day === 0 && CTI_TABLE_NAMES.has(table.name) ? cti!.rows[table.name as keyof CtiData["rows"]].map((row) => ({ ...row })) : []) }])], transforms: [placed.quiet, ...clear, ...numbers, ...placed.org, ...mess.transforms], ...(effects ? { tags: placed.tags } : {}) }); } catch (e) {
       if (e instanceof EffectTagError) throw new SynthRefused(e.message);
       throw e;
     }

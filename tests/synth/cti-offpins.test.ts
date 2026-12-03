@@ -40,7 +40,7 @@ for (const k of Object.keys(CASES)) {
   });
   test(`a ${k} build with cti: false is byte-identical and holds nothing of the option`, () => {
     expect(seen(off.get(k)!)).toEqual(seen(builds.get(k)!));
-    expect(off.get(k)!.tables.map((t) => t.name).filter((n) => n === "intel_reports" || n === "ioc_feed")).toEqual([]);
+    expect(off.get(k)!.tables.map((t) => t.name).filter((n) => n === "intel_reports" || n === "ioc_feed" || n === "ioc_history")).toEqual([]);
     expect(existsSync(join(off.get(k)!.truth, "intel-actor.json"))).toBe(false);
     expect(existsSync(join(off.get(k)!.root, "sources", "intel-reports.yaml"))).toBe(false);
   });

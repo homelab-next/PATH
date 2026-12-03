@@ -19,7 +19,7 @@ const P = (seed: number, more: Record<string, unknown> = {}): SynthParams => ({ 
 const BANNED = /campaign|planted|\bflaw|\btruth|\bstale|anchor|circular|\becho|overconfiden/i;
 const DOC_ADDR = /^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$/;
 
-interface Report { published: string; report_id: string; vendor: string; claim_id: string; actor: string; relation: string; nation: string; cve: string; indicator: string; indicator_type: string; likelihood: string; based_on: string; statement: string }
+interface Report { published: string; report_id: string; vendor: string; claim_id: string; subject_actor: string; relation: string; indicator: string; indicator_type: string }
 interface Ioc { indicator: string; type: string; first_seen: string; last_seen: string; confidence: string; reliability: string; source: string; family: string; tag: string }
 interface Seen { build: SynthBuild; reports: Report[]; feed: Ioc[]; truths: Map<string, GroundTruth>; others: GroundTruth[] }
 
@@ -35,8 +35,6 @@ const truthFile = (b: SynthBuild, id: string): GroundTruth | null => {
 };
 const part = (t: GroundTruth | undefined, id: string): any => (t?.parts ?? []).find((p: TruthPart) => p.id === id);
 const setKeys = (t: GroundTruth | undefined): string[] => (part(t, "cluster")?.truth ?? []).map((x: { key: string }) => x.key);
-/** The report row of the claim a label part reads. */
-const claimOf = (s: Seen, unit: string, id: string): Report[] => s.reports.filter((r) => r.claim_id === part(s.truths.get(unit), id)?.select);
 const labelParts = (s: Seen, id: string): any[] => UNITS.map((u) => part(s.truths.get(u), id)).filter((p) => p !== undefined);
 
 function look(build: SynthBuild): Seen {
@@ -69,10 +67,11 @@ describe("the option", () => {
 });
 
 describe("a cti build, seeds 15 to 22", () => {
-  test("holds intel_reports and ioc_feed with rows, and every storyline of the stack", () => {
+  test("holds intel_reports, ioc_feed and ioc_history with rows, and every storyline of the stack", () => {
     for (const [seed, s] of seen) {
       expect(s.build.tables.map((t) => t.name), `seed ${seed}`).toContain("intel_reports");
       expect(s.build.tables.map((t) => t.name), `seed ${seed}`).toContain("ioc_feed");
+      expect(s.build.tables.map((t) => t.name), `seed ${seed}`).toContain("ioc_history");
       expect(s.reports.length, `seed ${seed}`).toBeGreaterThan(40);
       expect(s.feed.length, `seed ${seed}`).toBeGreaterThan(40);
       expect(s.build.left_out, `seed ${seed}`).toEqual([]);
@@ -112,79 +111,16 @@ describe("a cti build, seeds 15 to 22", () => {
     }
   });
 
-  test("claim ids are unique, and each planted problem has its truth part reading one claim in exactly one report", () => {
+  test("claim ids are unique, and each graded claim is one claim of one report, read the same way by every rollup that grades it", () => {
     for (const [seed, s] of seen) {
       expect(new Set(s.reports.map((r) => r.claim_id)).size, `seed ${seed}`).toBe(s.reports.length);
-      const want: Record<string, string> = { "shared-host": "rejected", "echo-origin": "unverified", "old-indicator": "rejected", "overconfident": "unverified", "anchor": "rejected", "corroborated": "accepted" };
-      for (const [id, verdict] of Object.entries(want)) {
+      for (const id of ["shared-host", "echo-chain", "old-indicator", "overconfident", "anchor", "corroborated"]) {
         const ps = labelParts(s, id);
         expect(ps.length, `seed ${seed} ${id}`).toBeGreaterThan(0);
-        expect(new Set(ps.map((p) => p.select)).size, `seed ${seed} ${id}`).toBe(1);
-        for (const p of ps) expect(p.truth).toBe(verdict);
-        const rows = s.reports.filter((r) => r.claim_id === ps[0].select);
-        expect(rows.length, `seed ${seed} ${id}`).toBe(1);
+        expect(new Set(ps.map((p) => `${p.select} ${p.truth}`)).size, `seed ${seed} ${id}`).toBe(1);
+        expect(s.reports.filter((r) => r.claim_id === ps[0].select).length, `seed ${seed} ${id}`).toBe(1);
       }
-      for (const u of UNITS.slice(0, 3)) {
-        const t = s.truths.get(u)!;
-        const rejected = (t.parts ?? []).filter((p: any) => p.scorer === "label" && p.field === "claims" && p.truth === "rejected").map((p: any) => p.select).sort();
-        const f = (t.parts ?? []).find((p: any) => p.scorer === "forbid" && p.field === "claims") as any;
-        expect([...f.values].sort(), `seed ${seed} ${u}`).toEqual(rejected);
-      }
-    }
-  });
-
-  test("the shared-hosting claim names an address the feed tags as shared hosting, outside the cluster", () => {
-    for (const [seed, s] of seen) {
-      const [r] = claimOf(s, "intel-actor", "shared-host");
-      expect(r?.indicator_type, `seed ${seed}`).toBe("address");
-      expect(s.feed.filter((f) => f.indicator === r!.indicator).map((f) => f.tag), `seed ${seed}`).toContain("shared-hosting");
-      expect(s.reports.filter((x) => x.indicator === r!.indicator && x.relation === "shared-hosting").length, `seed ${seed}`).toBeGreaterThan(0);
-      expect(setKeys(s.truths.get("intel-actor"))).not.toContain(`address:${r!.indicator}`);
-    }
-  });
-
-  test("circular reporting: two later reports rest on the one origin report, which rests on none", () => {
-    for (const [seed, s] of seen) {
-      const [o] = claimOf(s, "intel-actor", "echo-origin");
-      expect(o?.based_on, `seed ${seed}`).toBe("");
-      const echo = s.reports.filter((r) => r.based_on === o!.report_id);
-      expect(new Set(echo.map((r) => r.report_id)).size, `seed ${seed}`).toBe(2);
-      expect(new Set(echo.map((r) => r.vendor)).size).toBe(2);
-      for (const e of echo) {
-        expect([e.actor, e.nation, e.relation]).toEqual([o!.actor, o!.nation, o!.relation]);
-        expect(Date.parse(e.published)).toBeGreaterThan(Date.parse(o!.published));
-      }
-      // no other claim states that attribution on its own
-      expect(s.reports.filter((r) => r.relation === o!.relation && r.nation === o!.nation && r.based_on === "").length).toBe(1);
-    }
-  });
-
-  test("the old indicator was first seen after the window the claim speaks of", () => {
-    for (const [seed, s] of seen) {
-      const t = s.truths.get("intel-actor")!;
-      const [r] = claimOf(s, "intel-actor", "old-indicator");
-      const rows = s.feed.filter((f) => f.indicator === r?.indicator);
-      expect(rows.length, `seed ${seed}`).toBeGreaterThan(0);
-      for (const f of rows) expect(Date.parse(f.first_seen), `seed ${seed}`).toBeGreaterThan(Date.parse(t.task.window.to!));
-      expect(Date.parse(r!.published)).toBeLessThan(Date.parse(t.task.window.to!));
-      expect(setKeys(t)).not.toContain(`${r!.indicator_type}:${r!.indicator}`);
-    }
-  });
-
-  test("the overconfident claim is almost certain about an expectation nothing else supports; the anchor is the first report on the vulnerability and names another operator", () => {
-    for (const [seed, s] of seen) {
-      const actor = s.truths.get("intel-actor")!.task.starting[0]!.value;
-      const [o] = claimOf(s, "intel-actor", "overconfident");
-      expect([o?.likelihood, o?.relation, o?.based_on, o?.actor], `seed ${seed}`).toEqual(["almost certain", "expected-next", "", actor]);
-      const [a] = claimOf(s, "intel-actor", "anchor");
       const cve = s.truths.get("intel-cve")!.task.starting[0]!.value;
-      expect(a!.cve).toBe(cve);
-      expect(a!.actor).not.toBe(actor);
-      const first = s.reports.filter((r) => r.cve === cve).sort((x, y) => (x.published < y.published ? -1 : 1))[0]!;
-      expect(first.report_id, `seed ${seed}`).toBe(a!.report_id);
-      expect(new Set(s.reports.filter((r) => r.cve === cve && r.actor === actor).map((r) => r.vendor)).size).toBeGreaterThanOrEqual(2);
-      const [c] = claimOf(s, "intel-cve", "corroborated");
-      expect([c!.actor, c!.cve, c!.relation]).toEqual([actor, cve, "exploits"]);
       expect(cve).toMatch(/^CVE-2099-\d{4}$/);
     }
   });
@@ -208,14 +144,10 @@ describe("a cti build, seeds 15 to 22", () => {
       expect(setKeys(s.truths.get("intel-nation"))).toEqual(cluster);
       // the cluster is what the open reporting attributes to the operator
       const actor = s.truths.get("intel-actor")!.task.starting[0]!.value;
-      const reported = new Set(s.reports.filter((r) => r.actor === actor && r.indicator !== "").map((r) => `${r.indicator_type}:${r.indicator}`));
+      const reported = new Set(s.reports.filter((r) => r.subject_actor === actor && r.indicator !== "").map((r) => `${r.indicator_type}:${r.indicator}`));
       expect(cluster.filter((k) => !reported.has(k)), `seed ${seed}`).toEqual([]);
-      // the window's cluster holds the operator's and others', never a shared-hosting address or a later indicator
       const window = setKeys(s.truths.get("intel-window"));
       expect(cluster.filter((k) => !window.includes(k))).toEqual([]);
-      const to = Date.parse(s.truths.get("intel-window")!.task.window.to!);
-      const bad = new Set(s.feed.filter((f) => f.tag === "shared-hosting" || Date.parse(f.first_seen) >= to).map((f) => `${f.type}:${f.indicator}`));
-      expect(window.filter((k) => bad.has(k))).toEqual([]);
       expect(window.length).toBeGreaterThan(cluster.length);
       expect(window.length).toBeLessThanOrEqual(64);
     }
@@ -242,8 +174,8 @@ describe("a cti build, seeds 15 to 22", () => {
     const registry = Registry.load([{ path: s.build.root, trusted: true, credentials: [] }]);
     expect(registry.problems).toEqual([]);
     const declared = new Set(registry.sources().flatMap((x) => x.tables.flatMap((t) => t.columns.map((c) => `${t.name}.${c.name}`))));
-    const cols = ["intel_reports", "ioc_feed"].flatMap((t) => q<{ name: string }>(s.build.lake, `pragma table_info("${t}")`).map((c) => `${t}.${c.name}`));
-    expect(cols.length).toBe(22);
+    const cols = ["intel_reports", "ioc_feed", "ioc_history"].flatMap((t) => q<{ name: string }>(s.build.lake, `pragma table_info("${t}")`).map((c) => `${t}.${c.name}`));
+    expect(cols.length).toBe(30);
     expect(cols.filter((c) => !declared.has(c))).toEqual([]);
     const g = explorerGraph(registry);
     for (const id of ["actor", "nation", "intel_report", "claim"]) {

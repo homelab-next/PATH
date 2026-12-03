@@ -1,0 +1,26 @@
+kind: source
+id: ioc-history
+title: Holding record (who held each address and domain, and when)
+connector: fakeathena
+location: ../../lake.sqlite
+marking: "TLP:GREEN"
+where: machine
+adhoc: false
+cost: { weight: 0, unit: USD }
+limits: { max_rows: 500, timeout_ms: 20000 }
+purpose: "Modelled record of allocation and tenancy for outside addresses and domains from passive observation: for each period, whether the value was unallocated, held by one tenant or shared among many."
+answers:
+  - "was this address or domain allocated at the time a report speaks of"
+  - "was it one tenant's or shared among many then"
+quality: "Modelled and invented. Within the periods it holds, the record is complete: an unallocated value served nothing for anyone, so no use of it in such a period can have happened. A dedicated value had one tenant, who is not named. A shared value served many tenants: that does not rule out any one of them, and ties nothing to one of them. A value with no rows is simply not covered."
+tables:
+  - name: ioc_history
+    about: "One row per period of one value."
+    time_column: null
+    columns:
+      - { name: indicator, meaning: "The address or domain.", reveals: "The same value as in reports and the feed." }
+      - { name: type, meaning: "address or domain.", reveals: "What the value is." }
+      - { name: held_from, meaning: "When the period starts, in UTC.", reveals: "Periods of one value do not overlap." }
+      - { name: held_to, meaning: "When the period ends, in UTC.", reveals: "Compare with the period a claim speaks of." }
+      - { name: state, meaning: "unallocated, dedicated or shared.", reveals: "Whether anything, one tenant or many were behind the value." }
+      - { name: tenants, meaning: "How many tenants held it: none, one or many.", reveals: "A large number is shared hosting." }

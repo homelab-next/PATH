@@ -266,7 +266,7 @@ bun run synth <synth> --layout stack --org --insider
 bun run synth <synth> --layout stack --effects
 ```
 
-**The CTI option (v0.14.0).** `--cti` (stack layout only; `cti: true` in the params, recorded only when true) adds invented open-source reporting: the tables `intel_reports` and `ioc_feed`, one outside host shared by three of the storylines, and four rollup tasks (by operator, vulnerability, nation and time window). It adds the part fields `claims` and `judgments` and the scorer `calibration`. Builds without it are unchanged; see `docs/cti.md`.
+**The CTI option (v0.14.0).** `--cti` (stack layout only; `cti: true` in the params, recorded only when true) adds invented open-source reporting: the tables `intel_reports`, `ioc_feed` and `ioc_history`, one outside host shared by three of the storylines, and four rollup tasks (by operator, vulnerability, nation and time window). It adds the part fields `claims` and `judgments` and the scorer `calibration`. Builds without it are unchanged; see `docs/cti.md`.
 
 ```sh
 bun run synth <synth> --layout stack --cti
