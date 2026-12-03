@@ -76,6 +76,26 @@ function perSeed(): Map<string, number[][]> {
       return { reports, feed: g.feed.filter((f) => named.has(f.indicator!)), history: g.history.filter((h) => named.has(h.indicator!)) };
     };
     const rows = actors.map(of);
+    // which columns a claim leaves empty, together
+    const pattern = (r: R): string => ["cve", "nation", "indicator", "indicator_type", "rests_on", "period_from"].filter((c) => r[c] === "").join("+") || "none";
+    // pairs of descriptive features of one row
+    const combos: Record<"reports" | "feed" | "history", [string, string][]> = {
+      reports: [["relation", "likelihood"], ["relation", "indicator_type"], ["relation", "rests"], ["relation", "report_size"], ["relation", "period_days"], ["likelihood", "indicator_type"], ["likelihood", "rests"]],
+      feed: [["type", "confidence"], ["type", "reliability"], ["type", "tag"]],
+      history: [["type", "state"], ["state", "tenants"]],
+    };
+    const shares = (lists: string[][]): Map<string, number>[] => lists.map((list) => { const c = new Map<string, number>(); for (const k of list) c.set(k, (c.get(k) ?? 0) + 1); return new Map([...c].map(([k, n]) => [k, n / list.length])); });
+    const group = (prefix: string, lists: string[][]): void => { const share = shares(lists); for (const key of new Set(share.flatMap((m) => [...m.keys()]))) put(`${prefix} ${key}`, s, share.map((m) => m.get(key) ?? 0)); };
+    group("empty columns", rows.map((x) => x.reports.map(pattern)));
+    for (const table of ["reports", "feed", "history"] as const) {
+      group(`${table} pair`, rows.map((x) => x[table].flatMap((r) => { const f = new Map(features(table, r, size)); return combos[table].map(([a, b]) => `${a}=${f.get(a)} & ${b}=${f.get(b)}`); })));
+    }
+    // per indicator an operator's claims name: how many history rows it has, how many feed rows, how many claims
+    const named = rows.map((x) => [...new Set(x.reports.map((r) => r.indicator!).filter((i) => i !== ""))]);
+    group("history rows of an indicator", rows.map((x, a) => named[a]!.map((i) => String(Math.min(3, x.history.filter((h) => h.indicator === i).length)))));
+    group("feed rows of an indicator", rows.map((x, a) => named[a]!.map((i) => String(Math.min(3, x.feed.filter((h) => h.indicator === i).length)))));
+    group("claims of an indicator", rows.map((x, a) => named[a]!.map((i) => String(Math.min(5, x.reports.filter((r) => r.indicator === i).length)))));
+    group("indicator type and history rows", rows.map((x, a) => named[a]!.map((i) => `${x.reports.find((r) => r.indicator === i)!.indicator_type} ${Math.min(3, x.history.filter((h) => h.indicator === i).length)}`)));
     for (const table of ["reports", "feed", "history"] as const) {
       const share = rows.map((x) => { const c = new Map<string, number>(); for (const r of x[table]) for (const [k, v] of features(table, r, size)) c.set(`${k}=${v}`, (c.get(`${k}=${v}`) ?? 0) + 1); return new Map([...c].map(([k, n]) => [k, n / x[table].length])); });
       for (const key of new Set(share.flatMap((m) => [...m.keys()]))) put(`${table} ${key}`, s, share.map((m) => m.get(key) ?? 0));
@@ -92,7 +112,7 @@ function perSeed(): Map<string, number[][]> {
     }
   });
   // a value no row of a seed holds is a share of 0 for every operator of that seed
-  for (const m of out.values()) for (let s = 0; s < m.length; s++) if (m[s]!.length === 0) m[s] = [0, 0, 0, 0, 0];
+  for (const m of out.values()) for (let s = 0; s < m.length; s++) if (m[s] === undefined || m[s]!.length === 0) m[s] = [0, 0, 0, 0, 0];
   return out;
 }
 
@@ -103,8 +123,8 @@ describe("the open-source tables", () => {
     expect(new Set(seen.map((g) => actorsOf(g).sort().indexOf(g.actor))).size).toBe(5);
   });
   test(`no feature of its rows, counts or ids sets the asked-about operator apart (${N} seeds, relabelling test, Holm)`, () => {
-    const tests = [...perSeed()].map(([name, m]) => { const x = relabelP(m); return { name: `${name} gap ${x.gap.toFixed(3)}`, p: x.p }; });
-    expect(tests.length).toBeGreaterThan(60);
+    const tests = [...perSeed()].map(([name, m]) => { let x = relabelP(m); if (x.p < 0.005) x = relabelP(m, 400_000); return { name: `${name} gap ${x.gap.toFixed(3)}`, p: x.p }; });
+    expect(tests.length).toBeGreaterThan(200);
     const out = holm(tests);
     const least = [...tests].sort((a, b) => a.p - b.p)[0]!;
     console.log(`table sweep: ${N} seeds, ${tests.length} features, ${out.length} rejected, smallest p ${least.p.toExponential(1)} (${least.name}), Holm first threshold ${(0.05 / tests.length).toExponential(1)}`);
@@ -113,7 +133,7 @@ describe("the open-source tables", () => {
   test("the test sees a gap it is given: one vendor's name on a tenth more of the asked-about operator's rows is rejected", () => {
     const m = perSeed();
     const vendor = [...m].find(([k]) => k.startsWith("reports vendor="))![1];
-    expect(relabelP(vendor.map((x) => [x[0]! + 0.1, ...x.slice(1)])).p).toBeLessThan(0.05 / m.size);
+    expect(relabelP(vendor.map((x) => [x[0]! + 0.1, ...x.slice(1)]), 400_000).p).toBeLessThan(0.05 / m.size);
   }, 200_000);
 });
 

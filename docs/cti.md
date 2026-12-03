@@ -26,7 +26,11 @@ The overlay `synth/catalogue-stack-cti/` declares the sources `intel-reports`, `
 
 `crypto-miner`'s pool, `password-spray`'s source and `phish-chain`'s beacon are the same outside host (address and domain). The other storylines share none of it.
 
-Five operators are reported, all drawn the same way. Each has seven indicators of its own (an address, two domains, four files), two shared-hosting addresses, three values unallocated until after the window, and one address with no history. The number of claims of each kind is drawn per operator; the claims are shuffled into reports of one to three, each report with a uniform time, a random vendor and random ids. Each operator has a chain of three attribution reports (two resting on the earliest), claims about the previous operator's vulnerability from a value that was unallocated, and at least one "almost certain" expectation. One operator is the one whose values the storylines hold; only its claims are graded (the window rollup covers all five).
+Five operators are reported, all drawn the same way. Each has seven indicators of its own (an address, two domains, four files), two shared-hosting addresses, three values unallocated until after the window, and one address with no history. The number of claims of each kind is drawn per operator; the claims are shuffled into reports of one to three, each report with a uniform time, a random vendor and random ids. Each operator has a chain of three attribution reports (two resting on the earliest), claims about the previous operator's vulnerability from a value that was unallocated, and two or more "almost certain" expectations. One operator is the one whose values the storylines hold; only its claims are graded (the window rollup covers all five).
+
+An operator speaks at most 32 claims (a product audits no more). Expectations number two to four, two or more of them "almost certain"; "almost certain" is also stated of other claims, including ones the record shows.
+
+A claim is overconfident when it is stated "almost certain" and its verdict is not `accepted`: only a record that shows a claim supports that likelihood. The graded `overconfident` claim is drawn from the operator's `expected-next` and `directed-by` claims that are so.
 
 A graded claim is drawn at random from every claim of its kind, so no pattern has a fixed slot. There is no rule that the first report on a vulnerability is the wrong one.
 
@@ -73,7 +77,7 @@ Four ground truths, `truth/intel-actor.json`, `intel-cve.json`, `intel-nation.js
 | `old-indicator` | `label`, `claims` | a `uses` claim in a period the value was unallocated: `rejected` |
 | `anchor` | `label`, `claims` | another operator said to exploit this vulnerability from a value then unallocated: `rejected` |
 | `echo-chain` | `label`, `claims` | one of the three chained attributions: `unverified` |
-| `overconfident` | `label`, `claims` | an "almost certain" expectation: `unverified` |
+| `overconfident` | `label`, `claims` | a judgement stated "almost certain" that no record shows: `unverified` |
 | `corroborated` | `label`, `claims` | a `live` claim the history shows: `accepted` |
 | `no-bad-claim` | `forbid`, `claims` | hit when a listed (rejected) claim is accepted |
 
@@ -95,6 +99,7 @@ PATH validates these parts; it scores none of them.
 The relations an analyst is meant to find are listed in `tests/helpers/stack-intended.ts`. Three checks, the seed the unit of each:
 
 - `tests/synth/cti-position.test.ts` (400 seeds): for each graded part, ordinal position (first 20 and last 20), mean rank and report size, within the claim's operator, report, vulnerability and the whole table, by lake order, `published`, `period_from`, `period_to`, `report_id`, `claim_id` and `vendor`, against a claim drawn at random; exact tests, Holm over all of them. Columns that state the claim (relation, indicator, likelihood, statement) are not orderings tested: they say what kind of claim it is.
+- `tests/synth/cti-selector.test.ts` (400 seeds): no one value, or pair of values, of relation, likelihood, vendor, indicator type, own or resting, subject, nation, vulnerability, report size or report kinds returns just the graded claim on more than a fifth of the seeds.
 - `tests/synth/cti-sweep.test.ts` (200 seeds): per seed, each feature of the graded operator's rows, counts and id ranks against the four others, a relabelling permutation test, Holm over all features, no tolerance floor.
 - The same file's lake sweep (`CTI_SEEDS=3,7,11` for other seeds): linking the storylines adds no tell to the lake.
 

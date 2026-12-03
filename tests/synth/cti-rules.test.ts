@@ -120,7 +120,11 @@ test("the named patterns are what their ids say", () => {
     const chain = (s.claims as (Claim & { report_id: string })[]).filter((c) => c.relation === "directed-by" && c.subject_actor === echo.subject_actor);
     const origin = echo.rests_on === "" ? echo.report_id : echo.rests_on;
     expect(chain.filter((c) => c.rests_on === origin).length, `seed ${seed}`).toBeGreaterThanOrEqual(2);
-    expect((claim(0, "overconfident") as Claim & { likelihood: string }).likelihood).toBe("almost certain");
+    // stated more strongly than anything supports: a judgement said to be almost certain that the record does not show
+    const sure = claim(0, "overconfident") as Claim & { likelihood: string };
+    expect([sure.likelihood, ["expected-next", "directed-by"].includes(sure.relation), verdict(s, sure)], `seed ${seed}`).toEqual(["almost certain", true, "unverified"]);
+    expect((s.claims as (Claim & { likelihood: string })[]).filter((c) => c.subject_actor === actorOf(s) && c.likelihood === "almost certain" && verdict(s, c) !== "accepted").length).toBeGreaterThanOrEqual(2);
+    for (const a of new Set(s.claims.map((c) => c.subject_actor))) expect(s.claims.filter((c) => c.subject_actor === a).length, `seed ${seed} ${a}`).toBeLessThanOrEqual(32);
     expect(claim(1, "corroborated").relation).toBe("live");
   }
 });

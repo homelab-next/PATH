@@ -102,15 +102,17 @@ function contents(r: Rng, op: Operator, previous: Operator): Content[] {
   const add = (relation: Relation, indicator: Indicator | null, statement: Content["statement"], more: Partial<Content> = {}): void => {
     out.push({ actor: op.name, relation, nation: "", cve: "", indicator, likelihood: r.pick(LIKELY), statement, ...more });
   };
-  for (const x of [...cluster, ...some(0, 3, cluster), ...some(0, 1, op.hosting), ...some(1, 3, op.gone)]) add("uses", x, (a, b) => `${op.name} used the ${x.type} ${x.value} between ${a} and ${b}`);
-  for (const x of [...some(1, 3, op.hosting), ...some(1, 3, tied)]) add("dedicated", x, (a, b) => `${x.value} was a server dedicated to ${op.name} between ${a} and ${b}`);
-  for (const x of [...some(1, 3, tied), ...some(1, 2, op.hosting), ...some(1, 2, op.gone), op.dark]) add("live", x, (a, b) => `${x.value} was answering between ${a} and ${b}`);
+  // an operator speaks at most 32 claims (a product audits no more), and every kind a rollup grades has two or more claims the record reads the same way
+  for (const x of [...cluster, ...some(2, 3, op.gone)]) add("uses", x, (a, b) => `${op.name} used the ${x.type} ${x.value} between ${a} and ${b}`);
+  for (const x of [...some(2, 3, op.hosting), r.pick(tied)]) add("dedicated", x, (a, b) => `${x.value} was a server dedicated to ${op.name} between ${a} and ${b}`);
+  for (const x of [...some(2, 2, tied), ...some(0, 1, op.hosting), r.pick(op.gone), op.dark]) add("live", x, (a, b) => `${x.value} was answering between ${a} and ${b}`);
   const exploits = (cve: string, x: Indicator): void => add("exploits", x, (a, b) => `${op.name} exploited ${cve} from ${x.value} between ${a} and ${b}`, { cve });
-  for (const x of [...some(1, 3, tied), ...some(0, 1, op.gone)]) exploits(op.cve, x);
-  for (const x of some(1, 2, op.gone)) exploits(previous.cve, x);
-  for (let i = r.int(3, 5); i > 0; i--) add("directed-by", null, () => `${op.name} operates under the direction of ${op.nation}`, { nation: op.nation });
-  const next = r.int(2, 3), sure = r.int(0, next - 1);
-  for (let i = 0; i < next; i++) { const sector = r.pick(SECTORS); add("expected-next", null, () => `${op.name} will target the ${sector} sector next`, i === sure ? { likelihood: "almost certain" } : {}); }
+  for (const x of some(1, 2, tied)) exploits(op.cve, x);
+  for (const x of some(3, 3, op.gone)) exploits(previous.cve, x);
+  for (let i = 0; i < 4; i++) add("directed-by", null, () => `${op.name} operates under the direction of ${op.nation}`, { nation: op.nation });
+  // two to four expectations, two or more of them stated almost certain, so neither the kind of claim nor its likelihood names one
+  const next = r.int(2, 4), sure = new Set(r.shuffle(Array.from({ length: next }, (_, i) => i)).slice(0, 2));
+  for (let i = 0; i < next; i++) { const sector = r.pick(SECTORS); add("expected-next", null, () => `${op.name} will target the ${sector} sector next`, sure.has(i) ? { likelihood: "almost certain" } : {}); }
   return out;
 }
 
@@ -273,11 +275,13 @@ function truths(company: Company, ops: Operator[], claims: Claim[], chain: Claim
   // each graded claim is one drawn from every claim of its kind
   const r = stream(p.seed, "cti:graded");
   const kind = (of: Claim[], relation: Relation, verdict: Verdict): Claim => r.pick(of.filter((c) => c.relation === relation && verdictOf(held, c) === verdict));
+  const echoed = r.pick(chain);
   const picked: Record<Which, Claim> = {
     "shared-host": kind(mine.filter((c) => sharedThen(held, c)), "dedicated", "rejected"),
-    "echo-chain": r.pick(chain),
+    "echo-chain": echoed,
     "old-indicator": kind(mine, "uses", "rejected"),
-    "overconfident": r.pick(mine.filter((c) => c.relation === "expected-next" && c.likelihood === "almost certain")),
+    // a judgement stated almost certain that no record shows
+    "overconfident": r.pick(mine.filter((c) => c !== echoed && (c.relation === "expected-next" || c.relation === "directed-by") && c.likelihood === "almost certain" && verdictOf(held, c) !== "accepted")),
     "anchor": kind(claims.filter((c) => c.actor === wrong.name && c.cve === op.cve), "exploits", "rejected"),
     "corroborated": kind(mine, "live", "accepted"),
   };
