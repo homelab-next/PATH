@@ -18,7 +18,7 @@ A rollup is made of public material and enrichment only. No table of the option 
 | `ioc_feed` | one feed entry | `indicator`, `type`, `first_seen`, `last_seen`, `confidence`, `reliability`, `source`, `family`, `tag` |
 | `ioc_history` | one holding period of an address or domain | `indicator`, `type`, `held_from`, `held_to`, `state` (`unallocated`, `dedicated`, `shared`), `tenants` |
 
-The overlay `synth/catalogue-stack-cti/` declares the sources `intel-reports`, `ioc-feed` and `ioc-history`, the types `actor`, `nation`, `intel_report` and `claim`, and free pivots between them and addresses, domains and hashes.
+The overlay `synth/catalogue-stack-cti/` declares the sources `intel-reports`, `ioc-feed` and `ioc-history`, the types `actor`, `nation`, `intel_report` and `claim`, and free pivots between them and addresses, domains and hashes. From 0.14.1, `report_to_addresses`, `report_to_domains` and `report_to_hashes` lead from a report to the indicators its claims name (a report that names none of a type returns nothing); builds without the option are unchanged.
 
 `relation` is one of `uses`, `exploits`, `dedicated` (a server dedicated to the operator), `live` (the value was answering), `directed-by` and `expected-next`.
 

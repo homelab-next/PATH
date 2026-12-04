@@ -71,6 +71,36 @@ pivots:
     weight: 0
     empty_means: not-seen
     yields: { report_id: intel_report, claim_id: claim, subject_actor: actor, nation: nation, cve: cve, rests_on: intel_report, address: address, domain: domain, hash: hash }
+  - id: report_to_addresses
+    title: "Addresses the report names"
+    answers: "which addresses does this report name"
+    from: intel_report
+    to: address
+    source: intel-reports
+    query: "select indicator as address, published, report_id, vendor, claim_id, subject_actor, relation, nation, cve, likelihood, rests_on, period_from, period_to, statement from intel_reports where report_id = {value} and indicator_type = 'address' order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { address: address, report_id: intel_report, claim_id: claim, subject_actor: actor, nation: nation, cve: cve, rests_on: intel_report }
+  - id: report_to_domains
+    title: "Domains the report names"
+    answers: "which domains does this report name"
+    from: intel_report
+    to: domain
+    source: intel-reports
+    query: "select indicator as domain, published, report_id, vendor, claim_id, subject_actor, relation, nation, cve, likelihood, rests_on, period_from, period_to, statement from intel_reports where report_id = {value} and indicator_type = 'domain' order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { domain: domain, report_id: intel_report, claim_id: claim, subject_actor: actor, nation: nation, cve: cve, rests_on: intel_report }
+  - id: report_to_hashes
+    title: "Files the report names"
+    answers: "which files does this report name"
+    from: intel_report
+    to: hash
+    source: intel-reports
+    query: "select indicator as hash, published, report_id, vendor, claim_id, subject_actor, relation, nation, cve, likelihood, rests_on, period_from, period_to, statement from intel_reports where report_id = {value} and indicator_type = 'hash' order by published, report_id, claim_id limit 500"
+    weight: 0
+    empty_means: not-seen
+    yields: { hash: hash, report_id: intel_report, claim_id: claim, subject_actor: actor, nation: nation, cve: cve, rests_on: intel_report }
   - id: report_to_citing
     title: "Reports that rest on the report"
     answers: "which reports repeat or rest on this one"
