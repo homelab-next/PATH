@@ -139,9 +139,12 @@ test("a pattern with a backreference is refused at load", () => {
   expect(errors(load(source(`        extract:\n${RULE("escaped", "host", "(a)\\\\1")}`)))).toBe("");
 });
 
-test("loading does not time a pattern: one that is slow but not nested loads, and the cell limit bounds it", () => {
-  const r = load(source(`        extract:\n${RULE("cubic", "host", "(a*a*a*b)")}`));
-  expect(errors(r)).toBe("");
+test("a pattern with more than one unbounded repeat is refused at load, with the rule named", () => {
+  for (const pattern of ["user=(\\w+)\\w*\\w*;", "(\\S+)\\s*\\S*\\s*\\S*=x", "(a*a*a*b)"]) {
+    const r = load(source(`        extract:\n${RULE("cubic", "host", pattern)}`));
+    expect(r.source("wifi")).toBeNull();
+    expect(errors(r)).toMatch(/rule "cubic".*more than one unbounded repeat/);
+  }
 });
 
 test("extract rules are accepted only from a trusted root", () => {

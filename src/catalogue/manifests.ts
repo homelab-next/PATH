@@ -10,7 +10,7 @@ import { compartmentProblem, COMPARTMENTS, MAX_COMPARTMENTS, sortedCompartments,
 import type { Marking, Where } from "../types";
 import { GRADES } from "../plan/explorer-types";
 import type { Grade } from "../plan/explorer-types";
-import { hasNestedQuantifier } from "./observables";
+import { hasManyUnbounded, hasNestedQuantifier, MANY_UNBOUNDED } from "./observables";
 import type { ObservableType } from "./observables";
 import { INVENTORY_SCHEMA } from "./inventories";
 import { PLAYBOOK_SCHEMA } from "./playbooks";
@@ -61,8 +61,8 @@ export const MAX_EXTRACT_VALUES = 200;
 
 /**
  * Compiles an extract rule's pattern as it is run: no flags (so no `g` or `y`, and no state between cells), exactly one capture
- * group, no control character, no backreference, and no nested quantifier (a quantified group that holds a quantifier or an
- * alternation). A static check: the same pattern is accepted or refused on any machine. Throws an Error saying which.
+ * group, no control character, no backreference, no nested quantifier (a quantified group that holds a quantifier or an
+ * alternation) and at most one unbounded repeat. A static check: the same pattern is accepted or refused on any machine. Throws an Error saying which.
  */
 export function compileExtract(pattern: string): RegExp {
   if (CONTROL.test(pattern)) throw new Error("it holds a control character");
@@ -76,6 +76,7 @@ export function compileExtract(pattern: string): RegExp {
   if (groups !== 1) throw new Error(`it must have exactly one capture group, and it has ${groups}`);
   if (hasBackreference(pattern)) throw new Error("it has a backreference (\\1 or \\k<name>), which is not allowed");
   if (hasNestedQuantifier(pattern)) throw new Error("it has a nested quantifier (a quantified group that holds a quantifier or an alternation, as in (a+)+ or (a|aa)+), which can take exponential time");
+  if (hasManyUnbounded(pattern)) throw new Error(MANY_UNBOUNDED);
   return re;
 }
 
@@ -94,7 +95,7 @@ function hasBackreference(pattern: string): boolean {
   return false;
 }
 
-/** A field's rules from a validated list: ids differ, and each pattern compiles and is quick. `who` names the field in a refusal. */
+/** A field's rules from a validated list: ids differ, and each pattern compiles. `who` names the field in a refusal. */
 function toRules(who: string, list: { id: string; type: string; pattern: string }[]): ExtractRule[] {
   const seen = new Set<string>();
   return list.map((r) => {

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sha256Hex } from "../../src/base/hash";
 import type { RootConfig } from "../../src/catalogue/roots";
 import { Registry, staysInside } from "../../src/catalogue/registry";
-import { PATTERN_PROBE_LIMIT_MS, probePattern } from "../../src/catalogue/observables";
 
 const dirs: string[] = [];
 const tmp = (): string => {
@@ -308,7 +307,7 @@ test("a catastrophic type pattern is a problem naming the type; safe ones load",
     expect(r.types()).toEqual([]);
     expect(r.problems[0]!.error).toContain('type "t"');
   }
-  for (const p of ["^(?:\\d{1,3}\\.){3}\\d{1,3}$", "[(+*]+x", "(?=.{1,9}$)(?:[a-z]{1,63}\\.)+[a-z]+", "(a+)?", "(ab)+", "\\(a+\\)+"]) {
+  for (const p of ["^(?:\\d{1,3}\\.){3}\\d{1,3}$", "[(+*]+x", "(?=.{1,9}$)(?:[a-z]{1,63}\\.)+[a-z]{2,63}", "(a+)?", "(ab)+", "\\(a{1,9}\\)+"]) {
     const r = Registry.load([root({ "t.yaml": types(p) })]);
     expect(r.problems).toEqual([]);
   }
@@ -374,24 +373,30 @@ test("a trusted root's source may name only a credential granted to that root", 
   expect(two.source("s")).toBeNull();
 });
 
-test("a type pattern that is slow on a 512-character probe is a problem; the sample's patterns load", () => {
+test("a type pattern with more than one unbounded repeat is a problem, without being run; the sample's patterns load", () => {
   const types = (p: string) => `kind: types\ntypes:\n  - { id: slow, pattern: '${p}' }\n  - { id: ok, pattern: 'a' }\n`;
-  // no nested quantifier, so only the timing catches them: polynomial backtracking on a long failing string
-  for (const p of ["\\d+\\d+\\d+\\d+x", "a{0,500}a{0,500}a{0,500}a{0,500}b"]) {
+  for (const p of ["\\d+\\d+x", "a{0,500}a{0,500}b"]) {
     const r = Registry.load([root({ "t.yaml": types(p) })]);
     expect(r.types().map(t => t.id)).toEqual(["ok"]);
     expect(r.problems).toHaveLength(1);
-    expect(r.problems[0]!.error).toMatch(/type "slow": pattern .* refused: it took \d+ ms on a probe string of at most 512 characters \(the limit is 50 ms\)/);
+    expect(r.problems[0]!.error).toMatch(/type "slow": pattern .* refused: .*more than one unbounded repeat/);
   }
   const sample = Registry.load([{ path: join(import.meta.dir, "..", "..", "sample"), trusted: true, credentials: [] }]);
   expect(sample.problems).toEqual([]);
   expect(sample.types()).toHaveLength(6);
 });
 
-test("probePattern builds its probes from the pattern's own characters", () => {
-  expect(probePattern("(?:\\d{1,3}\\.){3}\\d{1,3}")).toBeLessThan(PATTERN_PROBE_LIMIT_MS);
-  expect(probePattern("\\d+\\d+\\d+\\d+x")).toBeGreaterThan(PATTERN_PROBE_LIMIT_MS);
-  expect(probePattern("[0-9]+[0-9]+[0-9]+[0-9]+x")).toBeGreaterThan(PATTERN_PROBE_LIMIT_MS);
+test("every shipped catalogue loads with no problem, and nothing under src/catalogue reads a clock to judge a pattern", () => {
+  const repo = join(import.meta.dir, "..", "..");
+  const synth = readdirSync(join(repo, "synth")).filter((n) => n.startsWith("catalogue")).sort();
+  expect(synth.length).toBeGreaterThan(1);
+  const base = join(repo, "synth", "catalogue-stack");
+  for (const dirs of [[join(repo, "sample")], [join(repo, "synth", "catalogue")], ...synth.filter((n) => n.startsWith("catalogue-stack")).map((n) => (n === "catalogue-stack" ? [base] : [base, join(repo, "synth", n)]))]) {
+    const r = Registry.load(dirs.map((path) => ({ path, trusted: true, credentials: [] })));
+    expect({ dirs, patterns: r.problems.filter((p) => p.error.includes("pattern")) }).toEqual({ dirs, patterns: [] });
+  }
+  const dir = join(repo, "src", "catalogue");
+  for (const f of readdirSync(dir)) expect({ f, clock: readFileSync(join(dir, f), "utf8").includes("performance.now") }).toEqual({ f, clock: false });
 });
 
 test("a trino source's cost unit must be rows", () => {

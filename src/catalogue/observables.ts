@@ -50,94 +50,40 @@ export function hasNestedQuantifier(pattern: string): boolean {
   return false;
 }
 
+/** The largest `m` of `{n,m}` that does not count as unbounded. */
+const WIDE_REPEAT = 255;
+
+/**
+ * True when a pattern has more than one unbounded repeat (+, *, {n,}, or {n,m} with m over 255) outside character classes: two of
+ * them can share the same text in many ways, so a match that fails takes time that grows with a power of the text's length. A
+ * conservative count, not a parser: two that cannot overlap are counted too. Bounded repeats and optional items are not counted.
+ */
+export function hasManyUnbounded(pattern: string): boolean {
+  let count = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!;
+    if (c === "\\") {
+      i++;
+    } else if (c === "[") {
+      for (i++; i < pattern.length && pattern[i] !== "]"; i++) if (pattern[i] === "\\") i++;
+    } else if (c === "+" || c === "*") {
+      count++;
+    } else if (c === "{") {
+      const q = /^\{\d+,(\d*)\}/.exec(pattern.slice(i));
+      if (q !== null && (q[1] === "" || Number(q[1]) > WIDE_REPEAT)) count++;
+    }
+  }
+  return count > 1;
+}
+
+/** What a refusal says of a pattern hasManyUnbounded refuses. */
+export const MANY_UNBOUNDED = "it has more than one unbounded repeat (+, *, {n,}, or {n,m} with m over 255), which can take a long time on text that does not match; bound all but one, as in {1,64}";
+
 /** Compiles a type's pattern so that it must match the whole string, whatever anchors it has. Throws on an invalid or catastrophic pattern. */
 export function compileType(pattern: string): RegExp {
   if (hasNestedQuantifier(pattern)) throw new Error("pattern has a quantified group that repeats a repeat or an alternation, which can take exponential time");
+  if (hasManyUnbounded(pattern)) throw new Error(MANY_UNBOUNDED);
   return new RegExp(`^(?:${pattern})$`);
-}
-
-/** A type's pattern that takes longer than this on any probe is refused. An honest pattern takes microseconds. */
-export const PATTERN_PROBE_LIMIT_MS = 50;
-const PROBE_LENGTHS = [64, 128, 256, MAX_VALUE_LENGTH];
-const CLASS_SAMPLE: Record<string, string> = { d: "0", D: "a", w: "a", W: "-", s: " ", S: "a", b: "", B: "" };
-const SYNTAX = new Set([..."()[]{}|*+?^$."]);
-const TERMINATORS = ["\u0001", "\n", "!", "~", "\u00ff"];
-
-/** The characters a pattern is written with, in order of first use: literals, and a sample for each class escape and for ".". */
-function patternChars(pattern: string): string[] {
-  const out: string[] = [];
-  const add = (c: string): void => { if (c !== "" && !out.includes(c)) out.push(c); };
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]!;
-    if (c === "\\") {
-      const n = pattern[++i] ?? "";
-      add(Object.hasOwn(CLASS_SAMPLE, n) ? CLASS_SAMPLE[n]! : n);
-    } else if (c === "{") {
-      while (i < pattern.length && pattern[i] !== "}") i++; // a quantifier's digits are not text the pattern reads
-    } else if (c === ".") {
-      add("a");
-    } else if (!SYNTAX.has(c)) {
-      add(c);
-    }
-  }
-  return out.length > 0 ? out : ["a"];
-}
-
-/** The literal prefixes of a pattern (the characters before its first quantified element, each prefix of them from one character up), and a sample of that quantified element. */
-function literalPrefixes(pattern: string): { prefixes: string[]; quantified: string | null } {
-  let text = "";
-  let quantified: string | null = null;
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]!;
-    let lit: string;
-    let next = i + 1;
-    if (c === "\\") {
-      const n = pattern[i + 1] ?? "";
-      next = i + 2;
-      if (Object.hasOwn(CLASS_SAMPLE, n)) lit = CLASS_SAMPLE[n]!;
-      else lit = n;
-    } else if (SYNTAX.has(c) && c !== ".") {
-      break;
-    } else {
-      lit = c === "." ? "a" : c;
-    }
-    if (/^[*+?{]/.test(pattern.slice(next))) { quantified = lit === "" ? null : lit; break; } // this element is quantified: the prefix ends before it
-    text += lit;
-    i = next - 1;
-  }
-  const out: string[] = [];
-  for (let n = 1; n <= text.length; n++) out.push(text.slice(0, n));
-  return { prefixes: out, quantified };
-}
-
-/**
- * Times a type's pattern, compiled as compileType compiles it, on three probe strings built from the characters in the
- * pattern (all of them in turn, the first repeated, the last repeated), each ending in a character the pattern does not
- * use so that the match must fail. Each probe is tried at growing lengths up to MAX_VALUE_LENGTH, stopping as soon as
- * one try is over the limit, so a pattern that blows up is caught before the longest probe runs. Returns the slowest
- * time in milliseconds, or that of the first try over the limit.
- */
-export function probePattern(pattern: string, limitMs = PATTERN_PROBE_LIMIT_MS): number {
-  const re = compileType(pattern);
-  const chars = patternChars(pattern);
-  const end = TERMINATORS.find((t) => !chars.includes(t)) ?? "\u0002";
-  const bodies = [chars.join(""), chars[0]!, chars[chars.length - 1]!];
-  // a pattern can be cheap until a literal prefix has matched: try each prefix, then each body
-  const { prefixes, quantified } = literalPrefixes(pattern);
-  const withPrefix = quantified === null ? bodies : [...bodies, quantified]; // the first repeated element is the likeliest body
-  const units = [...bodies.map((body) => ({ prefix: "", body })), ...prefixes.flatMap((prefix) => withPrefix.map((body) => ({ prefix, body })))];
-  let worst = 0;
-  for (const { prefix, body: unit } of units) {
-    for (const length of PROBE_LENGTHS) {
-      const probe = (prefix + unit.repeat(Math.ceil(length / unit.length))).slice(0, length - 1) + end;
-      const started = performance.now();
-      re.test(probe);
-      const took = performance.now() - started;
-      worst = Math.max(worst, took);
-      if (took > limitMs) return took;
-    }
-  }
-  return worst;
 }
 
 export class Observables {

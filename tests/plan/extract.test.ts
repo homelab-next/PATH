@@ -84,6 +84,13 @@ test("a pattern that backtracks on a huge cell is bounded by the cell limit", ()
   expect(performance.now() - started).toBeLessThan(2000);
 });
 
+test("the slowest shape the rule allows, one unbounded repeat that never matches, ends quickly on a full cell", () => {
+  const n = { message: notes([{ id: "worst", type: "host", pattern: "(\\w+);" }]) };
+  const started = performance.now();
+  expect(extractObservables(COLUMNS, [["", "", "a".repeat(MAX_EXTRACT_CELL)]], n, types)).toEqual([]);
+  expect(performance.now() - started).toBeLessThan(100);
+});
+
 test("a catastrophic or malformed rule handed in directly is refused, not run", () => {
   for (const pattern of ["((?:a+)+)b", "(a)(b)", "(abc", "(a)\u0000"]) {
     expect(() => extractObservables(COLUMNS, [["", "", "aaaa"]], { message: notes([{ id: "bad", type: "host", pattern }]) }, types)).toThrow(/rule "bad"/);

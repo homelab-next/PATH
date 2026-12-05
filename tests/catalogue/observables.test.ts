@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "bun:test";
-import { Observables, PATTERN_PROBE_LIMIT_MS, probePattern } from "../../src/catalogue/observables";
+import { compileType, Observables } from "../../src/catalogue/observables";
 
 const obs = new Observables([
   { id: "address", title: "Address", pattern: "^(?:\\d{1,3}\\.){3}\\d{1,3}$" },
@@ -52,8 +52,11 @@ test("compiling a catastrophic pattern is refused", () => {
   expect(() => new Observables([{ id: "x", title: "X", pattern: "(a+)+" }])).toThrow();
 });
 
-test("a pattern that blows up only after a literal prefix is refused", () => {
-  expect(probePattern("id-\\d*\\d*\\d*\\d*z")).toBeGreaterThan(PATTERN_PROBE_LIMIT_MS);
-  expect(probePattern("x\\s*\\s*\\s*\\s*y")).toBeGreaterThan(PATTERN_PROBE_LIMIT_MS);
-  expect(probePattern("^(?:\\d{1,3}\\.){3}\\d{1,3}$")).toBeLessThan(PATTERN_PROBE_LIMIT_MS);
+test("a pattern with more than one unbounded repeat is refused, with the rule named", () => {
+  for (const p of ["id-\\d*\\d*\\d*\\d*z", "x\\s*\\s*y", "\\d+\\d+x", "a{0,500}a{0,500}b", "a{2,}b+", "[a-z]+ [a-z]+"]) {
+    expect(() => compileType(p)).toThrow("more than one unbounded repeat");
+  }
+  for (const p of ["^(?:\\d{1,3}\\.){3}\\d{1,3}$", "[+*{2,}]+x", "\\+\\*a+", "(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,255}", "a{3}b+", "x{,}a+"]) {
+    expect(() => compileType(p)).not.toThrow();
+  }
 });
