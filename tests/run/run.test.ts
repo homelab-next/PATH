@@ -307,3 +307,16 @@ test("runs that share a tally keep to the ceiling in total", async () => {
   // without the tally each run is judged on its own
   expect((await runLogged(d, { ...verdict, value: "192.0.2.12" })).status).toBe("done");
 });
+
+test("a source's own words about a partial answer are scrubbed of its location, in the answer and in the log", async () => {
+  const location = deps.registry.source("reputation")!.location;
+  const real = deps.pool.for.bind(deps.pool);
+  deps.pool.for = (source) => {
+    const c = real(source);
+    c.run = async () => ({ columns: ["a"], rows: [["b"]], raw: new Uint8Array(), media: "", cost: null, coverage: { kind: "partial", reason: "source_error", detail: `the engine at ${location} failed` } });
+    return c;
+  };
+  const ran = await runLogged({ ...deps, budgets: { lookups: 10 } }, verdict);
+  expect(ran).toMatchObject({ status: "done", coverage: { detail: "the engine at [secret] failed" } });
+  expect(JSON.stringify(deps.log.read())).not.toContain(location);
+});

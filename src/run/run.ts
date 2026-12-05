@@ -67,6 +67,10 @@ async function issueAndRun(q: Issue): Promise<Issued> {
   let out: QueryOutcome;
   try {
     out = await connector.run(req);
+    // an engine's own words about a partial answer are logged and returned, so they lose the source's location as an error does
+    if (out.coverage?.kind === "partial" && typeof out.coverage.detail === "string") {
+      out = { ...out, coverage: { ...out.coverage, detail: scrub(out.coverage.detail, redactions(source)) } };
+    }
   } catch (err) {
     return fail(scrub(firstLine(err), redactions(source)));
   }

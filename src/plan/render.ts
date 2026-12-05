@@ -43,11 +43,17 @@ export function locationsOf(source: SourceManifest): string[] {
   return [...new Set(out.filter((s) => s.length > 2))].sort((a, b) => b.length - a.length);
 }
 
-/** Text with the source's location replaced by its id in braces (`GET {reputation}/v1/…`): what a render answer and the log show. */
+/**
+ * What a render answer and the log show of a rendered query: an http request's base URL, where it stands after the method, replaced
+ * by the source's id in braces (`GET {reputation}/v1/…`). Nothing else is rewritten, so the query shown is the query sent: only an
+ * http render's text is built from the location.
+ */
 export function withoutLocation(text: string, source: SourceManifest): string {
-  let out = text;
-  for (const r of locationsOf(source)) out = out.split(r).join(`{${source.id}}`);
-  return out;
+  if (source.connector !== "http") return text;
+  const method = /^[A-Z]+ /.exec(text)?.[0];
+  const base = source.location.replace(/\/+$/, "");
+  if (method === undefined || !text.startsWith(base, method.length)) return text;
+  return `${method}{${source.id}}${text.slice(method.length + base.length)}`;
 }
 
 export interface RenderInput { pivot: string; value: string; window: TimeWindow }
