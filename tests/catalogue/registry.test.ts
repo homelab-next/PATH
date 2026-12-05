@@ -423,7 +423,7 @@ test("a guarded table needs a time_column, or its source does not load", () => {
   expect(r.problems.map(p => p.error)).toEqual(["guarded table lake.archive.events needs a time_column"]);
 });
 
-// ---------- plan 3 task 0: a pivot may not borrow a source; an id from two roots loads from neither ----------
+// ---------- plan 3 task 0: a pivot may not borrow a source; an id from two roots ----------
 const REP_SOURCE = httpSource("rep", "cost: { weight: 5, unit: lookups }\n");
 const pivotFor = (id: string, source: string, extra = ""): string =>
   `kind: pivots\npivots:\n  - { id: ${id}, title: T, from: address, to: address, source: ${source}, query: x, ${extra}yields: { a: address } }\n`;
@@ -459,24 +459,39 @@ test("a trusted root's pivot may use another trusted root's source, never an unt
   expect(r.problems.map((p) => p.error)).toEqual(['pivot "to_untrusted": source "own" belongs to another root; only a pivot from a trusted root may use it']);
 });
 
-test("a pivot id defined in a trusted and an untrusted root loads from neither", () => {
-  const r = Registry.load([
-    root({ "types.yaml": TYPES, "sources/own.yaml": sourceWith("own"), "pivots.yaml": pivotFor("p1", "own") }, { trusted: false }),
-    root({ "sources/mine.yaml": sourceWith("mine"), "pivots.yaml": pivotFor("p1", "mine") }),
-  ]);
-  expect(r.pivot("p1")).toBeNull();
-  expect(r.get("pivot", "p1")).toBeNull();
-  expect(r.problems.filter((p) => p.error.includes("defined in two module roots"))).toHaveLength(2);
+test("an id a trusted and an untrusted root both define is the trusted one's, in either load order", () => {
+  const mine = root({ "types.yaml": TYPES, "sources/assets.yaml": sourceWith("assets"), "pivots.yaml": pivotFor("address_to_asset", "assets") });
+  const other = root({ "s.yaml": sourceWith("assets").replace("title: T", "title: Other") }, { trusted: false });
+  for (const roots of [[mine, other], [other, mine]]) {
+    const r = Registry.load(roots);
+    expect(r.source("assets")).toMatchObject({ title: "T", root: mine.path });
+    expect(r.pivot("address_to_asset")).not.toBeNull();
+    expect(r.problems.map((p) => [p.path, p.error])).toEqual([[join(other.path, "s.yaml"), 'source id "assets" is defined in two module roots; the trusted one is kept']]);
+  }
 });
 
-test("a source id defined in two roots loads from neither, and a pivot naming it is dropped", () => {
-  const r = Registry.load([
-    root({ "types.yaml": TYPES, "sources/s.yaml": sourceWith("s") }),
-    root({ "sources/s.yaml": sourceWith("s") }, { trusted: false }),
-    root({ "pivots.yaml": pivotFor("p", "s") }),
-  ]);
-  expect(r.source("s")).toBeNull();
-  expect(r.pivot("p")).toBeNull();
+test("two untrusted roots drop each other's id, and still cannot take a trusted root's", () => {
+  const one = root({ "s.yaml": sourceWith("s") }, { trusted: false });
+  const two = root({ "s.yaml": sourceWith("s") }, { trusted: false });
+  const mine = root({ "s.yaml": sourceWith("s").replace("title: T", "title: Mine") });
+  expect(Registry.load([one, two]).source("s")).toBeNull();
+  for (const roots of [[one, two, mine], [mine, one, two], [one, mine, two]]) {
+    const r = Registry.load(roots);
+    expect(r.source("s")).toMatchObject({ title: "Mine" });
+    expect(r.get("source", "s")!.root).toBe(mine.path);
+  }
+});
+
+test("two trusted roots with one id load it from neither, whatever an untrusted root adds", () => {
+  const one = root({ "types.yaml": TYPES, "sources/s.yaml": sourceWith("s") });
+  const two = root({ "sources/s.yaml": sourceWith("s") });
+  const other = root({ "sources/s.yaml": sourceWith("s") }, { trusted: false });
+  const user = root({ "pivots.yaml": pivotFor("p", "s") });
+  for (const roots of [[one, two, other, user], [one, other, two, user], [other, one, two, user]]) {
+    const r = Registry.load(roots);
+    expect(r.source("s")).toBeNull();
+    expect(r.pivot("p")).toBeNull();
+  }
 });
 
 // ---------- 6b: a pivot's time columns ----------

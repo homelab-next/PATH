@@ -115,7 +115,8 @@ export class Registry {
   private readonly inventoryById = new Map<string, InventoryManifest>();
   private roots: RootConfig[] = [];
   private trustedOnlyKinds: readonly string[] = TRUSTED_ONLY_KINDS;
-  private readonly conflicted = new Set<string>();
+  /** Ids two roots of equal trust defined, and whether those roots were trusted: no root of that trust or less may load one. */
+  private readonly conflicted = new Map<string, boolean>();
 
   private constructor() {}
 
@@ -231,21 +232,33 @@ export class Registry {
   private add(m: LoadedManifest): boolean {
     const k = key(m.kind, m.id);
     const first = this.byKey.get(k);
+    const trusted = this.isTrusted(m.root);
+    const twice = `${m.kind} id "${m.id}" is defined in two module roots`;
     if (first !== undefined) {
       if (first.root === m.root) {
         this.reject(m.root, m.path, `duplicate ${m.kind} id "${m.id}"; the first one loaded is kept`);
         return false;
       }
-      // the same id from two roots: neither loads, so a root listed first cannot take another root's id
-      this.reject(m.root, m.path, `${m.kind} id "${m.id}" is defined in two module roots; neither is loaded`);
-      this.reject(first.root, first.path, `${m.kind} id "${m.id}" is defined in two module roots; neither is loaded`);
-      this.conflicted.add(k);
-      this.drop(m.kind, m.id);
-      return false;
-    }
-    if (this.conflicted.has(k)) {
-      this.reject(m.root, m.path, `${m.kind} id "${m.id}" is defined in two module roots; neither is loaded`);
-      return false;
+      if (trusted !== this.isTrusted(first.root)) {
+        // the trusted one is kept in either load order, so an untrusted root cannot take a trusted manifest out of the catalogue
+        const loser = trusted ? first : m;
+        this.reject(loser.root, loser.path, `${twice}; the trusted one is kept`);
+        if (!trusted) return false;
+        this.drop(m.kind, m.id);
+      } else {
+        // the same id from two roots of equal trust: neither loads, so a root listed first cannot take another root's id
+        this.reject(m.root, m.path, `${twice}; neither is loaded`);
+        this.reject(first.root, first.path, `${twice}; neither is loaded`);
+        this.conflicted.set(k, trusted);
+        this.drop(m.kind, m.id);
+        return false;
+      }
+    } else {
+      const among = this.conflicted.get(k);
+      if (among !== undefined && (among || !trusted)) {
+        this.reject(m.root, m.path, `${twice}; neither is loaded`);
+        return false;
+      }
     }
     this.byKey.set(k, m);
     return true;
