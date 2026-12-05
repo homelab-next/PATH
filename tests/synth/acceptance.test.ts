@@ -33,8 +33,8 @@ import { cleanUp } from "../helpers/temp-dir";
 const NINE = ["backup-job", "cloud-key", "crypto-miner", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "vpn-travel"];
 /** The content digest of the TINY_PARAMS company: the rows, not the file layout. A change to the generator, a storyline or the mess moves it. */
 const TINY_DIGEST = "ed5ba20f7baf2b5e87d3ca6b32419addf090976547fa0a21293a948e5744d851";
-/** sha256 of src/guard/sqlguard.ts at v0.2.0 (`git show v0.2.0:src/guard/sqlguard.ts | sha256sum`), before this slice. */
-const GUARD_AT_V020 = "45802f3d4260a642a63ce930ee85645125b197fd040218a1e6c29d382776f5e6";
+/** sha256 of src/guard/sqlguard.ts. A change to the guard is deliberate: it was last made to add the SQLite dialect to the scan. */
+const GUARD_PIN = "b46cffe7a21fdc2a671ceb05c05eb73ea43a2e616ea53ba6c23083679c72f5c1";
 
 const PERIOD: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-05T00:00:00.000Z" };
 const DAY_ONE: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-02T00:00:00.000Z" };
@@ -283,9 +283,9 @@ test("the stored result of every query holds its bytes scanned, and verifyLog pa
 
 // ---------- the guard, the network, and a storyline end to end ----------
 
-test("the guard is unchanged: src/guard/sqlguard.ts has the hash it had at v0.2.0", () => {
+test("the guard changes only on purpose: src/guard/sqlguard.ts has its pinned hash", () => {
   const text = readFileSync(join(import.meta.dir, "..", "..", "src", "guard", "sqlguard.ts"));
-  expect(createHash("sha256").update(text).digest("hex")).toBe(GUARD_AT_V020);
+  expect(createHash("sha256").update(text).digest("hex")).toBe(GUARD_PIN);
 });
 
 test("an agent-style query on a costly source without the window shape is refused before any contact, with the guard's sentence", async () => {

@@ -171,3 +171,11 @@ test("a file changed after a timeout is read afresh by the new worker, and notes
   expect(out.coverage).toEqual({ kind: "partial", reason: "source_error", detail: "1 unreadable line in dns.jsonl" });
   c.close();
 });
+
+test("a bracket identifier is refused wherever it stands, by render and by run", async () => {
+  const c = makeConnector(source(), ctx);
+  const bad = req("select name[x'] from dns union select load_extension('x') --'");
+  expect(() => c.render(bad)).toThrow("bracket identifiers are not allowed");
+  await expect(c.run(bad)).rejects.toThrow("bracket identifiers are not allowed");
+  c.close();
+});

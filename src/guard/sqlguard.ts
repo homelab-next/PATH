@@ -36,11 +36,21 @@ interface Scan {
 }
 
 /**
+ * Which engine the text is for. SQLite (the `sql`, `files` and `fakeathena` connectors) reads `[` as an identifier quote wherever
+ * it stands, and `$name(...)`, `@name(...)`, `:name(...)`, `#name(...)` and `$name::...` as one token; either can hold a quote or a
+ * comment opener. With no dialect the text is read as Trino's, where `[` after a value is a subscript.
+ */
+export type Dialect = "sqlite";
+
+/** A SQLite variable that goes on into a `(...)` or `::` suffix, met at the character that starts it. */
+const SUFFIXED_VARIABLE = /[$@:#][\w$\u0080-￿]*(?:\(|::)/y;
+
+/**
  * The single scanning pass. Anything this scanner does not understand as an
  * identifier quote could hide a literal or comment opener from it, so such
  * characters are recorded as violations here, where they are met.
  */
-function scan(sql: string): Scan {
+function scan(sql: string, dialect?: Dialect): Scan {
   let out = "";
   let kept = "";
   let marked = "";
@@ -85,7 +95,11 @@ function scan(sql: string): Scan {
       i = e === -1 ? n : e + 2;
     } else {
       if (c === "`") flag("backtick identifiers are not allowed");
-      else if (c === "[" && !(i > 0 && /[\w$)\]"]/.test(sql[i - 1]!))) flag("bracket identifiers are not allowed");
+      else if (c === "[" && (dialect === "sqlite" || !(i > 0 && /[\w$)\]"]/.test(sql[i - 1]!)))) flag("bracket identifiers are not allowed");
+      else if (dialect === "sqlite") {
+        SUFFIXED_VARIABLE.lastIndex = i;
+        if (SUFFIXED_VARIABLE.test(sql)) flag("variables with a suffix are not allowed");
+      }
       out += c;
       kept += c;
       marked += c;
@@ -118,11 +132,11 @@ const REPLACE_INTO = /\breplace\s+into\b/;
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 
-/** Throws GuardError unless `sql` is exactly one read statement. */
-export function assertReadOnly(sql: string): void {
+/** Throws GuardError unless `sql` is exactly one read statement. Name the dialect for text a SQLite engine will be given. */
+export function assertReadOnly(sql: string, dialect?: Dialect): void {
   // Control and separator characters are read differently by different engines; none is written in a query by a person.
   if (CONTROL_CHARS.test(sql)) throw new GuardError(["control characters are not allowed in a query"]);
-  const { stripped: s, violations: scanned } = scan(sql);
+  const { stripped: s, violations: scanned } = scan(sql, dialect);
   if (s === "" || s === ";") throw new GuardError(["empty statement"]);
   const violations: string[] = [...scanned];
   const body = s.endsWith(";") ? s.slice(0, -1) : s;

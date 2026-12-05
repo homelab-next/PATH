@@ -220,3 +220,28 @@ test("numbers that are well formed still pass", () => {
     `select a ${head} and t1.x = 3`.replace("t1.x", "x1"),
   ]) expect(checkGuardedShape(q, gs, lit, 100)).toEqual([]);
 });
+
+// SQLite reads [ as an identifier quote wherever it stands, and a variable such as $a(...) as one token: either can hold a quote
+// that a reader of literals would take for the start of one.
+test.each([
+  ["select a[x'] from t", "bracket identifiers are not allowed"],
+  ["select m['k'] from t", "bracket identifiers are not allowed"],
+  ["select a[x'] from t union select load_extension('x') --'", "bracket identifiers are not allowed"],
+  ["select $a(') , 2 --'", "variables with a suffix are not allowed"],
+  ["select @a(') , 2 --'", "variables with a suffix are not allowed"],
+  ["select :a(') , 2 --'", "variables with a suffix are not allowed"],
+  ["select #a(') , 2 --'", "variables with a suffix are not allowed"],
+  ["select $a::(') , 2 --'", "variables with a suffix are not allowed"],
+])("for SQLite, refuses: %s", (sql, why) => {
+  let violations: string[] = [];
+  try { assertReadOnly(sql, "sqlite"); } catch (e) { violations = (e as GuardError).violations; }
+  expect(violations).toContain(why);
+});
+
+test.each([
+  "select a from t where b = $value and ts >= $window_from",
+  "select a from t where b = {value} and ts >= {window.from}",
+  "select '[x]', '$a(' from t /* [ $a( */",
+  `select "$.a(b)[0]" from t -- [`,
+  "select a$b from t",
+])("for SQLite, allows: %s", (sql) => { expect(() => assertReadOnly(sql, "sqlite")).not.toThrow(); });

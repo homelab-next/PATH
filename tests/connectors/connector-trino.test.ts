@@ -531,3 +531,7 @@ test("every request turns off Bun's own idle timeout: the statement, a page fetc
   expect(inits.map((i) => i.method)).toEqual(expect.arrayContaining(["POST", "GET", "DELETE"]));
   for (const i of inits) expect(i.timeout).toBe(false);
 });
+
+test("a subscript is Trino syntax and still renders", () => {
+  expect(c.render(req("select m['k'], a[1] from iceberg.s.other"))).toBe("select m['k'], a[1] from iceberg.s.other");
+});

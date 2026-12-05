@@ -234,3 +234,19 @@ test("closing the connector ends its worker", async () => {
   expect((await c.run(req("select 2 as two"))).rows).toEqual([[2]]);
   c.close();
 });
+
+test("a bracket identifier is refused wherever it stands, by render and by run", async () => {
+  const c = make();
+  const bad = req("select src[x'] from flows union select load_extension('x') --'");
+  expect(() => c.render(bad)).toThrow("bracket identifiers are not allowed");
+  await expect(c.run(bad)).rejects.toThrow("bracket identifiers are not allowed");
+  c.close();
+});
+
+test("a placeholder cannot become a variable with a suffix: the text the engine is given is the text guarded", async () => {
+  const c = make();
+  const bad = req("select {value}(') , 2 --'", { value: "x" });
+  expect(() => c.render(bad)).toThrow("variables with a suffix are not allowed");
+  await expect(c.run(bad)).rejects.toThrow("variables with a suffix are not allowed");
+  c.close();
+});

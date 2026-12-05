@@ -516,3 +516,13 @@ test("legitimate queries still run and price as the text says: own tables plain,
     }
   } finally { c.close(); }
 });
+
+test("on the lake a bracket identifier cannot hide the rest of a statement from the guard, the price or the estimate", async () => {
+  const c = make();
+  try {
+    const text = "select n[a'] from (select count(*) as n from signins) [x' from signins where ts >= {window.from} and ts < {window.to} and n = n]";
+    expect(refusal(() => c.render(req(text)))).toContain("bracket identifiers are not allowed");
+    await expect(c.run(req(text))).rejects.toThrow("bracket identifiers are not allowed");
+    await expect(c.run(c.estimateRequest(req(text))!)).rejects.toThrow("bracket identifiers are not allowed");
+  } finally { c.close(); }
+});

@@ -13,10 +13,11 @@ import type { Connector, ConnectorContext, QueryOutcome, QueryRequest } from "./
 
 const paramName = (name: string): string => name.replace(/\./g, "_");
 
-/** Guards the text, then turns each {name} into a named parameter $name (dots become underscores). */
+/** Turns each {name} into a named parameter $name (dots become underscores), then guards the text the engine will be given. */
 export function renderSql(req: QueryRequest): string {
-  assertReadOnly(req.text);
-  return req.text.replace(PLACEHOLDER, (_m, name: string) => `$${paramName(name)}`);
+  const sql = req.text.replace(PLACEHOLDER, (_m, name: string) => `$${paramName(name)}`);
+  assertReadOnly(sql, "sqlite");
+  return sql;
 }
 
 function toJson(v: unknown): Json {

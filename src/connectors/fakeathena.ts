@@ -100,7 +100,7 @@ export class FakeAthenaConnector implements Connector {
       if (!Object.hasOwn(bound, n)) throw new ConnectorError(`no value is bound for placeholder {${n}}`);
       return renderLiteral(n, bound[n] ?? null);
     });
-    assertReadOnly(sql);
+    assertReadOnly(sql, "sqlite");
     const guards = this.guards();
     const window = req.window.from === null || req.window.to === null
       ? null
