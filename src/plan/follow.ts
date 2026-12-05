@@ -4,8 +4,8 @@ import type { Json } from "../base/canonical";
 import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
 import type { Coverage, Observable } from "../types";
-import { yielded } from "./pivots";
-import { enumerate, goalKey, planRoutes, capped } from "./search";
+import { reachOf, yieldedAll } from "./pivots";
+import { arrives, capped, enumerate, goalKey, planRoutes } from "./search";
 import type { Goal, PlanInput, SearchLimits } from "./search";
 import type { Hop, Route } from "./seeker";
 
@@ -30,7 +30,6 @@ export interface FollowResult<R extends HopRun> {
 /** The most lookups one call sends, whatever the routes and values. */
 export const MAX_PIVOT_RUNS = 50;
 
-const arrives = (hop: Hop, g: Goal): boolean => (g.kind === "type" ? hop.to === g.type : hop.inventory === g.inventory);
 const runCap = (n: number | undefined): number => Math.max(1, Math.min(MAX_PIVOT_RUNS, Math.floor(n ?? MAX_PIVOT_RUNS)));
 
 /** The walk itself. `may(hop, value)` says whether one more lookup is allowed; `cap` is the number the caveat names. */
@@ -39,6 +38,12 @@ async function walk<R extends HopRun>(
   may: (hop: Hop, value: string) => boolean, cap: number,
 ): Promise<FollowOneResult<R>> {
   const { goal, limits } = input;
+  const atGoal = (hop: Hop): boolean => {
+    const pivot = registry.pivot(hop.pivot);
+    return arrives(hop, goal, pivot === null ? [hop.to] : reachOf(pivot));
+  };
+  // a value answers a type goal when it is of that type, and an inventory goal when it is what the hop looked up there (its `to`)
+  const answers = (hop: Hop, o: Observable): boolean => atGoal(hop) && o.type === (goal.kind === "type" ? goal.type : hop.to);
   const fanout = Math.max(1, Math.floor(input.max_fanout ?? 5));
   const known = new Map<string, string[]>();
   const add = (o: Observable): boolean => {
@@ -124,10 +129,10 @@ async function walk<R extends HopRun>(
       ran++;
       const r = await exec(hop, value);
       const pivot = registry.pivot(hop.pivot);
-      const found = pivot !== null && r.status === "done" ? yielded(pivot, r.columns, r.rows, observables) : [];
+      const found = pivot !== null && r.status === "done" ? yieldedAll(pivot, r.columns, r.rows, observables) : [];
       for (const o of found) {
         add(o);
-        if (arrives(hop, goal) && !given.has(`${o.type}\u0000${o.value}`)) reached.set(`${o.type}\u0000${o.value}`, o);
+        if (answers(hop, o) && !given.has(`${o.type}\u0000${o.value}`)) reached.set(`${o.type}\u0000${o.value}`, o);
       }
       if (r.status === "done") {
         if (r.coverage.kind === "partial") {
@@ -150,7 +155,7 @@ async function walk<R extends HopRun>(
         caveat(`${hop.pivot}: needs a budget`);
         break; // asking again for the next value would only repeat the request
       }
-      if (arrives(hop, goal) && reached.size > 0) {
+      if (atGoal(hop) && reached.size > 0) {
         reachedGoal = true; // the goal is known; the hop's other values are not worth a lookup, but the answer says so
         break;
       }

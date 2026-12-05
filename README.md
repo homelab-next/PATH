@@ -24,6 +24,15 @@ bun test
 bun run typecheck
 ```
 
+## Changes in 0.16.0
+
+Both planners now count the same reach: one lookup reaches its `to` and every type it yields. `explore` already did; `routes`, `follow` and the seeker did not.
+
+- `/v1/routes`, `pivot routes`, `follow` and `cheapestSeeker` give routes through any typed yield, so they find routes they did not, and rank them differently.
+- `follow` takes every typed column of a result as a value of its type. `yielded` is as before (the pivot's `to` only); `yieldedAll` is the new one.
+- A route that ends on a column beside the pivot's `to` never claims a proven negative.
+- The search takes shorter routes first. It reaches its step cap more often (`search stopped early`); a stopped search has every route shorter than the ones it lost.
+
 ## Changes in 0.15.0
 
 Review fixes. What a caller or a catalogue's author can notice:
@@ -125,7 +134,7 @@ Over HTTP the same plan is `POST /v1/explore` (a plan token is enough):
   "taken": ["address_to_host"], "sort": "hops", "limits": { "max_hops": 6, "max_routes": 20 } }
 ```
 
-It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals", "routes", "playbooks", "refused", "caveats", "complete", "steps" }`, or 400 with `{ "ok": false, "reasons": [sentence] }`. `POST /v1/routes` is unchanged. With a model configured, `POST /v1/plan-goals` turns "users on a box from an ip and an email address" into the start types `address` and `email` and the goal `account`. It plans from the value starts, the page's start types (`start_types`, optional in the body) and the model's. It lists in `dropped`, with the reason, a start type no pivot takes or a goal no pivot reaches. A goal with no route is not dropped: it keeps its Accept and carries the reason (`reason`), which says when the search stopped at its step cap.
+It answers `{ "ok": true, "sort", "limits", "starts", "taken", "reached", "goals", "routes", "playbooks", "refused", "caveats", "complete", "steps" }`, or 400 with `{ "ok": false, "reasons": [sentence] }`. With a model configured, `POST /v1/plan-goals` turns "users on a box from an ip and an email address" into the start types `address` and `email` and the goal `account`. It plans from the value starts, the page's start types (`start_types`, optional in the body) and the model's. It lists in `dropped`, with the reason, a start type no pivot takes or a goal no pivot reaches. A goal with no route is not dropped: it keeps its Accept and carries the reason (`reason`), which says when the search stopped at its step cap.
 
 ### The explorer's page (v0.8.0)
 

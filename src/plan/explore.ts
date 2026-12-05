@@ -6,6 +6,7 @@ import { pivotWeight } from "../catalogue/manifests";
 import type { PivotManifest, Registry } from "../catalogue/registry";
 import type { Cost, TimeWindow } from "../types";
 import { columnsOf, pivotColumns } from "./columns";
+import { reachOf } from "./pivots";
 import { COST_CLASSES, GRADES } from "./explorer-types";
 import type { CostClass, ExploreFilters, ExplorerColumn, Grade, HopNotes, RouteNotes } from "./explorer-types";
 import { costClassOf, costRank, gateOf, gradeOf, gradeRank, highest, paidSource, weakest } from "./grade";
@@ -72,10 +73,7 @@ export const aType = (type: string): string => `${article(type)} ${type}`;
 /** Code-unit order, never the locale's. */
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The distinct types one lookup of the pivot reaches: its `to` and every type it yields, sorted. Extract rules do not count. */
-export function reachOf(p: PivotManifest): string[] {
-  return [...new Set([p.to, ...Object.values(p.yields)])].sort(byCode);
-}
+export { reachOf };
 
 export interface Edge {
   id: string; from: string; reach: string[]; reachSet: ReadonlySet<string>; inventory: string | null; weight: number; source: string; confirmed: boolean;

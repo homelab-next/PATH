@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The workbench's seam, pinned before the explorer: the planner, the seeker, the walker, `yielded` and the catalogue view
-// give these bytes for these inputs. The literals were computed on unmodified v0.4.1 code (10ea532); no later change edits them.
+// give these bytes for these inputs. The literals were computed on unmodified v0.4.1 code (10ea532); a later change edits them only when answers change on purpose (0.16.0: a hop reaches every typed yield).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,17 +138,17 @@ const PINS: Record<string, any> = {
     "sample: address to domain and verdict, windowed": h("da2566134f34492aac3e3e748eb01409de8842fd08a3cca19538a330ea743037", "0ca2fb2871a57619f666c1bf0950c53b42b6a7f040f3f722ee8fc79ab6f5a518"),
     "sample: account=a.person to address, 6 hops": h("c1d08deb7a137fec4ffabad70276191d2e99f91990bfc3500e0c902daff919b3", "82a21ba3c8ce50fd96b5fb49ec2a0a804a64515087d7219acde0cf7378eacfd2"),
     "sample: an unknown start type and an unknown goal": h("9384c44b3ab8424debd78930502aa3161344db6f83e8e02f4c797b0351987d17", "57d745af52b90ef8f159e5e7d2e3169434ce371bb0bf278878fccce72c5f59ac"),
-    "synth: address=192.0.2.10 to host, mac, account": h("ff617cb2fec4d65383c24743ecd154b2b9a476c172851f99a5ad41056064cc7a", "fdd459a6d5385d41ea80e7d8a93b0430ecb89023f9cf33c89e3f7d5e6360cd1a"),
+    "synth: address=192.0.2.10 to host, mac, account": h("91996d311f0c6be245a3befd62c1c902f5bd267becba73d7d4fdf782a16adf0f", "b5d4ec6ac32613069a0f5d1303e122b2e1fd707bace381a9128c65472d12f51d"),
   },
   seeker: {
-    "address to account": h("687a0ad8a567663d7a31228131eab1008660f25c66a027e6eb4ba28b0d091d51", "6417d4ea9a8b8fd1b34fa06a97f309633cda5eb96072a023043801e8d628d67d"),
-    "address and host to mac, 5 hops": h("18622532ef6176e7460af07f61d6b77ddf75f6b9a8b751c8aa7053b4ea319640", "29049ae82153e9e2a0ea9af00912e40c99e9a5d1799519c1f224ff30aace202e"),
-    "address to account, two pivots blocked": h("60da19d194be4394f6f54a24b658a514df9c92b099a4a221d8db049d1f52a8ff", "70678242e3239c80ab0bd5c9911edeb1ce7f94a0c7b68f605b1185985ebd6227"),
+    "address to account": h("9265b4530135d58185d7eb1e0be47897b0214fee2109df16a54ea0e7d38a7f3e", "d38e03d2f2e623d9eae025339a3605223db7c19473d7c3cbc20fc45bae8bcafb"),
+    "address and host to mac, 5 hops": h("6df081c08db573a0e3c6e347d708bd6d5ea0a501eade0b96571ec8770323f95e", "b4b0a84010930cd1cf16f301f14255cd527923c207151ecbe2592a902533234c"),
+    "address to account, two pivots blocked": h("9265b4530135d58185d7eb1e0be47897b0214fee2109df16a54ea0e7d38a7f3e", "d38e03d2f2e623d9eae025339a3605223db7c19473d7c3cbc20fc45bae8bcafb"),
   },
   enumerate: {
     "sample, blocked address_to_asset, unconfirmed allowed": h("fbe3139141be1509a95f2ee298874831b371d36262ee674cdcd2a962c6fe14e7", "9ef4a6bdd7c0df1ca72d58311817baccd7e178eafbb7ebb4af42659c50f42c55"),
-    "synth, blocked host_to_asset": h("653f8041b9e2afa36777cf595d8704fe313074340f16ab9c0207008d7b2d4d10", "6dd0648727ec9a3203d7dbbe824ef3f3bf8b71b402ea57d946573c6dcc7b3dbe"),
-    "synth, forty steps": h("615396a6f717f9e543df704897a48dbf33e0816c667125ddec3cb99750e2311a", "cd56e06d960340f47a3dd9bbaa703e4e13df12c857dfb41d664cdde43af76106"),
+    "synth, blocked host_to_asset": h("bf460fab74285332b2db0a5ff9fccc986e92f5d15b55c75d6292971e1454bfa1", "8e8f490c05f3fd33b2e78d86dd75ed3da2eeabb7c8b3dd99ccf0351ec4dd1b1f"),
+    "synth, forty steps": h("2caa5936e67c553c944a094224614d0e25db05bb8e155d7196bfd62492d66e64", "e75a0f3cac898f46a21dd913556bcf025cd420821adc811788f8aa7bac9f6808"),
   },
   follow: {
     all: h("b0d4b349a6fd192067947fad549c1fef7913fd457da1a180684e0e1c94d608b9", "5697b94b25367c9e36cfc9d174a645e393ef25a8eec0670c572a1f3294a779a1"),

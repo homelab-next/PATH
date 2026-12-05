@@ -4,6 +4,7 @@ import type { Observables } from "../catalogue/observables";
 import { pivotWeight } from "../catalogue/manifests";
 import type { PivotManifest, Registry, SourceManifest } from "../catalogue/registry";
 import type { Cost, EmptyMeans, TimeWindow } from "../types";
+import { reachOf } from "./pivots";
 import type { Hop, Route, SeekLimits } from "./seeker";
 import { checkWindow, overlaps } from "./window";
 
@@ -28,17 +29,22 @@ function hopOf(p: PivotManifest, s: SourceManifest, trusted: boolean): Hop {
   };
 }
 
-const arrives = (hop: Hop, g: Goal): boolean => (g.kind === "type" ? hop.to === g.type : hop.inventory === g.inventory);
+/** True when the hop reaches the goal: a type goal by any type the lookup reaches (`reach`), an inventory goal by the inventory it asks. */
+export const arrives = (hop: Hop, g: Goal, reach: readonly string[]): boolean => (g.kind === "type" ? reach.includes(g.type) : hop.inventory === g.inventory);
 const routeKey = (r: Route): string => r.hops.map((h) => h.pivot).join(">");
 
 /**
- * Routes per goal key over the given start types; the shared walk. Each pivot is an edge between types; simple paths (no pivot
- * twice) are walked depth-first from each distinct start type to `max_hops`. A hop that `arrives` at a goal records the route for
+ * Routes per goal key over the given start types; the shared walk. Each pivot is an edge from its `from` type to every type it
+ * reaches (`to` and every typed yield, as the explorer counts them); simple paths (no pivot twice) are walked depth-first from each
+ * distinct start type, shortest routes first, up to `max_hops`. A hop that `arrives` at a goal records the route for
  * that goal, and the walk carries on down that path for the other goals only, so a route ends at its first arrival. Each hop tried is
  * a step; at `max_steps` the walk stops and says so. Per goal, routes are sorted by weight, hops, then pivot ids and cut to `max_routes`.
  */
 export function enumerate(registry: Registry, have: string[], goals: Goal[], limits: SearchLimits, blocked: ReadonlySet<string> = new Set()): { routes: Map<string, Route[]>; stopped: boolean } {
   const edges = new Map<string, Hop[]>();
+  const reach = new Map<string, string[]>();
+  /** Registry order, so a walk that continues from several types tries hops in the order one type would give. */
+  const order = new Map<string, number>();
   for (const p of registry.pivots()) {
     const s = registry.source(p.source);
     // a profile pivot counts a source's rows: it is a plan step a stage proposes, never a route
@@ -46,39 +52,70 @@ export function enumerate(registry: Registry, have: string[], goals: Goal[], lim
     const list = edges.get(p.from) ?? [];
     list.push(hopOf(p, s, registry.rootOf(s.dir)?.trusted === true));
     edges.set(p.from, list);
+    reach.set(p.id, reachOf(p));
+    order.set(p.id, order.size);
   }
   const unique = new Map<string, Goal>();
   for (const g of goals) if (!unique.has(goalKey(g))) unique.set(goalKey(g), g);
   const found = new Map<string, Map<string, Route>>([...unique.keys()].map((k) => [k, new Map()]));
   let steps = 0;
   let stopped = false;
-  const walk = (type: string, path: Hop[], used: Set<string>, weight: number, open: [string, Goal][]): void => {
-    if (path.length >= limits.max_hops) return;
-    for (const hop of edges.get(type) ?? []) {
+  const open = [...unique.entries()];
+  // per goal, the fewest hops from a type to a hop that arrives at it, so a path that cannot end in time is not walked
+  const near = new Map<string, Map<string, number>>();
+  for (const [key, g] of open) {
+    let dist = new Map<string, number>();
+    for (let k = 1; k <= limits.max_hops; k++) {
+      const next = new Map<string, number>();
+      for (const [from, list] of edges) {
+        for (const hop of list) {
+          const d = arrives(hop, g, reach.get(hop.pivot)!) ? 1 : 1 + Math.min(...reach.get(hop.pivot)!.map((t) => dist.get(t) ?? Infinity));
+          if (d < (next.get(from) ?? Infinity)) next.set(from, d);
+        }
+      }
+      dist = next;
+    }
+    near.set(key, dist);
+  }
+  const within = (key: string, types: string[], left: number): boolean => types.some((t) => (near.get(key)!.get(t) ?? Infinity) <= left);
+  /** Records the routes of exactly `depth` hops. */
+  const walk = (types: string[], depth: number, path: Hop[], used: Set<string>, weight: number, wanted: [string, Goal][]): void => {
+    for (const hop of types.flatMap((t) => edges.get(t) ?? []).sort((a, b) => order.get(a.pivot)! - order.get(b.pivot)!)) {
       if (stopped) return;
       if (used.has(hop.pivot)) continue;
       if (steps >= limits.max_steps) { stopped = true; return; }
       steps++;
       const w = weight + hop.weight;
       if (limits.max_weight !== null && w > limits.max_weight) continue;
+      const to = reach.get(hop.pivot)!;
+      const last = path.length + 1 === depth;
       path.push(hop);
       const rest: [string, Goal][] = [];
-      for (const [key, g] of open) {
-        if (arrives(hop, g)) {
-          const route = { hops: [...path], weight: w };
-          found.get(key)!.set(routeKey(route), route);
-        } else rest.push([key, g]);
+      for (const [key, g] of wanted) {
+        if (arrives(hop, g, to)) {
+          // a route ends at its first arrival: a shorter one was recorded at its own depth
+          if (last) {
+            const route = { hops: [...path], weight: w };
+            found.get(key)!.set(routeKey(route), route);
+          }
+        } else if (!last && within(key, to, depth - path.length)) rest.push([key, g]);
       }
       if (rest.length > 0) {
         used.add(hop.pivot);
-        walk(hop.to, path, used, w, rest);
+        walk(to, depth, path, used, w, rest);
         used.delete(hop.pivot);
       }
       path.pop();
     }
   };
-  const open = [...unique.entries()];
-  if (open.length > 0) for (const start of [...new Set(have)].sort()) walk(start, [], new Set(), 0, open);
+  const starts = [...new Set(have)].sort();
+  // shortest first, so a search the step cap stops has every shorter route and loses only longer ones
+  for (let depth = 1; depth <= limits.max_hops && !stopped; depth++) {
+    for (const start of starts) {
+      const wanted = open.filter(([key]) => within(key, [start], depth));
+      if (wanted.length > 0) walk([start], depth, [], new Set(), 0, wanted);
+    }
+  }
   const routes = new Map<string, Route[]>();
   for (const [key, byKey] of found) {
     routes.set(key, [...byKey.values()]
@@ -185,7 +222,7 @@ export function planRoutes(registry: Registry, observables: Observables, input: 
     const why = unknown(g);
     if (why !== null) return why;
     const pivots = registry.pivots().filter((p) => p.profile !== true);
-    if (g.kind === "type" && !pivots.some((p) => p.to === g.type)) return `no pivot finds a ${g.type}`;
+    if (g.kind === "type" && !pivots.some((p) => reachOf(p).includes(g.type))) return `no pivot finds a ${g.type}`;
     if (g.kind === "inventory" && !pivots.some((p) => p.inventory === g.inventory)) return `no pivot asks ${g.inventory}`;
     const viaUnconfirmed = unconfirmed?.get(goalKey(g)) ?? [];
     if (viaUnconfirmed.length > 0) {
@@ -196,10 +233,16 @@ export function planRoutes(registry: Registry, observables: Observables, input: 
     return `no route within ${limits.max_hops} hops`;
   };
 
+  // a column beside the lookup's own `to` may be empty in a row that exists, so a route that ends on one proves no negative
+  const proofFor = (g: Goal, hops: Hop[]): RouteProof => {
+    const proof = routeProof(registry, hops);
+    return g.kind === "type" && hops.at(-1)!.to !== g.type ? { empty: "not-seen", inventory: null, line: "an empty answer means not seen (not proof of absence)" } : proof;
+  };
+
   const goals: GoalRoutes[] = input.goals.map((goal) => {
     const key = goalKey(goal);
     const routes: PlannedRoute[] = (unknown(goal) === null ? main.routes.get(key) ?? [] : []).map((r) => ({
-      from: r.hops[0]!.from, hops: r.hops, weight: r.weight, costs: costsOf(r.hops), proof: routeProof(registry, r.hops), caveats: caveatsOf(registry, r.hops, window),
+      from: r.hops[0]!.from, hops: r.hops, weight: r.weight, costs: costsOf(r.hops), proof: proofFor(goal, r.hops), caveats: caveatsOf(registry, r.hops, window),
     }));
     return { goal, key, routes, reason: routes.length > 0 ? null : reasonFor(goal) };
   });
