@@ -66,7 +66,9 @@ export function admit(
   const site = req.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin" && site !== "none") return { status: 403, reason: "this service does not answer cross-site requests" };
   const from = req.headers.get("origin");
-  if (from !== null && from !== own.origin && from.toLowerCase() !== `http://${host}`) return { status: 403, reason: "this service does not answer requests from another origin" };
+  // off loopback a proxy that adds TLS may stand in front, and the browser then sends the same listed name over https
+  const proxied = !own.loopback && from?.toLowerCase() === `https://${host}`;
+  if (from !== null && from !== own.origin && from.toLowerCase() !== `http://${host}` && !proxied) return { status: 403, reason: "this service does not answer requests from another origin" };
   if (req.method === "POST") {
     if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return { status: 415, reason: "a POST must be application/json" };
     const length = req.headers.get("content-length");

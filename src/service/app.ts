@@ -115,7 +115,7 @@ export function startService(config: PivotConfig, opts: { env?: Record<string, s
     const log = RunLog.open(join(config.data_dir, "run-log.sqlite"), { version: VERSION, manifests });
     run = { registry, pool, observables, log, results: config.run.keep_results ? new ResultStore(join(config.data_dir, "results")) : null, budgets: { ...config.run.budgets } };
   }
-  const ctx: ServiceContext = { config, registry, observables, deps: { registry, pool, observables }, run, model, inFlight: { n: 0 } };
+  const ctx: ServiceContext = { config, registry, observables, deps: { registry, pool, observables }, run, model, inFlight: { n: 0 }, goalsInFlight: { n: 0 } };
 
   // bundled on first use; a failed build is tried again
   let assets: Promise<{ js: string; css: string }> | null = null;

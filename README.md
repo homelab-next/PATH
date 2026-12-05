@@ -295,7 +295,7 @@ run:
   enabled: false                   # default: plan only
   keep_results: true               # false keeps only each result's hash
   budgets: {}                      # a ceiling per cost unit, e.g. { lookups: 10 }; see "What a ceiling caps"
-  parallel: 2                      # run and follow requests at once
+  parallel: 2                      # run and follow requests at once; plan-goals has its own count of the same size
 model:                             # default: none (plan-goals answers 501)
   base_url: http://127.0.0.1:1234/v1
   model: a-model-name

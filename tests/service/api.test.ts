@@ -97,3 +97,26 @@ test("a handler's unexpected throw is 500 with its first line, without the place
     route.handle = real;
   }
 });
+test("a third plan-goals call while run.parallel are in flight is 429", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let asked = 0;
+  const answer: Json = { goals: [{ kind: "inventory", id: "assets", why: "ours" }], starts: [], note: "" };
+  const g = served({ goalModel: { id: "slow", ask: async () => { asked++; await gate; return answer; } } });
+  try {
+    const call = (): Promise<Response> => g.request("/v1/plan-goals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "is 192.0.2.10 ours?" }) });
+    const first = call();
+    const second = call();
+    for (let i = 0; i < 200 && asked < 2; i++) await Bun.sleep(10);
+    expect(asked).toBe(2);
+    const third = call();
+    const status = await Promise.race([third.then((r) => r.status), Bun.sleep(1000).then(() => 0)]);
+    release();
+    expect(status).toBe(429);
+    expect(await (await third).json()).toEqual({ ok: false, reasons: ["the service is planning goals for 2 requests; try again"] });
+    expect([(await first).status, (await second).status, (await call()).status]).toEqual([200, 200, 200]);
+  } finally {
+    release();
+    await g.stop();
+  }
+});

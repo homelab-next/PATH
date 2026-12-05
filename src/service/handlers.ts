@@ -27,7 +27,7 @@ import type { TimeWindow } from "../types";
 import type { Caller } from "./auth";
 import type { PivotConfig } from "./config";
 
-export interface ServiceContext { config: PivotConfig; registry: Registry; observables: Observables; deps: PlanDeps; run: RunDeps | null; model: GoalModel | null; inFlight: { n: number } }
+export interface ServiceContext { config: PivotConfig; registry: Registry; observables: Observables; deps: PlanDeps; run: RunDeps | null; model: GoalModel | null; inFlight: { n: number }; goalsInFlight: { n: number } }
 export type Answer = { status: number; body: Record<string, Json> };
 export interface Route { method: "GET" | "POST"; needsRun: boolean; handle: (ctx: ServiceContext, body: Json, caller: Caller) => Promise<Answer> }
 
@@ -137,17 +137,20 @@ const shaped = (schema: Schema, handle: (ctx: ServiceContext, body: Record<strin
     return problems !== null ? refuse(400, ...problems) : handle(ctx, body as Record<string, Json>, caller);
   };
 
-/** At most run.parallel run and follow requests at once; a request over that is told to try again. */
-const limited = (handle: Route["handle"]): Route["handle"] => async (ctx, body, caller) => {
-  const n = ctx.inFlight.n;
-  if (n >= ctx.config.run.parallel) return refuse(429, `the service is running ${n} lookups; try again`);
-  ctx.inFlight.n = n + 1;
+/** At most run.parallel requests of one count at once; a request over that is told to try again. */
+const limitedBy = (count: (ctx: ServiceContext) => { n: number }, doing: (n: number) => string, handle: Route["handle"]): Route["handle"] => async (ctx, body, caller) => {
+  const c = count(ctx);
+  if (c.n >= ctx.config.run.parallel) return refuse(429, `the service is ${doing(c.n)}; try again`);
+  c.n++;
   try {
     return await handle(ctx, body, caller);
   } finally {
-    ctx.inFlight.n--;
+    c.n--;
   }
 };
+
+/** Run and follow share one count. */
+const limited = (handle: Route["handle"]): Route["handle"] => limitedBy((c) => c.inFlight, (n) => `running ${n} lookups`, handle);
 
 /** A route search's own refusals (too many starts or goals, a window it cannot read) are a bad request. */
 async function orBadRequest(f: () => Promise<Answer>): Promise<Answer> {
@@ -215,13 +218,15 @@ export const ROUTES: Record<string, Route> = {
     handle: async (ctx, body, caller) => {
       const model = ctx.model;
       if (model === null) return refuse(501, "no model is configured for plan-goals");
-      return shaped(SCHEMAS.goals, async (c, b) => {
+      // each call can hold a model request, so they are counted too, apart from runs
+      return shaped(SCHEMAS.goals, limitedBy((x) => x.goalsInFlight, (n) => `planning goals for ${n} requests`, async (c, body2) => {
+        const b = body2 as Record<string, Json>;
         const r = await proposeGoals({ registry: c.registry, observables: c.observables, model }, {
           question: b.question as string, ...(b.starts !== undefined ? { starts: b.starts as unknown as Start[] } : {}),
           ...(b.start_types !== undefined ? { start_types: b.start_types as string[] } : {}), window: windowOf(b.window),
         });
         return r.ok ? answer({ proposal: r.proposal }) : { status: 200, body: { ok: false, reasons: r.reasons } };
-      })(ctx, body, caller);
+      }))(ctx, body, caller);
     },
   },
   "/v1/run": {

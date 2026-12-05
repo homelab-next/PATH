@@ -61,3 +61,14 @@ test("a token is compared whole and names the caller", () => {
   expect(admit(req({ headers: { authorization: `Bearer ${LONG.slice(1)}` } }), OWN, tokens)).toMatchObject({ status: 401 });
   expect(admit(req({ headers: { authorization: LONG } }), OWN, tokens)).toMatchObject({ status: 401 });
 });
+test("off loopback, a TLS proxy's https origin of the same listed name is admitted, and no other", () => {
+  const lan = { origin: "http://0.0.0.0:4750", hosts: ["pivot.example.org", "other.example.org"], loopback: false };
+  const tokens = [{ name: "lab", value: LONG, run: true }];
+  const from = (origin: string): Request => req({ method: "POST", headers: { host: "pivot.example.org", origin, authorization: `Bearer ${LONG}`, "content-type": "application/json" }, body: "{}" });
+  expect(admit(from("https://pivot.example.org"), lan, tokens)).toEqual({ name: "lab", run: true });
+  expect(admit(from("https://Pivot.Example.org"), lan, tokens)).toEqual({ name: "lab", run: true });
+  for (const origin of ["https://other.example", "https://other.example.org", "https://pivot.example.org:8443", "null"]) expect(admit(from(origin), lan, tokens)).toMatchObject({ status: 403 });
+});
+test("on loopback an https origin is refused", () => {
+  expect(admit(req({ headers: { origin: "https://127.0.0.1:4750" } }), OWN, [])).toMatchObject({ status: 403 });
+});
