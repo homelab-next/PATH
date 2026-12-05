@@ -5,7 +5,7 @@ import type { Observables } from "../catalogue/observables";
 import type { Registry } from "../catalogue/registry";
 import type { Coverage, Observable } from "../types";
 import { yielded } from "./pivots";
-import { DEFAULT_SEARCH, enumerate, goalKey, planRoutes, SEARCH_CAPS } from "./search";
+import { enumerate, goalKey, planRoutes, capped } from "./search";
 import type { Goal, PlanInput, SearchLimits } from "./search";
 import type { Hop, Route } from "./seeker";
 
@@ -179,16 +179,6 @@ export async function followRoute<R extends HopRun>(registry: Registry, observab
   const cap = runCap(input.max_runs);
   let runs = 0;
   return walk(registry, observables, input, (hop, value) => { runs++; return exec(hop, value); }, () => runs < cap, cap);
-}
-
-function capped(given: Partial<SearchLimits> | undefined): SearchLimits {
-  const l = { ...DEFAULT_SEARCH, ...given };
-  return {
-    ...l,
-    max_hops: Math.min(l.max_hops, SEARCH_CAPS.max_hops),
-    max_routes: Math.min(l.max_routes, SEARCH_CAPS.max_routes),
-    max_steps: Math.min(l.max_steps, DEFAULT_SEARCH.max_steps),
-  };
 }
 
 /**

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Json } from "../base/canonical";
@@ -94,7 +94,6 @@ export function runOnDatabase(db: Database, req: QueryRequest): QueryOutcome {
 
 export class SqliteConnector implements Connector {
   readonly kind = "sql" as const;
-  private db: Database | null = null;
   private host: LocalQueryHost | null = null;
 
   constructor(private readonly source: SourceManifest, _ctx: ConnectorContext) {}
@@ -105,18 +104,6 @@ export class SqliteConnector implements Connector {
     if (!staysInside(this.source.root, path)) throw new ConnectorError(`database ${this.source.location} is outside the module root`);
     if (!existsSync(path)) throw new ConnectorError(`database file not found: ${this.source.location}`);
     return path;
-  }
-
-  /** A read-only handle on this thread, opened on first use. Queries do not use it: they run in a worker. */
-  get handle(): Database {
-    if (this.db !== null) return this.db;
-    const path = this.path();
-    try {
-      this.db = new Database(path, { readonly: true });
-    } catch (err) {
-      throw new ConnectorError(`cannot open database ${this.source.location}: ${(err as Error).message}`);
-    }
-    return this.db;
   }
 
   render(req: QueryRequest): string {
@@ -146,7 +133,5 @@ export class SqliteConnector implements Connector {
   close(): void {
     this.host?.close();
     this.host = null;
-    this.db?.close();
-    this.db = null;
   }
 }

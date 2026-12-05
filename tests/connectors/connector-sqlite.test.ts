@@ -106,13 +106,6 @@ test("a write is refused before it reaches the database", async () => {
   c.close();
 });
 
-test("the database is opened read-only", async () => {
-  const c = make();
-  await c.run(req("select 1"));
-  expect(() => c.handle.run("delete from flows")).toThrow();
-  c.close();
-});
-
 test("a placeholder with no bound value is refused", async () => {
   const c = make();
   const err = await c.run(req("select * from flows where src = {missing}")).catch((e: unknown) => e);

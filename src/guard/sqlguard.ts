@@ -167,7 +167,8 @@ export function tablePattern(table: string, metadata = false): RegExp {
   return new RegExp(`(?<![\\w$])${table.toLowerCase().split(".").map(escapeRe).join("\\s*\\.\\s*")}${metadata ? "\\$" : "(?![\\w$])"}`);
 }
 
-const SELECT_STAR = /(?:\b(?:select|distinct|all)\s+|,\s*)\*(?=\s*(?:,|from\b|$))|[\w$]\.\*/;
+/** `select *`, `, *` or `t.*` in text from stripForAnalysis. */
+export const SELECT_STAR = /(?:\b(?:select|distinct|all)\s+|,\s*)\*(?=\s*(?:,|from\b|$))|[\w$]\.\*/;
 const TS_LITERAL = /\btimestamp\s+'((?:[^']|'')*)'/gi;
 const ZONED = /(?:\sutc|z|[+-]\d{2}:?\d{2}|\s[a-z_]+(?:\/[\w+-]+)+)$/i;
 

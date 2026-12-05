@@ -33,8 +33,8 @@ import { cleanUp } from "../helpers/temp-dir";
 const NINE = ["backup-job", "cloud-key", "crypto-miner", "insider-exfil", "it-admin", "password-spray", "phish-chain", "smart-tv", "vpn-travel"];
 /** The content digest of the TINY_PARAMS company: the rows, not the file layout. A change to the generator, a storyline or the mess moves it. */
 const TINY_DIGEST = "ed5ba20f7baf2b5e87d3ca6b32419addf090976547fa0a21293a948e5744d851";
-/** sha256 of src/guard/sqlguard.ts. A change to the guard is deliberate: it was last made to add the SQLite dialect to the scan. */
-const GUARD_PIN = "b46cffe7a21fdc2a671ceb05c05eb73ea43a2e616ea53ba6c23083679c72f5c1";
+/** sha256 of src/guard/sqlguard.ts. A change to the guard is deliberate: last for the SQLite dialect and the exported `select *` pattern. */
+const GUARD_PIN = "2b0b2f728ade23d429d8daa6b94151f1e49a0635244b5745d960fb28caa50a43";
 
 const PERIOD: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-05T00:00:00.000Z" };
 const DAY_ONE: TimeWindow = { from: "2026-10-01T00:00:00.000Z", to: "2026-10-02T00:00:00.000Z" };

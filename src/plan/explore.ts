@@ -77,13 +77,13 @@ export function reachOf(p: PivotManifest): string[] {
   return [...new Set([p.to, ...Object.values(p.yields)])].sort(byCode);
 }
 
-interface Edge {
+export interface Edge {
   id: string; from: string; reach: string[]; reachSet: ReadonlySet<string>; inventory: string | null; weight: number; source: string; confirmed: boolean;
   /** The columns a lookup yields (only read when a goal is a column). */
   cols: ReadonlySet<string>; grade: Grade; cost: CostClass;
 }
 
-const arrives = (e: Pick<Edge, "reachSet" | "inventory" | "cols">, g: Goal): boolean =>
+export const arrives = (e: Pick<Edge, "reachSet" | "inventory" | "cols">, g: Goal): boolean =>
   g.kind === "type" ? e.reachSet.has(g.type) : g.kind === "column" ? e.cols.has(g.column) : e.inventory === g.inventory;
 
 function limitsOf(given: Partial<ExploreLimits> | undefined): ExploreLimits {
@@ -98,14 +98,14 @@ function limitsOf(given: Partial<ExploreLimits> | undefined): ExploreLimits {
   return l;
 }
 
-type Search = (edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean) => { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean };
+export type Search = (edges: Edge[], have: string[], goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean) => { found: Map<string, Map<string, Edge[]>>; steps: number; stopped: boolean };
 
 /**
  * The goal cut's bound per goal at a depth. A route found deeper has more hops than every route already found, and a weight no less
  * than its partial route's. So a goal is not sought down a path once it holds max_routes earlier routes that outrank whatever that
  * path could still give: under hops, as soon as it is full; under cost, once the path weighs at least its max_routes-th lightest route.
  */
-function boundsAt(found: Map<string, Map<string, Edge[]>>, goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean): Map<Goal, number> {
+export function boundsAt(found: Map<string, Map<string, Edge[]>>, goals: Goal[], limits: ExploreLimits, sort: ExploreSort, cut: boolean): Map<Goal, number> {
   const bound = new Map<Goal, number>();
   for (const g of goals) {
     const weights = [...found.get(goalKey(g))!.values()].map((r) => r.reduce((x, e) => x + e.weight, 0)).sort((a, b) => a - b);
@@ -128,7 +128,7 @@ function boundsAt(found: Map<string, Map<string, Edge[]>>, goals: Goal[], limits
  * no goal it still seeks can be arrived at within the hops left: an admissible bound, the fewest hops from a type to a hop that arrives
  * at the goal over the type graph (each hop from its from-type to every type it reaches; a hop before the last never arrives).
  */
-const search: Search = (edges, have, goals, limits, sort, cut) => {
+const chainSearch: Search = (edges, have, goals, limits, sort, cut) => {
   const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
   let steps = 0;
   let stopped = false;
@@ -205,109 +205,17 @@ const search: Search = (edges, have, goals, limits, sort, cut) => {
 };
 
 /**
- * The reference search (v0.5.0 to v0.7.0), kept for the oracle test that holds the chain search to it: every minimal route per goal,
- * by iterative deepening with a depth-first walk over every unused hop whose from-type is reached, in ascending pivot id. Per goal,
- * routes are kept by pivot set; the first found at a depth is the least valid order of its set.
- */
-const searchReference: Search = function searchReference(edges, have, goals, limits, sort, cut) {
-  const found = new Map<string, Map<string, Edge[]>>(goals.map((g) => [goalKey(g), new Map()]));
-  let steps = 0;
-  let stopped = false;
-  const reached = new Set(have);
-  const path: Edge[] = [];
-  const fresh: string[][] = [];
-  const consumers: number[] = [];
-  const owner = new Map<string, number>();
-  const used = new Set<string>();
-
-  /** Rule 4, read literally: dropping any non-final hop leaves a hop whose from-type is not reached. */
-  const minimal = (route: Edge[]): boolean => {
-    for (let i = 0; i < route.length - 1; i++) {
-      const set = new Set(have);
-      let applies = true;
-      for (let j = 0; j < route.length && applies; j++) {
-        if (j === i) continue;
-        if (!set.has(route[j]!.from)) applies = false;
-        else for (const t of route[j]!.reach) set.add(t);
-      }
-      if (applies) return false;
-    }
-    return true;
-  };
-
-  const place = (depth: number, weight: number, open: Goal[]): void => {
-    const pos = path.length;
-    const prev = pos > 0 ? path[pos - 1]! : null;
-    for (const e of edges) {
-      if (used.has(e.id) || !reached.has(e.from)) continue;
-      if (steps >= EXPLORE_CAPS.max_steps) { stopped = true; return; }
-      steps++;
-      // cut (a): a hop that applied before the previous one, with a smaller id, is tried at that earlier position instead
-      if (prev !== null && e.id < prev.id && !fresh[pos - 1]!.includes(e.from)) continue;
-      const w = weight + e.weight;
-      if (limits.max_weight !== null && w > limits.max_weight) continue;
-      if (pos === depth - 1) {
-        const at = open.filter((g) => arrives(e, g));
-        if (at.length === 0) continue;
-        const route = [...path, e];
-        if (!minimal(route)) continue;
-        const set = route.map((h) => h.id).sort(byCode).join("\0");
-        for (const g of at) {
-          const byset = found.get(goalKey(g))!;
-          if (!byset.has(set)) byset.set(set, route);
-        }
-        continue;
-      }
-      const added = e.reach.filter((t) => !reached.has(t));
-      if (added.length === 0) continue;
-      const rest = open.filter((g) => !arrives(e, g) && w < bound.get(g)!);
-      if (rest.length === 0) continue;
-      path.push(e); fresh.push(added); consumers.push(0); used.add(e.id);
-      const fed = owner.get(e.from);
-      if (fed !== undefined) consumers[fed]!++;
-      for (const t of added) { reached.add(t); owner.set(t, pos); }
-      // cut (b): each later hop starts from one type, so it can use the new types of at most one earlier hop
-      const unused = consumers.filter((c) => c === 0).length;
-      if (unused <= depth - path.length) place(depth, w, rest);
-      for (const t of added) { reached.delete(t); owner.delete(t); }
-      if (fed !== undefined) consumers[fed]!--;
-      path.pop(); fresh.pop(); consumers.pop(); used.delete(e.id);
-      if (stopped) return;
-    }
-  };
-
-  // deepening ends when no goal is sought (which is not a stop)
-  let bound = new Map<Goal, number>();
-  for (let depth = 1; depth <= limits.max_hops && !stopped; depth++) {
-    bound = boundsAt(found, goals, limits, sort, cut);
-    const open = goals.filter((g) => bound.get(g)! > 0);
-    if (open.length === 0) break;
-    place(depth, 0, open);
-  }
-  return { found, steps, stopped };
-};
-
-/**
  * Per goal, the ranked minimal routes from the start types and the taken hops to its first arrival, with what each hop reaches; or the
  * reason there are none. A start of an unknown type, or with a value that is not of its type, is listed under `refused` and its type is
  * not used. Too many starts, goals or taken hops, a limit out of range, a bad sort, a bad window or a taken hop that does not apply is
  * thrown as a RangeError whose message is the reason.
  */
 export function explore(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
-  return exploreWith(registry, observables, input, true, search);
+  return exploreWith(registry, observables, input, true);
 }
 
-/** The same plan searched without the goal cut (a goal stops being sought once its kept routes outrank anything deeper). For ruling R19's test only. */
-export function exploreWithoutGoalCut(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
-  return exploreWith(registry, observables, input, false, search);
-}
-
-/** The same plan by the reference search (every reached hop tried at every position). For the oracle test of the chain search only. */
-export function exploreReference(registry: Registry, observables: Observables, input: ExploreInput): ExplorePlan {
-  return exploreWith(registry, observables, input, true, searchReference);
-}
-
-function exploreWith(registry: Registry, observables: Observables, input: ExploreInput, cut: boolean, search: Search): ExplorePlan {
+/** `explore` with the goal cut and the search named: the tests hold the search to a reference one (tests/helpers/explore-reference.ts). */
+export function exploreWith(registry: Registry, observables: Observables, input: ExploreInput, cut: boolean, search: Search = chainSearch): ExplorePlan {
   if (input.starts.length > EXPLORE_CAPS.starts) throw new RangeError(`at most ${EXPLORE_CAPS.starts} starts`);
   if (input.goals.length > EXPLORE_CAPS.goals) throw new RangeError(`at most ${EXPLORE_CAPS.goals} goals`);
   const takenIds = input.taken ?? [];
@@ -442,25 +350,19 @@ function exploreWith(registry: Registry, observables: Observables, input: Explor
   // not when the main search stopped: its missing goals may only be missing because it stopped. A second search's own stop and steps count.
   let againSteps = 0;
   let againStopped = false;
-  const again = (l: ExploreLimits): Map<string, Map<string, Edge[]>> => {
-    const r = search(edgesFor(l), have, missing, l, sort, cut);
-    againSteps += r.steps;
-    if (r.stopped) againStopped = true;
-    return r.found;
-  };
-  const retry = starts && missing.length > 0 && !main.stopped;
   // each relaxed search lifts one limit: unconfirmed sources (only when the floor is weak, else they are filtered anyway), the weight
   // limit, the cost ceiling, the evidence floor
-  const again2 = (l: ExploreLimits, f: Required<ExploreFilters>): Map<string, Map<string, Edge[]>> => {
+  const again = (l: ExploreLimits, f: Required<ExploreFilters> = filters): Map<string, Map<string, Edge[]>> => {
     const r = search(edgesFor(l, f), have, missing, l, sort, cut);
     againSteps += r.steps;
     if (r.stopped) againStopped = true;
     return r.found;
   };
+  const retry = starts && missing.length > 0 && !main.stopped;
   const unconfirmed = retry && !limits.allow_unconfirmed && filters.min_evidence === "weak" ? again({ ...limits, allow_unconfirmed: true }) : null;
   const heavy = retry && limits.max_weight !== null ? again({ ...limits, max_weight: null }) : null;
-  const costly = retry && filtered && filters.max_cost !== "XL" ? again2(limits, { ...filters, max_cost: "XL" }) : null;
-  const weaker = retry && filtered && filters.min_evidence !== "weak" ? again2(limits, { ...filters, min_evidence: "weak" }) : null;
+  const costly = retry && filtered && filters.max_cost !== "XL" ? again(limits, { ...filters, max_cost: "XL" }) : null;
+  const weaker = retry && filtered && filters.min_evidence !== "weak" ? again(limits, { ...filters, min_evidence: "weak" }) : null;
 
   const routeOf = (route: Edge[]): ExploreRoute => {
     const set = new Set(have);

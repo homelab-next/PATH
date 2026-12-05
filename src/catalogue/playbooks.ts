@@ -14,7 +14,6 @@ export interface PlaybookStep {
 export interface PlaybookManifest { id: string; title: string; hash: string; about: string; inputs: PlaybookInput[]; steps: PlaybookStep[]; end: string[] }
 
 const WORD = "^[a-z][a-z0-9_]{0,31}$";
-const WORD_RE = new RegExp(WORD);
 const word: Schema = { type: "string", pattern: WORD };
 
 /** Shape and string forms only; the number of steps, names and references are checked by toPlaybook, so the reason can name the step. */
@@ -88,8 +87,6 @@ export function toPlaybook(body: Record<string, Json>, hash: string): PlaybookMa
   for (const e of end) if (!earlier.has(e)) throw new ManifestError(`end: "${e}" is not a step`);
   return { id: b.id, title: b.title ?? b.id, hash, about: b.about ?? "", inputs, steps, end };
 }
-
-export const isPlaybookWord = (s: string): boolean => WORD_RE.test(s);
 
 export function fromText(s: PlaybookStep): string {
   return "input" in s.from ? `input.${s.from.input}` : s.from.step;

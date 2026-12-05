@@ -24,6 +24,18 @@ bun test
 bun run typecheck
 ```
 
+## Changes in 0.15.0
+
+Review fixes. What a caller or a catalogue's author can notice:
+
+- On SQLite sources (`sql`, `files`, `fakeathena`) a query with a `[` outside a literal, or a variable with a `(...)` or `::` suffix, is refused.
+- An extract rule or a type pattern with more than one unbounded repeat is refused; type patterns are no longer timed.
+- An id that a trusted and an untrusted root both define is the trusted one's. A source or pivot title is one line of at most 200 characters, and `/v1/graph` names an untrusted root's sources and pivots by id.
+- Rendered and logged SQL is shown as written; only an http request's base URL is replaced.
+- Off loopback, a TLS proxy's `https` origin of a listed host is admitted; `plan-goals` has an in-flight limit.
+- Removed: the page views nothing mounted, `typeGraph`, `reachGraph` and the value-graph helpers from `pivot/web`, `probePattern`, `PATTERN_PROBE_LIMIT_MS`, `isPlaybookWord`, `SqliteConnector.handle`, and the test-only reference searches from `src/plan/explore.ts`.
+- The synthetic lake and truth are unchanged. A `--cti` build's catalogue file for the `actor` type changed.
+
 ## A five-minute tour
 
 The repository's `sample/` is a small invented network. With no configuration file, pivot uses it as a trusted root. Write its data first (it is not committed):

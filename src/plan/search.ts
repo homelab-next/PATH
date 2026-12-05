@@ -133,7 +133,8 @@ export function caveatsOf(registry: Registry, hops: Hop[], window: TimeWindow): 
   return [...new Set(out)];
 }
 
-function capped(given: Partial<SearchLimits> | undefined): SearchLimits {
+/** The limits asked, over the defaults and within the caps. */
+export function capped(given: Partial<SearchLimits> | undefined): SearchLimits {
   const l = { ...DEFAULT_SEARCH, ...given };
   return {
     ...l,

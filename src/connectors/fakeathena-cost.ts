@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a statement on the fake lake would scan and cost: pure functions of the statement, the request's window,
 // the lake's table and partition lists and the source's pricing. No file, no clock, no network.
-import { escapeRe, stripForAnalysis, tablePattern } from "../guard/sqlguard";
+import { escapeRe, SELECT_STAR, stripForAnalysis, tablePattern } from "../guard/sqlguard";
 import type { TimeWindow } from "../types";
 import type { LakeCatalog } from "../synth/format";
 import { PLACEHOLDER } from "./placeholders";
@@ -14,8 +14,6 @@ export const ESTIMATE_PREFIX = "EXPLAIN (TYPE IO, FORMAT JSON) ";
 export interface Pricing { per_tb: number; per_lookup: number | null }
 export interface Scan { bytes_scanned: number; billed_bytes: number; partitions: number; usd: number }
 
-// Copied from SELECT_STAR in src/guard/sqlguard.ts, which exports none of it (and is not edited): `select *`, `, *` or `t.*`.
-const SELECT_STAR = /(?:\b(?:select|distinct|all)\s+|,\s*)\*(?=\s*(?:,|from\b|$))|[\w$]\.\*/;
 const META_NAMES = ["_lake_meta", "_lake_tables", "_lake_partitions"] as const;
 const SYSTEM_NAME = /(?<![\w$])(?:sqlite|pragma)_\w+/;
 const SYSTEM_QUOTED = /^(?:_lake_|sqlite_|pragma_)/;

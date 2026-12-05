@@ -29,19 +29,11 @@ export class HttpConnector implements Connector {
     return e;
   }
 
-  private url(e: EndpointManifest, bound: Bound): string {
-    return endpointUrl(this.source, e, bound);
-  }
-
-  private body(e: EndpointManifest, bound: Bound): string | null {
-    return requestBody(e, bound);
-  }
-
   render(req: QueryRequest): string {
     const e = this.endpoint(req.text);
     const bound = effectiveBound(req);
-    const body = this.body(e, bound);
-    return `${e.method} ${this.url(e, bound)}${body === null ? "" : ` ${body}`}`;
+    const body = requestBody(e, bound);
+    return `${e.method} ${endpointUrl(this.source, e, bound)}${body === null ? "" : ` ${body}`}`;
   }
 
   async estimate(req: QueryRequest): Promise<Cost | null> {
@@ -69,8 +61,8 @@ export class HttpConnector implements Connector {
       throw new ConnectorError(`the budget of ${req.budget} ${price.unit} is below the cost of one request (${price.amount} ${price.unit}); not sent`);
     }
     const bound = effectiveBound(req);
-    const url = this.url(e, bound);
-    const body = this.body(e, bound);
+    const url = endpointUrl(this.source, e, bound);
+    const body = requestBody(e, bound);
     const headers: Record<string, string> = { accept: "application/json" };
     let secret: string | null = null;
     if (this.source.credential !== null) {
