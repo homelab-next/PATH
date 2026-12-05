@@ -102,3 +102,9 @@ test("the built app.js asks for /v1/graph and /v1/explore and never for /v1/foll
   expect(js).not.toContain("/v1/follow");
   expect(js).not.toMatch(/\binnerHTML\b/);
 });
+
+test("the built page holds no path of a lookup, a render or the old planner", async () => {
+  const { js } = await buildApp();
+  for (const path of ["/v1/run", "/v1/render", "/v1/routes", "/v1/recognise", "/v1/follow"]) expect({ path, in: js.includes(path) }).toEqual({ path, in: false });
+  expect(js).toContain("/v1/explore");
+});

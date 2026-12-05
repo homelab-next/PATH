@@ -118,7 +118,7 @@ export function makeCanvas(h: H, s: S, store: Store, _api: Api, storage: Storage
 
   const select = (ref: NodeRef): void => {
     const st = store.state;
-    const patch: Parameters<Store["update"]>[0] = { node: ref, selected: ref.kind === "type" ? ref.type : null };
+    const patch: Parameters<Store["update"]>[0] = { node: ref };
     if (ref.kind === "type" && st.view === "path") patch.expanded = st.expanded.includes(ref.type) ? st.expanded.filter((t) => t !== ref.type) : [...st.expanded, ref.type];
     if (ref.kind === "column" && st.view === "path") patch.pivotField = ref.column;
     store.update(patch);

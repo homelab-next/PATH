@@ -170,15 +170,15 @@ test("query text is never rewritten: words that match a source's host name stay 
   const tdir = mkdtempSync(join(tmpdir(), "render-words-"));
   try {
     writeFileSync(join(tdir, "types.yaml"), "kind: types\ntypes:\n  - { id: address, title: Address, pattern: '(?:\\d{1,3}\\.){3}\\d{1,3}' }\n");
-    writeFileSync(join(tdir, "lake.yaml"), 'kind: source\nid: lakehouse\ntitle: Lake\nconnector: trino\nlocation: https://lake:8443\nuser: reader\nmarking: "TLP:GREEN"\nwhere: network\ncost: { weight: 0, unit: rows }\n');
-    writeFileSync(join(tdir, "pivots.yaml"), `kind: pivots\npivots:\n  - { id: p, from: address, to: address, source: lakehouse, yields: { a: address }, query: "select metadata_host as a from lake.ocsf.flows where src = {value} and note = 'lake'" }\n`);
+    writeFileSync(join(tdir, "lake.yaml"), 'kind: source\nid: lakehouse\ntitle: Lake\nconnector: trino\nlocation: https://localhost:8443\nuser: reader\nmarking: "TLP:GREEN"\nwhere: network\ncost: { weight: 0, unit: rows }\n');
+    writeFileSync(join(tdir, "pivots.yaml"), `kind: pivots\npivots:\n  - { id: p, from: address, to: address, source: lakehouse, yields: { a: address }, query: "select metadata_localhost as a from localhost.ocsf.flows where src = {value} and note = 'localhost'" }\n`);
     const registry = Registry.load([{ path: tdir, trusted: true, credentials: [] }]);
     expect(registry.problems).toEqual([]);
     const observables = new Observables(registry.types());
     const pool = new ConnectorPool({ secrets: new Secrets({}, null), observables });
     const r = await renderPivot({ registry, pool, observables }, { pivot: "p", value: "192.0.2.10", window: W });
     pool.closeAll();
-    expect(r).toMatchObject({ ok: true, text: "select metadata_host as a from lake.ocsf.flows where src = '192.0.2.10' and note = 'lake'" });
+    expect(r).toMatchObject({ ok: true, text: "select metadata_localhost as a from localhost.ocsf.flows where src = '192.0.2.10' and note = 'localhost'" });
   } finally {
     rmSync(tdir, { recursive: true, force: true });
   }

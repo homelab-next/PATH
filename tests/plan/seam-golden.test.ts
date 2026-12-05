@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The workbench's seam, pinned before the explorer: the planner, the seeker, the walker, `yielded`, the catalogue view and the type
-// graph give these bytes for these inputs. The literals were computed on unmodified v0.4.1 code (10ea532); no later change edits them.
+// The workbench's seam, pinned before the explorer: the planner, the seeker, the walker, `yielded` and the catalogue view
+// give these bytes for these inputs. The literals were computed on unmodified v0.4.1 code (10ea532); no later change edits them.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +19,6 @@ import type { Goal, PlanInput } from "../../src/plan/search";
 import { cheapestSeeker, DEFAULT_LIMITS } from "../../src/plan/seeker";
 import type { Hop } from "../../src/plan/seeker";
 import type { TimeWindow } from "../../src/types";
-import { typeGraph } from "../../src/web/typegraph";
 import { sampleRegistry } from "../helpers/sample-root";
 
 /** Two hashes: of the canonical form (values) and of JSON.stringify (values and key order). */
@@ -128,14 +127,8 @@ test("yielded reads only the to columns of a multi-yield pivot", () => {
   expect(pin(out)).toEqual(PINS.yielded);
 });
 
-test("catalogueOf and typeGraph keep their bytes", () => {
-  const cat = catalogueOf(sample);
-  const route = planRoutes(sample, sampleObs, { starts: [{ type: "address", value: "192.0.2.10" }], goals: [type("account")], window: W }).goals[0]!.routes[0]!;
-  expect({
-    sample: pin(cat), synth: pin(catalogueOf(synth)),
-    typeGraph: pin(typeGraph(cat, [{ type: "address", value: "192.0.2.10" }], [type("account"), { kind: "inventory", inventory: "assets" }], route)),
-    typeGraphNoRoute: pin(typeGraph(cat, [{ type: "address", value: "192.0.2.10" }], [type("verdict")], null)),
-  }).toEqual(PINS.catalogue);
+test("catalogueOf keeps its bytes", () => {
+  expect({ sample: pin(catalogueOf(sample)), synth: pin(catalogueOf(synth)) }).toEqual(PINS.catalogue);
 });
 
 const h = (canonical: string, json: string) => ({ canonical, json });
@@ -167,7 +160,5 @@ const PINS: Record<string, any> = {
   catalogue: {
     sample: h("6eb3b99bfc63d801bface98045206bd4d03587cb03cfc04f0db0a5b9cc19d3cb", "053cbd3e6a3b98bfb4c5f06521c6d1bbfd923082aecd68eb5992f9d8d411ec27"),
     synth: h("a2b56ff7a05fc377928716f6d1dffe7079a9be3f62170dc0cea603195d6f19af", "63f97d85c686cdfafd748a4e2e2937a58c51e42be2434a10086354f2b070fc12"),
-    typeGraph: h("bc7180f3f0ffd0bfd12af868a4f411ecb8c66f0dc6bed44cd043e04d0d020561", "528b967a7021d0b96a50e761fb481252622c48e167f5062dabc1406b52d3abc0"),
-    typeGraphNoRoute: h("c898f184c88d13243ce9adda7088dbc94cc5fc1731bb5423a9b6371cffc795c2", "64fd9ef077ce3212a3778c54eeacbfe609b2b5501aa3b0da6f4a60d6a25868a6"),
   },
 };

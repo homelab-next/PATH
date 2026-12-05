@@ -326,7 +326,7 @@ HTTP, JSON, under `/v1`. Every answer is `{ ok: true, … }` or `{ ok: false, re
 
 **CLI.** `pivot serve | catalogue | check | routes | render | goals | run | follow | verify`, each printing JSON, exit 0 on success, 1 on a refusal or failed check, 2 on bad usage or configuration. `run` and `follow` in the CLI need `run.enabled` like the service and write the same log.
 
-**Library.** `import { Registry, planRoutes, renderPivot, … } from "pivot"` and the browser-safe `pivot/web` (layout, DOM and SVG builders, view types). Deep paths (`pivot/guard/sqlguard`) resolve too, for the workbench's one-line re-export files.
+**Library.** `import { Registry, planRoutes, renderPivot, … } from "pivot"` and the browser-safe `pivot/web` (layout, DOM and SVG builders). Deep paths (`pivot/guard/sqlguard`) resolve too, for the workbench's one-line re-export files.
 
 ## 10. The graph page
 

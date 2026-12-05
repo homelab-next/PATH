@@ -40,16 +40,16 @@ export function v2Store(p: V2Page, asked = false): Store {
   return store;
 }
 
-/** An api whose explorer is the real planner over the fixture; run, render and follow throw if ever called. */
+/** An api whose explorer is the real planner over the fixture; it can run, render and follow nothing. */
 export function v2Api(p: V2Page, over: Partial<Api> = {}): Api & { calls: { name: string; args: unknown }[] } {
   const calls: { name: string; args: unknown }[] = [];
   const no = (what: string) => async (): Promise<never> => { throw new Error(`the page called ${what}`); };
   const base: Api = {
     health: async () => ({ ok: true, version: "0.10.0", run_enabled: false, goals_enabled: false, problems: 0 }),
-    catalogue: no("catalogue"), recognise: no("recognise"), routes: no("routes"), explore: no("explore"), planGoals: no("planGoals"),
+    catalogue: no("catalogue"), planGoals: no("planGoals"),
     graph: async () => p.graph,
     exploreV2: async (req) => answerOf(p, req),
-    render: no("render"), run: no("run"), setToken: () => {},
+    setToken: () => {},
   };
   const api = { ...base, ...over } as Record<string, unknown>;
   for (const name of Object.keys(api)) {
