@@ -52,6 +52,8 @@ export interface ColumnNotes { means: string; reveals: string; extract: ExtractR
 
 /** Field notes' limits: reveals text, rules per field, a rule's pattern, the part of a cell a rule reads, values one rule gives. */
 export const MAX_REVEALS = 300;
+/** The longest title a source or a pivot may have; a title is one line. */
+export const MAX_TITLE = 200;
 export const MAX_EXTRACT_RULES = 8;
 export const MAX_EXTRACT_PATTERN = 200;
 export const MAX_EXTRACT_CELL = 4096;
@@ -352,10 +354,17 @@ export function validateBody(kind: string, body: Record<string, Json>): Record<s
   return cleaned;
 }
 
+/** A source's or pivot's title: one line, no control character, at most MAX_TITLE characters. Throws ManifestError otherwise. */
+function titleProblem(who: string, title: string): void {
+  if (CONTROL.test(title)) throw new ManifestError(`${who}: title holds a control character`);
+  if (title.length > MAX_TITLE) throw new ManifestError(`${who}: title is over ${MAX_TITLE} characters`);
+}
+
 /** Builds a source from a validated body, filling the defaults. */
 export function toSource(body: Record<string, Json>, hash: string, dir: string, root: string): SourceManifest {
   const b = body as Record<string, any>; // validated against SOURCE_SCHEMA by the caller
   const who = `source "${b.id}"`;
+  titleProblem(who, b.title);
   const clean = (text: string, what: string): string => {
     if (CONTROL.test(text)) throw new ManifestError(`${who}: ${what} holds a control character`);
     return text;
@@ -437,6 +446,7 @@ export function toType(item: Record<string, Json>): ObservableType {
  */
 export function toPivot(item: Record<string, Json>, hash: string): PivotManifest {
   const i = item as Record<string, any>;
+  if (i.title !== undefined) titleProblem(`pivot "${i.id}"`, i.title);
   return {
     id: i.id, title: i.title ?? i.id, hash, from: i.from, to: i.to, source: i.source, query: i.query,
     answers: pivotAnswers(i.id, i.answers),

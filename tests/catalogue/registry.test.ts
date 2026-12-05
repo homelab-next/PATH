@@ -529,3 +529,17 @@ test("on an http source a times column must be one of the endpoint's columns", (
   expect(bad.pivot("p")).toBeNull();
   expect(bad.problems.map(p => p.error)).toEqual(['pivot "p": times column "when" is not a column of the endpoint lookup']);
 });
+
+test("a source's or pivot's title is one line of at most 200 characters", () => {
+  const long = "x".repeat(201);
+  for (const title of ['"two\\nlines"', long]) {
+    const source = Registry.load([root({ "s.yaml": sourceWith("s").replace("title: T", `title: ${title}`) })]);
+    expect(source.source("s")).toBeNull();
+    expect(source.problems.map((p) => p.error).join(" ")).toContain("title");
+    const pivot = Registry.load([root({ ...GOOD, "pivots.yaml": PIVOTS.replace("title: Domains resolved by an address", `title: ${title}`) })]);
+    expect(pivot.pivot("address_to_domains")).toBeNull();
+    expect(pivot.problems.map((p) => p.error).join(" ")).toContain("title");
+  }
+  const ok = Registry.load([root({ "s.yaml": sourceWith("s").replace("title: T", `title: ${"x".repeat(200)}`) })]);
+  expect(ok.problems).toEqual([]);
+});

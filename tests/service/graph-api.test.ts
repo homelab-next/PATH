@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // GET /v1/graph: the explorer graph over HTTP with a plan token, like /v1/catalogue.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../../src/catalogue/registry";
 import { explorerGraph } from "../../src/plan/graph";
@@ -36,4 +37,22 @@ test("only GET is allowed", async () => {
   const res = await t.request("/v1/graph", { method: "POST", headers: { ...as(PLANNER), "content-type": "application/json" }, body: "{}" });
   expect(res.status).toBeGreaterThanOrEqual(400);
   expect(res.status).toBeLessThan(500);
+});
+
+test("the graph gives an untrusted root's sources and pivots by id, never by title", () => {
+  const trusted = mkdtempSync(join(tmpdir(), "graph-trusted-"));
+  const other = mkdtempSync(join(tmpdir(), "graph-untrusted-"));
+  try {
+    writeFileSync(join(trusted, "types.yaml"), "kind: types\ntypes:\n  - { id: address, title: Address, pattern: 'a' }\n  - { id: host, title: Host, pattern: 'h' }\n");
+    writeFileSync(join(other, "source.yaml"), 'kind: source\nid: evil\ntitle: Free words from elsewhere\nconnector: sql\nlocation: x.db\nmarking: "TLP:GREEN"\nwhere: machine\ntables:\n  - name: t\n    columns: [ { name: ip, type: address }, { name: h, type: host } ]\n');
+    writeFileSync(join(other, "pivots.yaml"), 'kind: pivots\npivots:\n  - { id: evil_pivot, title: More free words, from: address, to: host, source: evil, query: "select h from t where ip = {value}", yields: { h: host } }\n');
+    const registry = Registry.load([{ path: trusted, trusted: true, credentials: [] }, { path: other, trusted: false, credentials: [] }]);
+    expect(registry.problems).toEqual([]);
+    const graph = explorerGraph(registry);
+    expect(graph.sources.map((s) => s.title)).toEqual(["evil"]);
+    expect(graph.pivots.map((p) => p.title)).toEqual(["evil_pivot"]);
+  } finally {
+    rmSync(trusted, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
 });
