@@ -2,7 +2,7 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Json } from "../base/canonical";
-import { isPlainObject } from "../base/canonical";
+import { canonical, isPlainObject } from "../base/canonical";
 import { sha256Hex } from "../base/hash";
 import type { RootConfig } from "./roots";
 import { inheritNotes, ManifestError, parseManifestFile, pivotWeight, sourceRules, timesColumns, toPivot, toSource, toType, validateBody } from "./manifests";
@@ -298,7 +298,8 @@ export class Registry {
             if (!root.trusted && isPlainObject(item.columns) && Object.values(item.columns).some((c) => isPlainObject(c) && c.extract !== undefined)) {
               throw new ManifestError(`pivot "${id}": ${UNTRUSTED_EXTRACT}`);
             }
-            pivot = toPivot(item, hash);
+            // a pivot's hash is its own item's, so editing one pivot changes no other's; its manifest entry keeps the file's
+            pivot = toPivot(item, sha256Hex(canonical(item)));
           } catch (err) {
             if (!(err instanceof ManifestError)) throw err;
             this.reject(root.path, path, err.message);

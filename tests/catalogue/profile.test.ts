@@ -216,9 +216,10 @@ function fingerprint(r: Registry, withHash: boolean): string {
   return sha256Hex(canonical({ sources: r.sources().map(strip), pivots: r.pivots().map(strip), types: r.types() as unknown as Json, problems: r.problems.length } as Json));
 }
 
+// the pin moved at 0.17.0, when a pivot's hash became its own item's
 test("pivot's sample catalogue loads to the same hashes and fields it did at v0.3.2", () => {
   const r = Registry.load([{ path: join(import.meta.dir, "..", "..", "sample"), trusted: true, credentials: [] }]);
-  expect(fingerprint(r, true)).toBe("33896b68c841527841c703325600bcf98114b026fe40de2906147e3ae8807623");
+  expect(fingerprint(r, true)).toBe("b81e2dc8415d13596d05207ae53e2bebf2be62879c1fbc092abb07a3ae5b3dc6");
 });
 
 test("the synthetic catalogue, less its profile pivots and the source type, loads to the same fields it did at v0.3.2", () => {

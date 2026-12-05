@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adapterView, catalogueOf } from "../../src/catalogue/views";
+import { canonical } from "../../src/base/canonical";
+import type { Json } from "../../src/base/canonical";
+import { sha256Hex } from "../../src/base/hash";
+import { adapterView, catalogueOf, catalogueSnapshot } from "../../src/catalogue/views";
+import { VERSION } from "../../src/version";
 import { Registry } from "../../src/catalogue/registry";
 import { sampleRegistry } from "../helpers/sample-root";
 
@@ -126,4 +130,58 @@ test("an untrusted root's reveals and means are withheld", () => {
   expect(p.columns.every((c) => c.means === "" && c.reveals === "")).toBe(true);
   expect(JSON.stringify(catalogueOf(r))).not.toContain("The device's host name and");
   expect(JSON.stringify(catalogueOf(r))).not.toContain("The device that joined");
+});
+
+const unhashed = (doc: object): string => {
+  const { content_sha256: _c, taken: _t, ...rest } = doc as Record<string, unknown>;
+  return sha256Hex(canonical(rest as Json));
+};
+
+test("a snapshot is library-catalogue/1: the same roots give the same bytes, its hash checks, and a date is outside it", () => {
+  const a = catalogueSnapshot(registry);
+  const b = catalogueSnapshot(Registry.load([{ path: join(dir, "sample"), trusted: true, credentials: [] }]));
+  expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+  expect(a).toMatchObject({ schema: "library-catalogue/1", library: "path", version: VERSION });
+  expect(a.content_sha256).toBe(unhashed(a));
+  const dated = catalogueSnapshot(registry, "2026-01-31");
+  expect(dated.taken).toBe("2026-01-31");
+  expect(dated.content_sha256).toBe(a.content_sha256);
+  for (const bad of ["2026-02-30", "yesterday", "2026-1-1"]) expect(() => catalogueSnapshot(registry, bad)).toThrow("a date is YYYY-MM-DD");
+  const keys = a.items.map((i) => `${i.id}\u0000${i.kind}`);
+  expect(keys).toEqual([...keys].sort());
+  for (const i of a.items) {
+    expect(Object.keys(i).sort()).toEqual(["action_effect", "id", "kind", "sha256", "title"]);
+    expect(i.action_effect).toBe("read-only");
+    expect(i.sha256).toMatch(/^[0-9a-f]{64}$/);
+  }
+  expect([...new Set(a.items.map((i) => i.kind))].sort()).toEqual(["inventory", "pivot", "playbook", "source", "type"]);
+  expect(a.items.filter((i) => i.kind === "pivot")).toHaveLength(registry.pivots().length);
+});
+
+test("a pivot's hash is its own item's: editing one pivot changes one item", () => {
+  const before = catalogueSnapshot(registry).items;
+  expect(new Set(registry.pivots().map((p) => p.hash)).size).toBe(registry.pivots().length);
+  const file = join(dir, "sample", "pivots.yaml");
+  const text = readFileSync(file, "utf8");
+  const edited = text.replace(/title: (.*)\n/, "title: Another title\n");
+  expect(edited).not.toBe(text);
+  writeFileSync(file, edited);
+  const after = catalogueSnapshot(Registry.load([{ path: join(dir, "sample"), trusted: true, credentials: [] }])).items;
+  expect(after.filter((i, n) => i.sha256 !== before[n]!.sha256).map((i) => i.kind)).toEqual(["pivot"]);
+});
+
+test("a snapshot of the shipped stack catalogue holds no path and no location", () => {
+  const stack = Registry.load([{ path: join(import.meta.dir, "..", "..", "synth", "catalogue-stack"), trusted: true, credentials: [] }]);
+  const text = JSON.stringify(catalogueSnapshot(stack));
+  expect(stack.sources().length).toBeGreaterThan(0);
+  for (const s of stack.sources()) for (const where of [s.location, s.dir, s.root]) expect(text).not.toContain(where);
+  expect(text).not.toMatch(/"(location|credential|user|dir|root|path|problems)":|\.ya?ml|\.sqlite|:\/\//);
+});
+
+test("a snapshot names an untrusted root's items by id", () => {
+  const extra = join(dir, "extra");
+  mkdirSync(extra, { recursive: true });
+  writeFileSync(join(extra, "s.yaml"), 'kind: source\nid: extra\ntitle: Free words\nconnector: files\nlocation: data\nmarking: "TLP:GREEN"\nwhere: machine\n');
+  const r = Registry.load([{ path: extra, trusted: false, credentials: [] }]);
+  expect(catalogueSnapshot(r).items).toMatchObject([{ id: "extra", title: "extra" }]);
 });

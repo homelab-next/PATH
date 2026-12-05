@@ -24,6 +24,11 @@ bun test
 bun run typecheck
 ```
 
+## Changes in 0.17.0
+
+- A pivot's `hash` (`pivot_hash`) is now the SHA-256 of its own item's canonical JSON, not of its file, so every `pivot_hash` changes. A caller that holds one from before must plan or render again, and one that checks it against the file's bytes must change. The manifest entry (`Registry.get("pivot", id).hash`, and the manifests in the run log) is still the file's.
+- New: `pivot catalogue --json` and `pivot describe --json`.
+
 ## Changes in 0.16.0
 
 Both planners now count the same reach: one lookup reaches its `to` and every type it yields. `explore` already did; `routes`, `follow` and the seeker did not.
@@ -60,6 +65,13 @@ bun run pivot catalogue
 bun run pivot check
 ```
 
+For another program to read there are two documents. `catalogue --json` prints a `library-catalogue/1` snapshot: every loaded source, pivot, type, playbook and inventory with its kind, title, `sha256` and `action_effect`, sorted by id then kind (an id is unique within its kind), with a `content_sha256` over everything but itself and `taken` (a date you give with `--date`). It holds no path and no location, and the same manifests give the same bytes. A snapshot of your own roots still names your sources, so treat it as private. It exits 3 when a manifest was refused and so is left out. `describe --json` prints `library-describe/1` (the schemas, commands and words) and reads no configuration.
+
+```sh
+bun run pivot catalogue --json --date 2026-01-31
+bun run pivot describe --json
+```
+
 Plan routes from an address to the asset list ("is it one of ours?") and to accounts. `--start` and `--goal` repeat; a goal is a type, or `inventory:<id>`:
 
 ```sh
@@ -87,6 +99,18 @@ bun run pivot serve --port 4801
 ```
 
 `serve` also serves pivot's own page at that address, so pivot works on its own, with no other program. Open `http://127.0.0.1:4750/` in a browser: it plans from types and columns and runs nothing (see "The explorer's page" below).
+
+To try `run` on the sample, give a configuration such as:
+
+```yaml
+roots:
+  - { path: ./sample, trusted: true, credentials: [] }
+run:
+  enabled: true
+  budgets: { lookups: 20 }
+```
+
+Every command takes `--config <path>`, prints JSON on stdout and reasons on stderr, and exits `0` on success, `1` on a refusal or a failed check, `2` on bad usage or configuration, and `3` when `catalogue --json` leaves a refused manifest out. `verify` prints a line of text. `pivot` can also be run as `bun run src/cli/pivot.ts`.
 
 ### Run: off by default
 

@@ -41,7 +41,7 @@ same bytes within one release. `src/plan/finalplan.ts` builds it; `PLAN_JSON_SCH
 | `id` | `h1`, `h2`, ... in preorder over the starts in order, children sorted by pivot id |
 | `parent` | the id of the hop whose result feeds this one; null for a hop that takes a start |
 | `start` | the key of the start this hop's tree hangs from |
-| `pivot`, `pivot_hash` | the pivot's id and the SHA-256 of its manifest, so a changed pivot is noticed |
+| `pivot`, `pivot_hash` | the pivot's id and the SHA-256 of its own item's canonical JSON (of its whole file before 0.17.0), so a changed pivot is noticed |
 | `title`, `source` | the pivot's title and the source it asks |
 | `from_type` | the type of the value it takes |
 | `in_columns` | the `source.table.column` fields the value is compared with (read from the query text: a heuristic) |

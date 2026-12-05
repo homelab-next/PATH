@@ -6,7 +6,9 @@ import { join } from "node:path";
 import type { Json } from "../base/canonical";
 import { Observables } from "../catalogue/observables";
 import { Registry } from "../catalogue/registry";
-import { catalogueOf } from "../catalogue/views";
+import { describeOf } from "../catalogue/describe";
+import type { CommandShape } from "../catalogue/describe";
+import { catalogueOf, catalogueSnapshot } from "../catalogue/views";
 import { ConnectorPool } from "../connectors";
 import { proposeGoals } from "../goals/goals";
 import { chatModel } from "../goals/model";
@@ -32,7 +34,8 @@ import type { TimeWindow } from "../types";
 import { VERSION } from "../version";
 
 type Kind = "value" | "many" | "flag";
-interface Command { options: Record<string, Kind>; positional?: string; summary: string }
+/** `emits` is the schema of the document a command prints, when it has one. */
+interface Command { options: Record<string, Kind>; positional?: string; summary: string; emits?: string }
 
 const WINDOW_OPTIONS: Record<string, Kind> = { "--from": "value", "--to": "value" };
 const PLAN_OPTIONS: Record<string, Kind> = {
@@ -43,7 +46,8 @@ const RENDER_OPTIONS: Record<string, Kind> = { "--pivot": "value", "--value": "v
 
 const COMMANDS: Record<string, Command> = {
   serve: { options: { "--port": "value" }, summary: "serve the HTTP API (and the page) until interrupted" },
-  catalogue: { options: {}, summary: "print the catalogue" },
+  catalogue: { options: { "--json": "flag", "--date": "value" }, summary: "print the catalogue; with --json, the library-catalogue/1 snapshot (--date <YYYY-MM-DD>)", emits: "library-catalogue/1" },
+  describe: { options: { "--json": "flag" }, summary: "print what pivot emits, as library-describe/1", emits: "library-describe/1" },
   check: { options: {}, summary: "check the manifests; exit 1 when any is refused" },
   routes: { options: ROUTES_OPTIONS, summary: "plan routes from --start <type>[=<value>] to --goal <type> or inventory:<id>" },
   render: { options: RENDER_OPTIONS, summary: "render a pivot's query for a value, contacting nothing" },
@@ -59,12 +63,12 @@ function usage(): string {
     `pivot ${VERSION}`,
     "usage: pivot <command> [options]   (every command also takes --config <path>)",
     ...Object.entries(COMMANDS).map(([name, c]) => `  ${name.padEnd(width)}  ${c.summary}`),
-    "exit: 0 done, 1 refused or failed, 2 usage or configuration",
+    "exit: 0 done, 1 refused or failed, 2 usage or configuration, 3 served with something left out",
   ].join("\n");
 }
 
 class Exit extends Error {
-  constructor(readonly code: 0 | 1 | 2, message: string) {
+  constructor(readonly code: 0 | 1 | 2 | 3, message: string) {
     super(message);
   }
 }
@@ -156,6 +160,12 @@ function exploreOf(p: Parsed, clampHops: boolean): { starts: ExploreStart[]; goa
   return { starts, goals, window: windowOf(p), sort: sortGiven === "cost" ? "cost" : "hops", limits };
 }
 
+/** The commands as describe lists them: each with its option names, and an example where one needs no data. */
+const commandShapes = (): CommandShape[] => Object.entries(COMMANDS).map(([name, c]) => ({
+  name, arguments: [...Object.keys(c.options).filter((o) => o !== "--json").map((o) => o.slice(2)), ...(c.positional === undefined ? [] : [c.positional.replace(/[<>]/g, "")])],
+  emits: c.emits ?? null, example: c.emits === undefined ? null : [name, "--json"],
+}));
+
 const print = (x: unknown): void => { process.stdout.write(`${JSON.stringify(x, null, 2)}\n`); };
 
 /** The pieces every command that reads the catalogue needs. */
@@ -220,8 +230,22 @@ async function execute(name: string, p: Parsed, config: PivotConfig): Promise<Ex
       return new Exit(0, "");
     }
     case "catalogue": {
+      const taken = one(p, "--date");
+      if (taken !== null && !p.flags.has("--json")) throw usageError("--date goes with --json");
       const { registry, pool } = open(config);
       pool.closeAll();
+      if (p.flags.has("--json")) {
+        let doc;
+        try {
+          doc = catalogueSnapshot(registry, taken ?? undefined);
+        } catch (err) {
+          if (err instanceof RangeError) throw new Exit(2, err.message);
+          throw err;
+        }
+        print(doc);
+        const left = registry.problems.length;
+        return left === 0 ? new Exit(0, "") : new Exit(3, `${left} manifest problem${left === 1 ? "" : "s"}: what was refused is not in the snapshot (see pivot check)`);
+      }
       print({ ok: true, ...catalogueOf(registry) });
       return new Exit(0, "");
     }
@@ -332,6 +356,11 @@ async function main(argv: string[]): Promise<Exit> {
   } catch (err) {
     if (err instanceof Exit) return err;
     throw err;
+  }
+  // describe reads nothing of this machine, so it is answered before any configuration is
+  if (name === "describe") {
+    print(describeOf(commandShapes()));
+    return new Exit(0, "");
   }
   let config: PivotConfig;
   try {

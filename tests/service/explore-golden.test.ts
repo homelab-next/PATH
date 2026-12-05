@@ -72,9 +72,9 @@ const PINS = {
     "a refusal": { status: 400, type: T, sha256: "f40b3949a78d8e1369f465ac167ef3c550de48a6be4d4aa3c8b33f352a4c843b" },
   },
   catalogue: {
-    sample: { status: 200, type: T, sha256: "ca955e34297b0dd57e665ac31e0debeffea19cd6791203cccb5d2ae15f0a1c3d" },
-    synth: "a2b56ff7a05fc377928716f6d1dffe7079a9be3f62170dc0cea603195d6f19af",
-    stack: "0f5f9c85266ec1002a7962f82e38a867a9f11be974ae735dfba0d3d6f68fa7ef",
+    sample: { status: 200, type: T, sha256: "bc402033f2e28a52a5fa7fd8cd253d1b8415045f7ccbc19f55375782855c008c" },
+    synth: "99feb38179d8f07da6da3f471831ed4b17e711d736745a0e6e22aa4e91102743",
+    stack: "e68b1434198196d59aef64c56cd8cc669af75294c4ff3d86663b5211a9482e31",
   },
   planGoals: { status: 200, type: T, sha256: "7ceebdcc47f0d7f4b3da251d510d9ff5354fd475542266daeeeac6194e6e5e62" },
 };

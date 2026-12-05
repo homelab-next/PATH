@@ -49,6 +49,33 @@ test("catalogue prints the sample's catalogue", () => {
   expect(check.code).toBe(0);
   expect(JSON.parse(check.out)).toMatchObject({ ok: true, problems: [], warnings: [] });
 });
+test("catalogue --json prints the snapshot, takes a date, and exits 3 when a manifest was refused", () => {
+  const home = makeHome("snapshot", false);
+  const r = pivot(home, "catalogue", "--json", "--date", "2026-01-31");
+  expect(r.code).toBe(0);
+  const doc = JSON.parse(r.out);
+  expect(doc).toMatchObject({ schema: "library-catalogue/1", library: "path", taken: "2026-01-31" });
+  expect(r.out).not.toContain(home);
+  const bad = pivot(home, "catalogue", "--json", "--date", "soon");
+  expect([bad.code, bad.out]).toEqual([2, ""]);
+  expect(pivot(home, "catalogue", "--date", "2026-01-31").code).toBe(2);
+  writeFileSync(join(home, "sample", "broken.yaml"), "kind: source\nid: broken\n");
+  const part = pivot(home, "catalogue", "--json");
+  expect(part.code).toBe(3);
+  expect(JSON.parse(part.out).items).toEqual(doc.items);
+  expect(part.out).not.toContain("broken");
+});
+test("describe --json lists the schemas, commands and words, and reads no configuration", () => {
+  const r = pivot(join(dir, "no-such-home"), "describe", "--json", "--config", join(dir, "no-such-config.yaml"));
+  expect(r.code).toBe(0);
+  const doc = JSON.parse(r.out);
+  expect(doc).toMatchObject({ schema: "library-describe/1", contract: 1, library: "path" });
+  expect(doc.schemas["library-catalogue/1"]).toEqual({ private: true, hash: { field: "content_sha256", without: ["content_sha256", "taken"] } });
+  expect(doc.commands.map((c: { name: string }) => c.name)).toEqual(["serve", "catalogue", "describe", "check", "routes", "render", "goals", "run", "follow", "verify"]);
+  for (const c of doc.commands as { emits: string | null }[]) if (c.emits !== null) expect(Object.keys(doc.schemas)).toContain(c.emits);
+  expect(doc.vocab.run_status.map((s: { word: string }) => s.word)).toEqual(["done", "refused", "failed", "needs_budget"]);
+  expect(doc.vocab.action_effect).toEqual(["read-only"]);
+});
 test("routes takes many starts and goals", () => {
   const r = pivot(makeHome("routes", false), "routes", "--start", "address=192.0.2.10", "--goal", "account", "--goal", "inventory:assets");
   expect(r.code).toBe(0);

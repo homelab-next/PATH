@@ -21,7 +21,7 @@ test("every command the README shows is a command of the CLI", () => {
   const usage = Bun.spawnSync(["bun", "run", "src/cli/pivot.ts", "--help"], { cwd: REPO, env: cleanEnv(home), stdout: "pipe", stderr: "pipe" });
   rmSync(home, { recursive: true, force: true });
   const text = usage.stdout.toString() + usage.stderr.toString();
-  const commands = ["serve", "catalogue", "check", "routes", "render", "goals", "run", "follow", "verify"];
+  const commands = ["serve", "catalogue", "describe", "check", "routes", "render", "goals", "run", "follow", "verify"];
   for (const c of commands) expect(text).toContain(c);
   const shown = [...fenced().matchAll(/^\s*(?:\$ )?(?:bun run pivot|pivot) ([a-z-]+)/gm)].map((m) => m[1]!);
   expect(shown.length).toBeGreaterThan(5);

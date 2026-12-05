@@ -7,7 +7,10 @@ export type { RootConfig } from "./catalogue/roots";
 export type { ColumnNotes, ExtractRule, FieldManifest, InventoryManifest, LoadedManifest, ObservableType, PivotManifest, PlaybookManifest, Problem, QualityKind, QualityNote, SourceManifest, TableManifest, EndpointManifest } from "./catalogue/registry";
 export { Observables } from "./catalogue/observables";
 export { compileExtract, inheritNotes, MAX_EXTRACT_CELL, MAX_EXTRACT_PATTERN, MAX_EXTRACT_RULES, MAX_EXTRACT_VALUES, MAX_REVEALS, QUALITY_KINDS, QUALITY_UNITS } from "./catalogue/manifests";
-export { catalogueOf } from "./catalogue/views";
+export { catalogueOf, catalogueSnapshot } from "./catalogue/views";
+export type { Snapshot, SnapshotItem, SnapshotKind } from "./catalogue/views";
+export { describeOf } from "./catalogue/describe";
+export type { CommandShape } from "./catalogue/describe";
 export type { AdapterIn, AdapterOut, AdapterView, Catalogue, FieldView, InventoryView, PivotView, PlaybookView } from "./catalogue/views";
 
 export * from "./guard/sqlguard";

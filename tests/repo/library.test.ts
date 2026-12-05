@@ -16,7 +16,7 @@ test("the package's entry points resolve and the main one exports the planning s
   const m = (await import("pivot")) as Record<string, unknown>;
   for (const name of ["Registry", "planRoutes", "renderPivot", "followRoutes", "runLogged", "verifyLog", "proposeGoals", "startService", "assertReadOnly", "checkGuardedShape"]) expect(typeof m[name]).toBe("function");
   for (const name of ["Observables", "ConnectorPool", "Secrets", "RunLog", "ResultStore", "catalogueOf", "loadConfig", "chatModel", "bindPivot", "yielded", "PivotError", "prepare", "emptyMeans", "readingOf", "observe", "readTime", "extractObservables", "compileExtract", "followRoute", "enumerate", "routeProof", "cheapestSeeker", "checkWindow", "checkBound", "overlaps", "rowsHash", "makeConnector"]) expect(m[name]).toBeDefined();
-  expect(m.VERSION).toBe("0.16.0");
+  expect(m.VERSION).toBe("0.17.0");
   expect(m.PIVOT_TRUSTED_ONLY).toEqual(["playbook", "inventory"]);
   expect(m.DEFAULT_LIMITS).toBeDefined();
   expect(m.DEFAULT_SEARCH).toBeDefined();
@@ -72,8 +72,8 @@ test("no source file imports the library entry point, which re-exports them", ()
 test("the package exports the synth surface, and nothing under src/synth or the connector imports the run code or the service", async () => {
   const m = (await import("pivot")) as Record<string, unknown>;
   for (const name of ["buildSynth", "SynthRefused", "checkParams", "readGroundTruth"]) expect(typeof m[name]).toBe("function");
-  expect(m.VERSION).toBe("0.16.0");
-  expect((await import("../../package.json")).version).toBe("0.16.0");
+  expect(m.VERSION).toBe("0.17.0");
+  expect((await import("../../package.json")).version).toBe("0.17.0");
   expect(m.DEFAULT_PARAMS).toEqual({ seed: 15, start: "2026-10-01", days: 30, users: 200, hosts: 300, sites: 3, volume: 1, scale: 50000 });
   expect(m.TINY_PARAMS).toEqual({ seed: 15, start: "2026-10-01", days: 4, users: 12, hosts: 16, sites: 2, volume: 0.05, scale: 50000 });
   expect(m.LIKELIHOOD_TERMS).toEqual(["almost no chance", "very unlikely", "unlikely", "roughly even chance", "likely", "very likely", "almost certain"]);

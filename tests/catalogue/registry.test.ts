@@ -3,6 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { canonical } from "../../src/base/canonical";
+import type { Json } from "../../src/base/canonical";
 import { sha256Hex } from "../../src/base/hash";
 import type { RootConfig } from "../../src/catalogue/roots";
 import { Registry, staysInside } from "../../src/catalogue/registry";
@@ -65,7 +67,7 @@ pivots:
 const GOOD = { "sources/dns-logs.yaml": SOURCE, "types.yaml": TYPES, "pivots.yaml": PIVOTS };
 const sourceWith = (id: string, extra = ""): string => `kind: source\nid: ${id}\ntitle: T\nconnector: files\nlocation: data\nmarking: "TLP:GREEN"\nwhere: machine\n${extra}`;
 
-test("loads sources, types and pivots, each with the hash of its file", () => {
+test("loads sources, types and pivots: a source with the hash of its file, a pivot with the hash of its own item", () => {
   const rootA = root(GOOD);
   const r = Registry.load([rootA]);
   expect(r.problems).toEqual([]);
@@ -73,7 +75,10 @@ test("loads sources, types and pivots, each with the hash of its file", () => {
   expect(r.source("dns-logs")!.hash).toBe(sha256Hex(readFileSync(join(rootA.path, "sources/dns-logs.yaml"))));
   expect(r.pivot("address_to_domains")).toMatchObject({ from: "address", to: "domain", source: "dns-logs", weight: null });
   expect(r.types().map(t => t.id)).toEqual(["address", "domain"]);
-  expect(r.pivots()[0]!.hash).toBe(sha256Hex(readFileSync(join(rootA.path, "pivots.yaml"))));
+  const item = (Bun.YAML.parse(PIVOTS) as { pivots: Record<string, unknown>[] }).pivots[0]!;
+  delete item.weight; // a key written with nothing after it is as if not written
+  expect(r.pivots()[0]!.hash).toBe(sha256Hex(canonical(item as Json)));
+  expect(r.get("pivot", "address_to_domains")!.hash).toBe(sha256Hex(readFileSync(join(rootA.path, "pivots.yaml"))));
   expect(r.source("dns-logs")).toMatchObject({ credential: null, user: null, tls_verify: true, confirmed: true, cost: { weight: 0, unit: "seconds" }, quality: "", quality_notes: [], endpoints: [] });
   expect(r.source("dns-logs")!.tables[0]).toMatchObject({ name: "dns", time_column: "ts", guarded: false, large_columns: [], format: "jsonl" });
   expect(r.source("nope")).toBeNull();

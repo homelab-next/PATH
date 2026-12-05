@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { relative } from "node:path";
+import { canonical } from "../base/canonical";
+import type { Json } from "../base/canonical";
+import { sha256Hex } from "../base/hash";
+import { VERSION } from "../version";
 import { placeholders } from "../connectors/placeholders";
+import { CONTROL } from "../connectors/shared";
 import type { EmptyMeans, Marking, Where } from "../types";
 import type { ExtractRule, FieldManifest, PivotManifest, SourceManifest } from "./manifests";
 import { pivotWeight } from "./manifests";
@@ -147,4 +152,33 @@ export function catalogueOf(registry: Registry): Catalogue {
     }),
     problems: registry.problems.map((p) => ({ path: relative(p.root, p.path) || p.path, error: p.error })),
   };
+}
+
+export type SnapshotKind = "inventory" | "pivot" | "playbook" | "source" | "type";
+/** One item of a snapshot. `id` is unique within its kind, not across kinds. */
+export interface SnapshotItem { id: string; kind: SnapshotKind; title: string; sha256: string; action_effect: "read-only" }
+export interface Snapshot { schema: "library-catalogue/1"; library: "path"; version: string; items: SnapshotItem[]; content_sha256: string; taken?: string }
+
+const isDate = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+
+/**
+ * The loaded catalogue as a library-catalogue/1 document: each item's id, kind, title and hash, sorted by id then kind, and nothing of
+ * where it is. A source, playbook or inventory has its file's hash; a pivot or type the hash of its own item. An untrusted root's
+ * item is titled by its id. The same manifests give the same bytes. `taken` is a date the caller gives (YYYY-MM-DD), outside the
+ * content hash; a bad one throws a RangeError.
+ */
+export function catalogueSnapshot(registry: Registry, taken?: string): Snapshot {
+  if (taken !== undefined && !isDate(taken)) throw new RangeError("a date is YYYY-MM-DD");
+  const kinds: readonly string[] = ["inventory", "pivot", "playbook", "source", "type"];
+  const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const items: SnapshotItem[] = registry.manifests().filter((m) => kinds.includes(m.kind)).map((m) => ({
+    id: m.id,
+    kind: m.kind as SnapshotKind,
+    title: trustedDir(registry, m.dir) ? m.title.replace(new RegExp(CONTROL, "g"), " ") : m.id,
+    // a pivot's or type's manifest entry carries its file's hash; its body is the item
+    sha256: m.kind === "pivot" || m.kind === "type" ? sha256Hex(canonical(m.body)) : m.hash,
+    action_effect: "read-only" as const,
+  })).sort((a, b) => byCode(a.id, b.id) || byCode(a.kind, b.kind));
+  const doc = { schema: "library-catalogue/1" as const, library: "path" as const, version: VERSION, items };
+  return { ...doc, content_sha256: sha256Hex(canonical(doc as unknown as Json)), ...(taken === undefined ? {} : { taken }) };
 }
