@@ -65,11 +65,23 @@ test("catalogue --json prints the snapshot, takes a date, and exits 3 when a man
   expect(JSON.parse(part.out).items).toEqual(doc.items);
   expect(part.out).not.toContain("broken");
 });
+test("catalogue --json exits 3 and names an id two items hold", () => {
+  const home = makeHome("clash", false);
+  writeFileSync(join(home, "sample", "clash.yaml"), "kind: playbook\nid: address_to_asset\ntitle: Same name\ninputs:\n  - { name: address, type: address }\n"
+    + "steps:\n  - { id: one, pivot: address_to_asset, from: input.address }\nend: [one]\n");
+  const r = pivot(home, "catalogue", "--json");
+  expect(r.code).toBe(3);
+  expect(r.err).toContain("address_to_asset");
+  const ids = JSON.parse(r.out).items.map((i: { id: string }) => i.id);
+  expect(ids).not.toContain("address_to_asset");
+  expect(ids).toContain("address_to_domains");
+});
 test("describe --json lists the schemas, commands and words, and reads no configuration", () => {
   const r = pivot(join(dir, "no-such-home"), "describe", "--json", "--config", join(dir, "no-such-config.yaml"));
   expect(r.code).toBe(0);
   const doc = JSON.parse(r.out);
   expect(doc).toMatchObject({ schema: "library-describe/1", contract: 1, library: "path" });
+  expect(doc.vocab.kinds).toEqual(["inventory", "pivot", "playbook"]);
   expect(doc.schemas["library-catalogue/1"]).toEqual({ private: true, hash: { field: "content_sha256", without: ["content_sha256", "taken"] } });
   expect(doc.commands.map((c: { name: string }) => c.name)).toEqual(["serve", "catalogue", "describe", "check", "routes", "render", "goals", "run", "follow", "verify"]);
   for (const c of doc.commands as { emits: string | null }[]) if (c.emits !== null) expect(Object.keys(doc.schemas)).toContain(c.emits);

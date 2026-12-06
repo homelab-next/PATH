@@ -24,6 +24,13 @@ bun test
 bun run typecheck
 ```
 
+## Changes in 0.18.0
+
+- `pivot catalogue --json` now writes a `library-catalogue/1` snapshot that a reader of the shared contract takes as it is. Its items are only the inventories, pivots and playbooks, each with `sections: []` and `status: null`; the type ids are in `vocab.types`, and `vocab.reach` says which types one or more pivots reach from each; sources are no longer in it. Item hashes are unchanged.
+- An id held by two of an inventory, a pivot and a playbook is left out, both items, and the command exits 3 naming it.
+- `describe --json` lists those three as `vocab.kinds`.
+- A caller of `catalogueSnapshot` gets the new shape; `SnapshotKind` no longer has `source` or `type`.
+
 ## Changes in 0.17.0
 
 - A pivot's `hash` (`pivot_hash`) is now the SHA-256 of its own item's canonical JSON, not of its file, so every `pivot_hash` changes. A caller that holds one from before must plan or render again, and one that checks it against the file's bytes must change. The manifest entry (`Registry.get("pivot", id).hash`, and the manifests in the run log) is still the file's.
@@ -65,7 +72,7 @@ bun run pivot catalogue
 bun run pivot check
 ```
 
-For another program to read there are two documents. `catalogue --json` prints a `library-catalogue/1` snapshot: every loaded source, pivot, type, playbook and inventory with its kind, title, `sha256` and `action_effect`, sorted by id then kind (an id is unique within its kind), with a `content_sha256` over everything but itself and `taken` (a date you give with `--date`). It holds no path and no location, and the same manifests give the same bytes. A snapshot of your own roots still names your sources, so treat it as private. It exits 3 when a manifest was refused and so is left out. `describe --json` prints `library-describe/1` (the schemas, commands and words) and reads no configuration.
+For another program to read there are two documents. `catalogue --json` prints a `library-catalogue/1` snapshot: every loaded inventory, pivot and playbook (what a task can name) with its kind, title, `sha256`, `action_effect`, `sections` (none) and `status` (`null`: PATH states none), sorted by id, with the type ids in `vocab.types`, the types reached from each by one or more pivots in `vocab.reach`, and a `content_sha256` over everything but itself and `taken` (a date you give with `--date`). It holds no path and no location, and the same manifests give the same bytes. A snapshot of your own roots still names your catalogue's items, so treat it as private. An id that two of those three kinds hold is left out, both items, so that a reference is never ambiguous. It exits 3 when a manifest was refused or an id was left out, naming such ids on standard error. `describe --json` prints `library-describe/1` (the schemas, commands and words) and reads no configuration.
 
 ```sh
 bun run pivot catalogue --json --date 2026-01-31
@@ -110,7 +117,7 @@ run:
   budgets: { lookups: 20 }
 ```
 
-Every command takes `--config <path>`, prints JSON on stdout and reasons on stderr, and exits `0` on success, `1` on a refusal or a failed check, `2` on bad usage or configuration, and `3` when `catalogue --json` leaves a refused manifest out. `verify` prints a line of text. `pivot` can also be run as `bun run src/cli/pivot.ts`.
+Every command takes `--config <path>`, prints JSON on stdout and reasons on stderr, and exits `0` on success, `1` on a refusal or a failed check, `2` on bad usage or configuration, and `3` when `catalogue --json` leaves a refused manifest or a repeated id out. `verify` prints a line of text. `pivot` can also be run as `bun run src/cli/pivot.ts`.
 
 ### Run: off by default
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { canonical } from "../../src/base/canonical";
 import type { Json } from "../../src/base/canonical";
 import { sha256Hex } from "../../src/base/hash";
-import { adapterView, catalogueOf, catalogueSnapshot } from "../../src/catalogue/views";
+import { adapterView, catalogueOf, catalogueSnapshot, clashingIds } from "../../src/catalogue/views";
 import { VERSION } from "../../src/version";
 import { Registry } from "../../src/catalogue/registry";
 import { sampleRegistry } from "../helpers/sample-root";
@@ -147,15 +147,46 @@ test("a snapshot is library-catalogue/1: the same roots give the same bytes, its
   expect(dated.taken).toBe("2026-01-31");
   expect(dated.content_sha256).toBe(a.content_sha256);
   for (const bad of ["2026-02-30", "yesterday", "2026-1-1"]) expect(() => catalogueSnapshot(registry, bad)).toThrow("a date is YYYY-MM-DD");
-  const keys = a.items.map((i) => `${i.id}\u0000${i.kind}`);
-  expect(keys).toEqual([...keys].sort());
+  expect(Object.keys(a)).toEqual(["schema", "library", "version", "items", "vocab", "content_sha256"]);
+  const ids = a.items.map((i) => i.id);
+  expect(ids).toEqual([...new Set(ids)].sort());
+  expect(a.vocab.types).toEqual(registry.types().map((x) => x.id).sort());
   for (const i of a.items) {
-    expect(Object.keys(i).sort()).toEqual(["action_effect", "id", "kind", "sha256", "title"]);
-    expect(i.action_effect).toBe("read-only");
+    expect(Object.keys(i).sort()).toEqual(["action_effect", "id", "kind", "sections", "sha256", "status", "title"]);
+    expect([i.sections, i.status, i.action_effect]).toEqual([[], null, "read-only"]);
     expect(i.sha256).toMatch(/^[0-9a-f]{64}$/);
   }
-  expect([...new Set(a.items.map((i) => i.kind))].sort()).toEqual(["inventory", "pivot", "playbook", "source", "type"]);
-  expect(a.items.filter((i) => i.kind === "pivot")).toHaveLength(registry.pivots().length);
+  expect([...new Set(a.items.map((i) => i.kind as string))].sort()).toEqual(["inventory", "pivot", "playbook"]);
+  const pivots = a.items.filter((i) => i.kind === "pivot");
+  expect(pivots).toHaveLength(registry.pivots().length);
+  expect(pivots.map((i) => i.sha256)).toEqual(pivots.map((i) => registry.pivot(i.id)!.hash));
+  expect(clashingIds(registry)).toEqual([]);
+});
+
+test("an id two items hold is left out of a snapshot, both of them, and is named", () => {
+  const extra = join(dir, "extra");
+  mkdirSync(extra, { recursive: true });
+  writeFileSync(join(extra, "clash.yaml"), "kind: playbook\nid: address_to_asset\ntitle: Same name\ninputs:\n  - { name: address, type: address }\n"
+    + "steps:\n  - { id: one, pivot: address_to_asset, from: input.address }\nend: [one]\n");
+  const r = Registry.load([{ path: join(dir, "sample"), trusted: true, credentials: [] }, { path: extra, trusted: true, credentials: [] }]);
+  expect(r.problems).toEqual([]);
+  expect(clashingIds(r)).toEqual(["address_to_asset"]);
+  const items = catalogueSnapshot(r).items;
+  expect(items.filter((i) => i.id === "address_to_asset")).toEqual([]);
+  expect(items).toHaveLength(catalogueSnapshot(registry).items.length - 1);
+});
+
+test("a snapshot's reach is the closure of what its pivots give", () => {
+  const closure: Record<string, Set<string>> = {};
+  for (const p of registry.pivots()) for (const t of [p.to, ...Object.values(p.yields)]) (closure[p.from] ??= new Set()).add(t);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const set of Object.values(closure)) for (const t of [...set]) for (const next of closure[t] ?? []) if (!set.has(next)) { set.add(next); grew = true; }
+  }
+  const { vocab } = catalogueSnapshot(registry);
+  expect(vocab.reach).toEqual(Object.fromEntries(Object.entries(closure).map(([k, v]) => [k, [...v].sort()])));
+  expect(Object.keys(vocab.reach)).toEqual(Object.keys(closure).sort());
+  for (const [type, reached] of Object.entries(vocab.reach)) for (const t of [type, ...reached]) expect(vocab.types).toContain(t);
 });
 
 test("a pivot's hash is its own item's: editing one pivot changes one item", () => {
@@ -181,7 +212,11 @@ test("a snapshot of the shipped stack catalogue holds no path and no location", 
 test("a snapshot names an untrusted root's items by id", () => {
   const extra = join(dir, "extra");
   mkdirSync(extra, { recursive: true });
-  writeFileSync(join(extra, "s.yaml"), 'kind: source\nid: extra\ntitle: Free words\nconnector: files\nlocation: data\nmarking: "TLP:GREEN"\nwhere: machine\n');
-  const r = Registry.load([{ path: extra, trusted: false, credentials: [] }]);
-  expect(catalogueSnapshot(r).items).toMatchObject([{ id: "extra", title: "extra" }]);
+  writeFileSync(join(extra, "s.yaml"), 'kind: source\nid: extra-src\ntitle: Free words\nconnector: files\nlocation: data\nmarking: "TLP:GREEN"\nwhere: machine\n'
+    + "tables:\n  - name: t\n    file: t.csv\n    format: csv\n    columns: [{ name: a, type: address }]\n");
+  writeFileSync(join(extra, "p.yaml"), "kind: pivots\npivots:\n  - id: extra\n    title: Free words\n    from: address\n    to: address\n    source: extra-src\n"
+    + "    query: \"select a from t where a = {value}\"\n    yields: { a: address }\n");
+  const r = Registry.load([{ path: join(dir, "sample"), trusted: true, credentials: [] }, { path: extra, trusted: false, credentials: [] }]);
+  expect(r.problems).toEqual([]);
+  expect(catalogueSnapshot(r).items.filter((i) => i.id === "extra")).toMatchObject([{ id: "extra", title: "extra" }]);
 });

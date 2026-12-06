@@ -7,8 +7,9 @@ import { VERSION } from "../version";
 import { placeholders } from "../connectors/placeholders";
 import { CONTROL } from "../connectors/shared";
 import type { EmptyMeans, Marking, Where } from "../types";
-import type { ExtractRule, FieldManifest, PivotManifest, SourceManifest } from "./manifests";
+import type { ExtractRule, FieldManifest, LoadedManifest, PivotManifest, SourceManifest } from "./manifests";
 import { pivotWeight } from "./manifests";
+import { reachOf } from "../plan/pivots";
 import { fromText, maxLookups, whenText } from "./playbooks";
 import type { Registry } from "./registry";
 
@@ -154,31 +155,59 @@ export function catalogueOf(registry: Registry): Catalogue {
   };
 }
 
-export type SnapshotKind = "inventory" | "pivot" | "playbook" | "source" | "type";
-/** One item of a snapshot. `id` is unique within its kind, not across kinds. */
-export interface SnapshotItem { id: string; kind: SnapshotKind; title: string; sha256: string; action_effect: "read-only" }
-export interface Snapshot { schema: "library-catalogue/1"; library: "path"; version: string; items: SnapshotItem[]; content_sha256: string; taken?: string }
+export type SnapshotKind = "inventory" | "pivot" | "playbook";
+/** One item of a snapshot: what a task can name. `id` is unique within a snapshot. */
+export interface SnapshotItem { id: string; kind: SnapshotKind; title: string; sections: []; status: null; sha256: string; action_effect: "read-only" }
+export interface Snapshot { schema: "library-catalogue/1"; library: "path"; version: string; items: SnapshotItem[]; vocab: { types: string[]; reach: Record<string, string[]> }; content_sha256: string; taken?: string }
 
 const isDate = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
+const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const SNAPSHOT_KINDS: readonly string[] = ["inventory", "pivot", "playbook"];
+const nameable = (registry: Registry): LoadedManifest[] => registry.manifests().filter((m) => SNAPSHOT_KINDS.includes(m.kind));
+
+/** The ids that two of an inventory, a pivot and a playbook hold, sorted. A reference could not tell them apart, so a snapshot has neither. */
+export function clashingIds(registry: Registry): string[] {
+  const ids = nameable(registry).map((m) => m.id);
+  return [...new Set(ids.filter((id, n) => ids.indexOf(id) !== n))].sort(byCode);
+}
+
+/** For each type a pivot starts from, every type one or more lookups reach; sorted. A type is in its own list only when a cycle returns to it. */
+function reachBetween(pivots: PivotManifest[]): Record<string, string[]> {
+  const hops = new Map<string, Set<string>>();
+  for (const p of pivots) {
+    const next = hops.get(p.from) ?? new Set<string>();
+    for (const t of reachOf(p)) next.add(t);
+    hops.set(p.from, next);
+  }
+  return Object.fromEntries([...hops.keys()].sort(byCode).map((type) => {
+    const reached = new Set(hops.get(type));
+    // a Set's loop also visits what is added during it
+    for (const t of reached) for (const n of hops.get(t) ?? []) reached.add(n);
+    return [type, [...reached].sort(byCode)];
+  }));
+}
 
 /**
- * The loaded catalogue as a library-catalogue/1 document: each item's id, kind, title and hash, sorted by id then kind, and nothing of
- * where it is. A source, playbook or inventory has its file's hash; a pivot or type the hash of its own item. An untrusted root's
- * item is titled by its id. The same manifests give the same bytes. `taken` is a date the caller gives (YYYY-MM-DD), outside the
- * content hash; a bad one throws a RangeError.
+ * The loaded catalogue as a library-catalogue/1 document: the inventories, pivots and playbooks, each with its id, kind, title and hash,
+ * sorted by id, the type ids, and which types the pivots reach from each; nothing of where it is. A playbook or inventory has its file's hash; a pivot the hash of its own item.
+ * PATH has no sections and no trust status. An untrusted root's item is titled by its id. An id in clashingIds is left out. The same
+ * manifests give the same bytes. `taken` is a date the caller gives (YYYY-MM-DD), outside the content hash; a bad one throws a RangeError.
  */
 export function catalogueSnapshot(registry: Registry, taken?: string): Snapshot {
   if (taken !== undefined && !isDate(taken)) throw new RangeError("a date is YYYY-MM-DD");
-  const kinds: readonly string[] = ["inventory", "pivot", "playbook", "source", "type"];
-  const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const items: SnapshotItem[] = registry.manifests().filter((m) => kinds.includes(m.kind)).map((m) => ({
+  const clashing = new Set(clashingIds(registry));
+  const items: SnapshotItem[] = nameable(registry).filter((m) => !clashing.has(m.id)).map((m) => ({
     id: m.id,
     kind: m.kind as SnapshotKind,
     title: trustedDir(registry, m.dir) ? m.title.replace(new RegExp(CONTROL, "g"), " ") : m.id,
-    // a pivot's or type's manifest entry carries its file's hash; its body is the item
-    sha256: m.kind === "pivot" || m.kind === "type" ? sha256Hex(canonical(m.body)) : m.hash,
+    sections: [] as [],
+    status: null,
+    // a pivot's manifest entry carries its file's hash; its body is the item
+    sha256: m.kind === "pivot" ? sha256Hex(canonical(m.body)) : m.hash,
     action_effect: "read-only" as const,
-  })).sort((a, b) => byCode(a.id, b.id) || byCode(a.kind, b.kind));
-  const doc = { schema: "library-catalogue/1" as const, library: "path" as const, version: VERSION, items };
+  })).sort((a, b) => byCode(a.id, b.id));
+  const vocab = { types: registry.types().map((t) => t.id).sort(byCode), reach: reachBetween(registry.pivots()) };
+  const doc = { schema: "library-catalogue/1" as const, library: "path" as const, version: VERSION, items, vocab };
   return { ...doc, content_sha256: sha256Hex(canonical(doc as unknown as Json)), ...(taken === undefined ? {} : { taken }) };
 }

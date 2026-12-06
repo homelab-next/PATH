@@ -8,7 +8,7 @@ import { Observables } from "../catalogue/observables";
 import { Registry } from "../catalogue/registry";
 import { describeOf } from "../catalogue/describe";
 import type { CommandShape } from "../catalogue/describe";
-import { catalogueOf, catalogueSnapshot } from "../catalogue/views";
+import { catalogueOf, catalogueSnapshot, clashingIds } from "../catalogue/views";
 import { ConnectorPool } from "../connectors";
 import { proposeGoals } from "../goals/goals";
 import { chatModel } from "../goals/model";
@@ -243,8 +243,13 @@ async function execute(name: string, p: Parsed, config: PivotConfig): Promise<Ex
           throw err;
         }
         print(doc);
-        const left = registry.problems.length;
-        return left === 0 ? new Exit(0, "") : new Exit(3, `${left} manifest problem${left === 1 ? "" : "s"}: what was refused is not in the snapshot (see pivot check)`);
+        const refused = registry.problems.length;
+        const clashing = clashingIds(registry);
+        const left = [
+          ...(refused === 0 ? [] : [`${refused} manifest problem${refused === 1 ? "" : "s"}: what was refused is not in the snapshot (see pivot check)`]),
+          ...(clashing.length === 0 ? [] : [`left out, an id that two of an inventory, a pivot and a playbook hold: ${clashing.join(", ")}`]),
+        ];
+        return left.length === 0 ? new Exit(0, "") : new Exit(3, left.join("\n"));
       }
       print({ ok: true, ...catalogueOf(registry) });
       return new Exit(0, "");

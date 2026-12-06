@@ -39,7 +39,7 @@ export function describeOf(commands: readonly CommandShape[]): Record<string, un
       run_status: RUN_STATUS,
       goal_outcome: GOAL_OUTCOME,
       evidence: [...GRADES],
-      kinds: ["inventory", "pivot", "playbook", "source", "type"],
+      kinds: ["inventory", "pivot", "playbook"],
       action_effect: ["read-only"],
       gates: [],
     },
