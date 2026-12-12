@@ -24,6 +24,11 @@ bun test
 bun run typecheck
 ```
 
+## Changes in 0.18.1
+
+- Manifests, the configuration file and the secrets file are read with limits: at most 1 MiB, 100,000 values and 64 levels deep, and no mapping or list reached twice, so a small alias-heavy file can no longer stall the reader. An alias of a plain scalar still reads; the synthetic storylines keep the plain reader.
+- A manifest that used an anchor or merge key to share a mapping or list is now refused; write the collection out. None of the shipped samples does this.
+
 ## Changes in 0.18.0
 
 - `pivot catalogue --json` now writes a `library-catalogue/1` snapshot that a reader of the shared contract takes as it is. Its items are only the inventories, pivots and playbooks, each with `sections: []` and `status: null`; the type ids are in `vocab.types`, and `vocab.reach` says which types one or more pivots reach from each; sources are no longer in it. Item hashes are unchanged.
