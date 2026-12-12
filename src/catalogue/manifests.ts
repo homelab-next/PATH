@@ -2,6 +2,7 @@
 import type { Json } from "../base/canonical";
 import { canonical, CanonicalError, isPlainObject } from "../base/canonical";
 import { validate } from "../base/schema";
+import { parseYamlBounded, YamlLimitError } from "../base/yaml";
 import { CONTROL } from "../connectors/shared";
 import { escapeRe } from "../guard/sqlguard";
 import type { Schema } from "../base/schema";
@@ -293,9 +294,9 @@ const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 function parseYaml(text: string): unknown {
   try {
-    return Bun.YAML.parse(text);
+    return parseYamlBounded(text);
   } catch (err) {
-    throw new ManifestError(`not valid YAML: ${(err as Error).message.split("\n")[0]}`);
+    throw new ManifestError(err instanceof YamlLimitError ? err.message : `not valid YAML: ${(err as Error).message.split("\n")[0]}`);
   }
 }
 

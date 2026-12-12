@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync, statSync } from "node:fs";
 import { isPlainObject } from "./base/canonical";
+import { parseYamlBounded } from "./base/yaml";
 
 /** The shortest credential value accepted. A shorter one is too easy to find by chance in a result, and too easy to guess. */
 export const MIN_SECRET_LENGTH = 8;
@@ -34,7 +35,7 @@ export class Secrets {
     if ((mode & 0o077) !== 0) {
       throw new Error(`secrets file ${file} is readable by others (mode ${(mode & 0o777).toString(8)}); set it to 0600`);
     }
-    const parsed: unknown = Bun.YAML.parse(readFileSync(file, "utf8"));
+    const parsed: unknown = parseYamlBounded(readFileSync(file, "utf8"));
     if (parsed === null || parsed === undefined) return;
     if (!isPlainObject(parsed)) throw new Error(`secrets file ${file} must be a mapping of name to value`);
     for (const [k, v] of Object.entries(parsed)) {

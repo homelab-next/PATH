@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { isPlainObject } from "../base/canonical";
 import type { Schema } from "../base/schema";
 import { validate } from "../base/schema";
+import { parseYamlBounded } from "../base/yaml";
 import type { RootConfig } from "../catalogue/roots";
 import type { ModelConfig } from "../goals/model";
 
@@ -89,7 +90,7 @@ const expandHome = (p: string, home: string): string => (p === "~" ? home : p.st
 function readFile(path: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = Bun.YAML.parse(readFileSync(path, "utf8"));
+    parsed = parseYamlBounded(readFileSync(path, "utf8"));
   } catch (err) {
     throw new ConfigError(`${path}: cannot be read as YAML: ${(err as Error).message.split("\n")[0]}`);
   }
