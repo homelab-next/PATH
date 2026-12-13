@@ -70,6 +70,9 @@ PATH is the catalogue, query guard, connectors and route search that CASE (Case 
 
 Tests: `bun test` (about nine minutes), and `bun run typecheck`.
 
+Before a push: `tools/check` (the privacy scan, the copies, the suite; `--fast` for the quick part).
+Pre-push hook: `tools/install-prepush-hook.sh` (add `--fast` for the quick part).
+
 ## Licence
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
