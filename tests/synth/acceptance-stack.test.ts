@@ -136,7 +136,7 @@ test("the version is 0.18.1, the library exports the layouts, the stack's folder
 /** sha256 of tests/synth/generic-golden.test.ts as Task 0 committed it (d6a5e6b), which no later task edits. */
 const GOLDEN_SHA256 = "252a3d84f8ddece0f0ba56d8527368ca91bba116b4bc5b8878a80281883282d4";
 
-/** The README's worked chains over the stack catalogue: each hop a pivot whose from type the hop before yields. */
+/** The worked chains (docs/synthetic-company.md, moved from the README) over the stack catalogue: each hop a pivot whose from type the hop before yields. */
 const CHAINS: string[][] = [
   ["address_to_unifi_client", "mac_to_agent"],
   ["host_to_processes", "hash_to_processes"],
@@ -146,9 +146,9 @@ const CHAINS: string[][] = [
   ["address_to_waf_events", "waf_event_to_requests", "url_to_web_requests", "address_blocked_from"],
 ];
 
-test("the README's worked chains are pivots of the stack catalogue, each hop's type yielded by the hop before, in the order the README gives", () => {
+test("the worked chains in docs/synthetic-company.md are pivots of the stack catalogue, each hop's type yielded by the hop before, in the order the page gives", () => {
   const registry = Registry.load([{ path: SYNTH_CATALOGUE_STACK, trusted: true, credentials: [] }]);
-  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  const readme = readFileSync(join(ROOT, "docs", "synthetic-company.md"), "utf8");
   for (const chain of CHAINS) {
     const line = readme.split("\n").find((l) => chain.every((id) => l.includes(`\`${id}\``)));
     expect({ chain, inReadme: line !== undefined }).toEqual({ chain, inReadme: true });
